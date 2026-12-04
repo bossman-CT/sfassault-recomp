@@ -86,7 +86,7 @@
 80070BE4 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
 80070C8C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[3].d = v; c->ps1[3] = v; }
 80070C98 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
-80088F78 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+80088F78 { double sfassault_draw_range_grid(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range_grid(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
 # The two functions that turn a model's distance into its share of the range (fn_80068C7C,
 # and fn_80070BD0 for one caller), and the draw-list walk that calls each object's draw
 # callback (fn_8003CA20: its entry, the call and its exit). The game's own pass draws at its

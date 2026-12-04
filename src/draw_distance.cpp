@@ -443,6 +443,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         p->ctr = callback;
         p->lr = 0x8003CA68u;
         const uint32_t outer = sfassault_draw_callback(object);
+        if (s_trace.on()) {
+            fprintf(s_trace.f, "P %08X %08X%c", object, callback, '\n');
+            fflush(s_trace.f);
+        }
         call_indirect(p, callback);
         sfassault_draw_callback_done(outer);
         s_regions++;
@@ -599,5 +603,18 @@ extern "C" double sfassault_draw_range(double v) {
         return v;
     }
     s_last_factor = room_for_more() ? factor() : 1.0;
+    return v * s_last_factor;
+}
+
+// fn_80088B00 lays its models out on a grid of cells around the camera, as many each way as
+// the distance (read at 0x80088F78) allows: the cells grow as its cube, and there is no end of
+// the grid to reach, so Unlimited (x1000) would be a billion times the cells and never finish.
+// That read is held to kGridMax times the game's distance.
+constexpr double kGridMax = 3.0;
+extern "C" double sfassault_draw_range_grid(double v) {
+    if (s_shadow) return v * (s_shadow_scale < kGridMax ? s_shadow_scale : kGridMax);
+    if (!s_pass2) return sfassault_draw_range(v);
+    const double f = room_for_more() ? factor() : 1.0;
+    s_last_factor = f < kGridMax ? f : kGridMax;
     return v * s_last_factor;
 }
