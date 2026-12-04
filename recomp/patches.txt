@@ -98,8 +98,11 @@
 8003CB3C { void sfassault_draw_list_done(CPU*); c->lr = c->r[0]; sfassault_draw_list_done(c); }
 # The walk of the display-list queues at the end of the frame (fn_801751BC) takes a back-edge
 # per node; the console never took one for a node the second pass added.
-8017524C { int sfassault_extra_node(uint32_t); if ((!CRB(2))) { if (!sfassault_extra_node(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
+80175238 { void sfassault_walk_node(uint32_t); sfassault_walk_node(c->r[30]); c->r[3] = LD32(c->r[30]); }
+8017524C { int sfassault_walk_next(uint32_t); if ((!CRB(2))) { if (!sfassault_walk_next(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
+80175250 { void sfassault_walk_leave(void); sfassault_walk_leave(); c->r[29] = c->r[29] + (uint32_t)1; }
 80175260 { void sfassault_queue_walk_done(void); sfassault_queue_walk_done(); c->r[3] = LD16((c->r[13] + (uint32_t)-26396)); }
+80176D4C { void sfassault_flush_done(CPU*); c->lr = c->r[0]; sfassault_flush_done(c); }
 80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
 80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }
 80070C70 { void sfassault_share_done(CPU*); c->f[1].u = c->f[5].u; sfassault_share_done(c); }

@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace {
 
@@ -106,6 +107,8 @@ constexpr double kKeepFree = 0.5;
 uint32_t g_min_free = 0xFFFFFFFFu, g_half = 0;
 uint64_t s_regions;        // models drawn in the second pass (below)
 uint64_t s_journal_pages;  // pages its write journals put back
+uint64_t s_linked;         // sort-list entries the second flush linked (below)
+uint64_t s_redone;         // bytes the walk swapped in for the second pass's nodes (below)
 
 bool room_for_more() {
     const uint32_t state = mem_r32(kWriteState);
@@ -132,10 +135,11 @@ struct Log {
             if (frame % 600 || g_min_free == 0xFFFFFFFFu) return;
             fprintf(stderr,
                     "[draw distance] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
-                    "%llu back-edges uncounted, %llu pages put back\n",
+                    "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
-                    (unsigned long long)s_regions, (unsigned long long)clock_uncounted_edges(),
-                    (unsigned long long)s_journal_pages);
+                    (unsigned long long)s_regions, (unsigned long long)s_linked,
+                    (unsigned long long)clock_uncounted_edges(),
+                    (unsigned long long)s_journal_pages, (unsigned long long)s_redone);
             g_min_free = 0xFFFFFFFFu;
         });
     }
@@ -197,6 +201,88 @@ Span s_spans[2][256];
 int s_span_count[2];
 uint32_t queue_top_address() { return kQueueTable + (mem_r32(kHalfIndex) & 1) * 4 + 40; }
 
+// Most models don't go into the queues while they draw: they add an entry (a sort key and a
+// packet of queue nodes) to one of two lists (count at +0, entries at +28; sda-26336 and
+// sda-26332 hold how many fit), and fn_80176C74 sorts each list and links its packets into
+// the queues at the end of the frame's drawing, one back-edge per entry. The second pass's
+// entries are kept aside (its journal puts the lists back), and once the game's own
+// fn_80176C74 is done they are linked by running it again on them alone, uncounted, under
+// a journal that keeps only the links: the queues' heads and the link word of each queue's
+// last packet. Their nodes lie in the spans above, so the walk doesn't count them either.
+constexpr uint32_t kSortList[2] = {0x802FBA80u, 0x802FBAC0u};
+constexpr int32_t kSortListRoom[2] = {-26336, -26332};  // sda offsets
+constexpr uint32_t kFlush = 0x80176C74u;
+struct Entry {
+    uint32_t key, packet;
+};
+Entry s_extra[2][4096];
+int s_extra_count[2];
+uint32_t s_extra_frame = ~0u;  // the guest frame they were drawn in
+
+// What a second pass leaves for its display lists outside the room it drew into: lists kept
+// with a model, the vertices and matrices they use. Its journal puts those back, as the game
+// may read them (and the memory may be used again) before the lists are run, so the writes
+// it undid are kept here, per half, as runs (address, length, bytes). When the walk comes to
+// the second pass's nodes, they are swapped in, the nodes run in an uncounted region (no
+// interrupt or other thread can see them), and they are swapped out again.
+std::vector<uint8_t> s_redo[2];
+constexpr size_t kRedoMax = 8u << 20;
+struct Saved {
+    uint32_t addr, len;
+    size_t at;
+};
+std::vector<Saved> s_saved;
+std::vector<uint8_t> s_saved_bytes;
+bool s_walk_extra;
+uint32_t s_walk_fill;  // what the gather pipe held when the walk came to them
+
+void record_undone(uint32_t addr, const uint8_t* written, uint32_t len, void* user) {
+    auto* v = static_cast<std::vector<uint8_t>*>(user);
+    if (v->size() + len + 8 > kRedoMax) return;
+    const uint8_t head[8] = {uint8_t(addr >> 24), uint8_t(addr >> 16), uint8_t(addr >> 8), uint8_t(addr),
+                             uint8_t(len >> 24),  uint8_t(len >> 16),  uint8_t(len >> 8),  uint8_t(len)};
+    v->insert(v->end(), head, head + 8);
+    v->insert(v->end(), written, written + len);
+}
+
+void walk_enter(int half) {
+    if (s_walk_extra) return;
+    s_walk_extra = true;
+    s_walk_fill = g_gp_len;
+    clock_uncounted_begin();
+    const std::vector<uint8_t>& r = s_redo[half];
+    for (size_t i = 0; i + 8 <= r.size();) {
+        const uint32_t addr = uint32_t(r[i]) << 24 | r[i + 1] << 16 | r[i + 2] << 8 | r[i + 3];
+        const uint32_t len = uint32_t(r[i + 4]) << 24 | r[i + 5] << 16 | r[i + 6] << 8 | r[i + 7];
+        uint8_t* host = mem_ptr(addr);
+        s_saved.push_back({addr, len, s_saved_bytes.size()});
+        s_saved_bytes.insert(s_saved_bytes.end(), host, host + len);
+        memcpy(host, &r[i + 8], len);
+        s_redone += len;
+        i += 8 + len;
+    }
+}
+
+// The nodes' commands go through the gather pipe, which hands the GPU 32 bytes at a time, and
+// a sync command (a token, the end of a frame) takes effect when its line is handed over. So
+// that the game's own commands after them are handed over at the same instructions as on the
+// console, the pipe is filled with no-ops (zero bytes) to the end of the line, which also hands
+// over the nodes' last commands while their memory is swapped in, and then with as many as it
+// held when the walk came to them.
+void walk_leave() {
+    if (!s_walk_extra) return;
+    if (g_gp_len)
+        for (uint32_t n = 32 - g_gp_len; n > 0; n--) gp_write8(0);
+    for (uint32_t n = s_walk_fill; n > 0; n--) gp_write8(0);
+    for (size_t i = s_saved.size(); i-- > 0;)
+        memcpy(mem_ptr(s_saved[i].addr), &s_saved_bytes[s_saved[i].at], s_saved[i].len);
+    s_saved.clear();
+    s_saved_bytes.clear();
+    clock_uncounted_end();
+    s_walk_extra = false;
+}
+bool s_flush2;
+
 bool drawn(double share) { return share >= 0.0 && share < 1.0; }
 
 // The fade (fn_80070B80): full strength below 0.8 of the range, (1 - share) x 5 from there.
@@ -254,7 +340,26 @@ struct Diff {
             uint32_t b = a, gap = 0;
             while (b < RAM_SIZE && gap < 16) { gap = now[b] == before[b] ? gap + 1 : 0; b++; }
             const uint32_t len = b - gap - a;
-            fprintf(stderr, "[draw diff]   %08X +%u (%02X -> %02X)%c", 0x80000000u + a, len, before[a], now[a], '\n');
+            fprintf(stderr, "[draw diff]   %08X +%u (%02X -> %02X)", 0x80000000u + a, len, before[a], now[a]);
+            if (len <= 16) {
+                const uint32_t w = a & ~3u;
+                for (uint32_t k = w; k < a + len; k += 4)
+                    fprintf(stderr, " %08X:%08X->%08X", 0x80000000u + k,
+                            (uint32_t)before[k] << 24 | before[k + 1] << 16 | before[k + 2] << 8 | before[k + 3],
+                            mem_r32(0x80000000u + k));
+            }
+            fputc('\n', stderr);
+            if (len >= 128) {  // who points into a large block now
+                int found = 0;
+                for (uint32_t k = 0; k < RAM_SIZE && found < 6; k += 4) {
+                    const uint32_t v = (uint32_t)now[k] << 24 | now[k + 1] << 16 | now[k + 2] << 8 | now[k + 3];
+                    if (v >= 0x80000000u + a && v < 0x80000000u + a + len) {
+                        fprintf(stderr, "[draw diff]     pointed to from %08X (+%X)%c", 0x80000000u + k,
+                                v - 0x80000000u - a, '\n');
+                        found++;
+                    }
+                }
+            }
             // Which listed object points near it, and from which offset.
             for (int i = 0; i < n; i++)
                 for (uint32_t o = 0; o < 0x400; o += 4) {
@@ -324,7 +429,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     const bool diff = s_diff.on();
     if (diff) s_diff.take();
     MemRange keep[4];
-    mem_journal_begin(keep, journal_keep(keep));
+    const int nkeep = journal_keep(keep);
+    uint32_t listed[2];
+    for (int l = 0; l < 2; l++) listed[l] = mem_r32(kSortList[l]);
+    mem_journal_begin(keep, nkeep);
     clock_uncounted_begin();
     s_pass2 = true;
     for (int i = first; i < s_far_count; i++) {
@@ -340,10 +448,23 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         s_regions++;
     }
     s_pass2 = false;
+    // The entries the pass added to the sort lists, for the second flush.
+    if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
+    s_extra_frame = s_trace_frame;
+    for (int l = 0; l < 2; l++) {
+        const uint32_t base = mem_r32(kSortList[l] + 28);
+        for (uint32_t i = listed[l]; i < mem_r32(kSortList[l]) && s_extra_count[l] < 4096; i++)
+            s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4)};
+    }
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
-    mem_journal_end();
-    if (diff) s_diff.report(s_far + first, s_far_count - first);
+    if (diff) {  // everything the pass wrote, before the journal puts most of it back
+        for (int k = 0; k < nkeep; k++)
+            fprintf(stderr, "[draw diff] keep %08X-%08X%c", keep[k].low, keep[k].high, '\n');
+        fprintf(stderr, "[draw diff] top %08X -> %08X%c", top_before, mem_r32(queue_top_address()), '\n');
+        s_diff.report(s_far + first, s_far_count - first);
+    }
+    mem_journal_end_undone(record_undone, &s_redo[half]);
     s_far_count = first;
     const uint32_t top_after = mem_r32(queue_top_address());
     if (top_after < top_before && s_span_count[half] < 256) s_spans[half][s_span_count[half]++] = {top_after, top_before};
@@ -351,13 +472,71 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
 
 // fn_801751BC's walk of the queues: whether a node is one the second pass added, and the end
 // of the walk.
-extern "C" int sfassault_extra_node(uint32_t node) {
+bool extra_node(uint32_t node) {
     const int half = mem_r32(kHalfIndex) & 1;
     for (int i = 0; i < s_span_count[half]; i++)
-        if (node >= s_spans[half][i].low && node < s_spans[half][i].high) return 1;
+        if (node >= s_spans[half][i].low && node < s_spans[half][i].high) return true;
+    return false;
+}
+// The walk's loop: a node about to run, the back-edge to the next (whether to leave it
+// uncounted), and the end of a queue.
+extern "C" void sfassault_walk_node(uint32_t node) {
+    if (extra_node(node)) walk_enter(mem_r32(kHalfIndex) & 1);
+    else walk_leave();
+}
+extern "C" int sfassault_walk_next(uint32_t node) {
+    if (extra_node(node)) return 1;
+    walk_leave();
     return 0;
 }
+extern "C" void sfassault_walk_leave() { walk_leave(); }
+// fn_80176C74's exit: link the second pass's entries.
+extern "C" void sfassault_flush_done(CPU* c) {
+    if (s_flush2 || s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
+    // What linking writes: the queues' heads (journal_keep), the link word (+8) of each queue's
+    // last packet and of each packet linked, and nothing else.
+    static MemRange keep[12 + 2 * 4096];
+    int n = journal_keep(keep);
+    for (int l = 0; l < 2; l++)
+        for (int i = 0; i < s_extra_count[l]; i++) {
+            const uint32_t packet = s_extra[l][i].packet;
+            if (in_ram(packet)) keep[n++] = {packet + 8, packet + 12};
+        }
+    const uint32_t queues = mem_r32(kQueueTable + 32);
+    if (in_ram(queues))
+        for (int q = 0; q < 4; q++) {
+            const uint32_t tail = mem_r32(queues + q * 8 + 4);
+            if (in_ram(tail)) keep[n++] = {tail + 4, tail + 8};  // the tail is a packet's +4
+        }
+    s_pass2_cpu = *c;
+    CPU* p = &s_pass2_cpu;
+    mem_journal_begin(keep, n);
+    clock_uncounted_begin();
+    for (int l = 0; l < 2; l++) {
+        const uint32_t base = mem_r32(kSortList[l] + 28);
+        const uint32_t room = mem_r32(c->r[13] + (uint32_t)kSortListRoom[l]);
+        uint32_t count = 0;
+        if (in_ram(base))
+            for (; count < (uint32_t)s_extra_count[l] && count < room; count++) {
+                mem_w32(base + count * 8, s_extra[l][count].key);
+                mem_w32(base + count * 8 + 4, s_extra[l][count].packet);
+            }
+        mem_w32(kSortList[l], count);
+        s_linked += count;
+    }
+    s_flush2 = true;
+    p->lr = 0x80177614u;
+    call_indirect(p, kFlush);
+    s_flush2 = false;
+    clock_uncounted_end();
+    s_journal_pages += mem_journal_pages();
+    mem_journal_end();
+    s_extra_count[0] = s_extra_count[1] = 0;
+}
+
 extern "C" void sfassault_queue_walk_done() {
+    walk_leave();
+    s_redo[mem_r32(kHalfIndex) & 1].clear();
     trace_point('W');
     s_span_count[mem_r32(kHalfIndex) & 1] = 0;
 }
