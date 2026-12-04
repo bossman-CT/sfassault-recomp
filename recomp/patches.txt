@@ -102,6 +102,9 @@
 8017524C { int sfassault_walk_next(uint32_t); if ((!CRB(2))) { if (!sfassault_walk_next(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
 80175250 { void sfassault_walk_leave(void); sfassault_walk_leave(); c->r[29] = c->r[29] + (uint32_t)1; }
 80175260 { void sfassault_queue_walk_done(void); sfassault_queue_walk_done(); c->r[3] = LD16((c->r[13] + (uint32_t)-26396)); }
+# fn_801752CC starts a half of the display-list buffer afresh: its top store. The second pass
+# forgets the nodes and writes it kept for that half (frames that draw nothing don't walk it).
+80175304 { void sfassault_half_reset(uint32_t); ST32((c->r[3] + (uint32_t)40), c->r[0]); sfassault_half_reset(c->r[3] + (uint32_t)40); }
 80176D4C { void sfassault_flush_done(CPU*); c->lr = c->r[0]; sfassault_flush_done(c); }
 80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
 80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }

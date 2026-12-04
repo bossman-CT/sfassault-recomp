@@ -1,7 +1,7 @@
 # Draw distance
 
 Graphics > Rendering > Draw distance (`graphics.draw_distance`, issues #76 and #28). A slider
-from Original (1x) through 2x to 8x, then Unlimited. The default is Original (see below for why).
+from Original (1x) through 2x to 8x, then Unlimited.
 
 ## What the game does
 
@@ -41,11 +41,11 @@ The game reads the two variables at 23 places, all in model draw code: `fn_80068
 `fn_8007017C`, `fn_80070BD0`, `fn_80070C78` and `fn_80088B00`. Each of those either runs under the
 draw-callback list (`fn_8003CA20`) in a sampled frame of the space battle, or calls only model and
 GX helpers. Every read goes through `sfassault_draw_range` (`recomp/patches.txt`,
-`src/draw_distance.cpp`). It returns the value times the setting, or the value itself at
-Original, and also when the frame's display-list buffer is running low (below). The game's own
-stores are untouched, so the variables always hold its own value. At Original the reads return
-it bit for bit. Unlimited multiplies by 1000, which puts every range past the far plane (50,000
-units), so nothing is cut or faded by distance.
+`src/draw_distance.cpp`). In the game's own pass every read returns the game's value, at every
+setting; the second pass (below) reads it times the setting, or the value itself when the
+frame's display-list buffer is running low. The game's stores are untouched, so the variables
+always hold its own value. At Original nothing more runs. Unlimited multiplies by 1000, which
+puts every range past the far plane (50,000 units), so nothing is cut or faded by distance.
 
 ## The display-list buffer
 
@@ -59,44 +59,45 @@ stopped at frame 16680 with an MMU fault in `fn_801751BC` (a queue node read as 
 
 The guard: a read returns the multiplied range only while the frame's half still has half its
 room free (`fn_801752A4` works out the free room the same way). At Original the heaviest frames
-of the `fortuna` route leave at least 82% free (`SFASSAULT_DRAW_DISTANCE_LOG=1` prints the least
+of the `fortuna` route leave at least 82% free (`SFASSAULT_SECOND_PASS_LOG=1` prints the least
 free room every 600 frames). So the extra models only ever use room the game's own models don't
 need, and models within the original distance always draw. At Unlimited the route's least free
-room was 56%, and it ran past frame 16680 without a fault. That run then parted from its
-recording (below), so it is not yet checked to the route's end.
+room was 51%, and the route runs to its end.
 
-## Timing: values above Original change the game's timing
+## Timing: the extra models are drawn in a second pass
 
 Drawing more is more work for the guest's CPU, and the game's timing follows its CPU time on the
-virtual clock. Every backward branch the recompiled code takes adds to a count (`IRQ_CHECK`,
-`g_vcount`), which is the guest's time, and interrupts are polled from it. More models drawn is
-more branches, so the frame ends later in guest time. Usually the frame still fits its budget and
-nothing changes. In a heavy scene it doesn't: a frame runs past its retrace, and from there the
-game runs differently.
+virtual clock (every backward branch is counted, and interrupts are polled from the count). With
+the multiplier in the game's own pass, a heavy scene ran past its retrace and the game ran
+differently from there: the recorded playthrough at 4x moved on by about one 120 Hz retrace in
+the snow mission, and the `fortuna` route at Unlimited parted from its recording at frame 16725.
 
-- The recorded playthrough at Original and at 4x (multiplier on the stores, `GCN_STATE_HASH`
-  every 600 frames): the same pad polls and virtual time (to a tick) at each of those frames
-  through missions 1 to 3, the Star Wolf fight included, with the same HUD at frame 27587. Between
-  frames 62400 and 67200 (the snow mission, on foot, where 4x draws far more snow and trees) the
-  4x run moves on by 337,837 ticks, about one 120 Hz retrace. By frame 66098 the Original run is in
-  the hangar cutscene and the 4x run is still on foot.
-- The `fortuna` route at Unlimited (multiplier on the reads, guarded): the replay parts from its
-  recording at frame 16725, where a recorded clock jump falls at a different poll.
+So the game's own pass draws exactly what it did on the console, and the models only the setting
+draws are drawn after it, in the second pass (`docs/dev/second-pass.md`): off the guest's clock,
+under a write journal, their draws linked and run with the game's own. That is what makes every
+setting replay the same.
 
-Moving the multiplier from the stores to the reads doesn't change this, as expected: every reader
-was already in draw code. So the setting is one the guest sees (`AffectsGuest`): latched at a
-frame boundary and recorded in the input log, so a replay draws at the distance it was recorded
-with and stays exact. Its default is Original, because a log from before the setting existed
-replays at the default, and every route and recording so far was made at the original distance.
-Every value above Original is affected.
+The decision is made where the game turns a model's distance into its share of the range
+(`fn_80068C7C`, and `fn_80070BD0` for one caller). Both are pure (they read the camera and the
+model, write only below their stack frame, and take no back-edge), so on entry each is first run
+on a copy of the CPU at the other distance:
 
-Making the extra drawing free in guest time would need a gcn-recomp mechanism: a game hook that
-stops `IRQ_CHECK` charging `g_vcount` (and polling) while it is held. Here it would be held from
-the point a model's range test passes only because of the multiplier until its draw callback
-returns. The poll must neither fire inside that window nor be skipped across it. One way is to
-save `g_vcount` on entry and restore it on exit, with `g_vlimit` raised meanwhile so no poll
-falls inside. The game side needs a hook at each draw callback's exit, or a "charge-free until
-the stack unwinds past here" form using r1.
+- In the game's own pass, at the setting's distance: when that would draw a model the game's
+  distance leaves out, or draws faded, its object is marked for the second pass.
+- In the second pass, at the game's distance: when that draws the model at full strength, the
+  game's pass drew it, and the second pass is told it is out of range.
+
+A model the game draws faded (0.8 to 1 of its range) is drawn faded by the game's own pass, as on
+the console, and again at full strength by the second pass; the faded copy blends over the full
+one.
+
+`fn_80088B00` lays its models out on a grid of cells around the camera, as many each way as the
+distance read at 80088F78 allows: the cells grow as its cube and nothing ends the grid sooner, so
+at x1000 it never finished (the route stalled at frame 16725). That read is held to 3 times the
+game's distance.
+
+The setting is still marked `AffectsGuest`, so it is latched at a frame boundary and logged in
+the input log, though a replay now stays in sync at any value.
 
 ## Testing
 
@@ -104,5 +105,5 @@ the stack unwinds past here" form using r1.
   existed (`fortuna`, `title-short`), and at Original frame 27587 of the playthrough is byte for
   byte the frame from before.
 - To see a value in a replay, record with it: a replay takes the value from its log, not from
-  `--set`. `SFASSAULT_DRAW_DISTANCE=<1 to 9>` forces a value for a test, after which the replay
-  may part from its recording (above).
+  `--set`. `SFASSAULT_DRAW_DISTANCE=<1 to 9>` forces a value for a test; the replay stays in step
+  with its recording (`GCN_STATE_HASH`, `docs/dev/second-pass.md`).
