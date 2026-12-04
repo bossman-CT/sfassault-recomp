@@ -26,8 +26,10 @@
 #include "runtime.h"
 #include "settings.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -102,6 +104,7 @@ bool in_ram(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u; }
 constexpr double kKeepFree = 0.5;
 
 uint32_t g_min_free = 0xFFFFFFFFu, g_half = 0;
+uint64_t s_regions;  // uncounted regions opened (below)
 
 bool room_for_more() {
     const uint32_t state = mem_r32(kWriteState);
@@ -126,23 +129,90 @@ struct Log {
         if (!getenv_log()) return;
         settings::on_guest_frame([](uint32_t frame) {
             if (frame % 600 || g_min_free == 0xFFFFFFFFu) return;
-            fprintf(stderr, "[draw distance] frame %u: least free %u of %u bytes (%.0f%%)\n", frame, g_min_free,
-                    g_half, g_half ? 100.0 * g_min_free / g_half : 0.0);
+            fprintf(stderr,
+                    "[draw distance] frame %u: least free %u of %u bytes (%.0f%%), %llu models drawn uncounted, "
+                    "%llu back-edges\n",
+                    frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
+                    (unsigned long long)s_regions, (unsigned long long)clock_uncounted_edges());
             g_min_free = 0xFFFFFFFFu;
         });
     }
 } s_log;
 
+// Free extra drawing. A model the game would not draw at its own distance, drawn only
+// because of the setting, is drawn in an uncounted region (gcn-recomp,
+// clock_uncounted_until_return): its drawing costs no guest time, so every frame keeps the
+// console's timing and a recording replays the same at any setting.
+//
+// The decision is made where the game turns a model's distance into its share of the range
+// (fn_80068C7C, and fn_80070BD0 for one caller; recomp/patches.txt). Both are pure: they read
+// the camera and the model's position, write only below their own stack frame, and take no
+// back-edge, so they cost no guest time either way. On entry the function is run a first
+// time on a copy of the CPU at the original distance (s_shadow). fn_80068C7C mostly gets
+// its range from its caller, which worked it out from the reads below: a multiple of the
+// distance plus a multiple of the offset, both scaled by the same factor, so the original
+// range is the one passed divided by that factor. On the way out, if the real share draws
+// the model (0 to 1) and the original one would not have, the region opens for the rest of
+// that model's drawing: to the return of the function that asked. When that is one of the
+// two helpers that only pass a share on (fn_80070C78, the range for a draw callback, and
+// fn_80068ABC, a visible-or-not), it is the helper's caller instead. A model the original
+// distance draws, faded or not, is counted as it always was.
+CPU s_copy;
+bool s_shadow;
+struct Pending {
+    bool on;
+    double original;
+    uint32_t sp, lr;
+} s_pending;
+double s_last_factor = 1.0;  // what the latest read was multiplied by
+
+// Where fn_80070C78's and fn_80068ABC's calls of fn_80068C7C return.
+bool passes_share_on(uint32_t lr) { return lr == 0x80070CACu || lr == 0x80068B34u || lr == 0x80068B50u; }
+
+bool drawn(double share) { return share >= 0.0 && share < 1.0; }
+
 }  // namespace
+
+// range_arg: the function takes its range in f2 when that is above 0 (fn_80068C7C).
+extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
+    s_pending.on = false;
+    if (s_shadow || factor() == 1.0 || !clock_is_virtual()) return;
+    // The registers are all the function reads or writes; spr[] and the rest are left as
+    // the last copy had them.
+    memcpy(&s_copy, c, offsetof(CPU, spr));
+    s_copy.host = c->host;
+    if (range_arg && s_copy.f[2].d > 0.0 && s_last_factor != 1.0) {
+        const double r = s_copy.f[2].d / s_last_factor;
+        s_copy.f[2].d = r;
+        s_copy.ps1[2] = r;
+    }
+    s_shadow = true;
+    const uint64_t count = g_vcount;
+    fn(&s_copy);
+    g_vcount = count;
+    s_shadow = false;
+    s_pending = {true, s_copy.f[1].d, c->r[1], c->lr};
+}
+
+extern "C" void sfassault_share_done(CPU* c) {
+    if (s_shadow || !s_pending.on) return;
+    s_pending.on = false;
+    if (!drawn(c->f[1].d) || drawn(s_pending.original)) return;
+    const uint32_t frame = passes_share_on(s_pending.lr) ? mem_r32(s_pending.sp) : s_pending.sp;
+    clock_uncounted_until_return(c, frame);
+    s_regions++;
+}
 
 // The game's reads of the draw distance and its offset (recomp/patches.txt), all in model
 // draw code: returns what the code is to use instead. At Original that is the value itself,
 // and the buffer is not looked at.
 extern "C" double sfassault_draw_range(double v) {
+    if (s_shadow) return v;
     const double f = factor();
     if (f == 1.0) {
         if (getenv_log()) room_for_more();
         return v;
     }
-    return room_for_more() ? v * f : v;
+    s_last_factor = room_for_more() ? f : 1.0;
+    return v * s_last_factor;
 }
