@@ -185,6 +185,11 @@ Tried it? Tell us how it went:
 - **Bugs:** open an [issue](../../issues/new/choose) with the bug report form.
 - **Questions, ideas and impressions:** post in [Discussions](../../discussions).
 
+**If the game closes by itself**, it says why in `saves/crash.txt` (one line per crash, with
+the time) and, when started from Steam or a shortcut, in `saves/last-run.log`, the whole
+message log of the last run (`last-run.prev.log` is the run before). Paste the end of the log
+into your bug report.
+
 **Never attach game files to an issue.** That includes recordings and routes
 (`saves/inputs/`, `saves/routes/`), the memory card (`memcard_a.raw`) and frame dumps: they
 hold game data, such as the save icon and images of the game. Screenshots and short clips
