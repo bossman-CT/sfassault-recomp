@@ -19,6 +19,9 @@
 // the split in replays of a space-battle route and a long playthrough (the draw log's `t0=` hashes): the reticle and lock-on
 // brackets, the labels and the markers of allies and enemies, and the flashes and effects
 // laid over the scene.
+//
+// The game culls models to its own 4:3 view (issue #94): sfa_cull_wide_x widens the side
+// planes it tests them against to the wide frame (recomp/patches.txt).
 // See docs/dev/widescreen.md.
 #include "gx/render_gl.h"
 
@@ -44,3 +47,13 @@ struct WidescreenHud {
     }
 } s_widescreen_hud;
 }  // namespace
+
+// One of the projection's x-row terms as fn_80180D0C loads it to build the view's side
+// planes: narrowed by the factor gcn-recomp narrows a wide frame's x by (3/4 at 16:9), so
+// the planes reach the wide frame's edges. Drawing only: the planes are read by the model
+// drawing's visibility test alone. At 4:3 (widescreen off) the game's value, untouched.
+extern "C" double sfa_cull_wide_x(double v) {
+    const float aspect = gx::render_aspect();
+    if (!(aspect > 4.0f / 3.0f + 1e-3f)) return v;
+    return (double)(float)(v * (double)((4.0f / 3.0f) / aspect));
+}

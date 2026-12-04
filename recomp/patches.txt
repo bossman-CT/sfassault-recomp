@@ -113,3 +113,13 @@
 80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
 80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }
 80070C70 { void sfassault_share_done(CPU*); c->f[1].u = c->f[5].u; sfassault_share_done(c); }
+# Widescreen culling (issue #94, src/widescreen.cpp). fn_80180D0C builds the four side
+# planes of the perspective view (0x802FA0F0) from the projection fn_80180218 or
+# fn_801803D0 just stored (0x802FA230); the model-drawing entry fn_80162108 tests each
+# model's bounding spheres against them (fn_801626CC to fn_801672D8), so at 16:9 anything
+# only in the side strips widescreen adds was never drawn. Its two loads of the projection's
+# x row, the off-centre term and the x scale, are narrowed by the same factor gcn-recomp
+# narrows a wide frame's x by, so the left and right planes open out to the wide frame's
+# edges. At 4:3 the factor is 1 and the loads are the game's own.
+80180D5C { extern double sfa_cull_wide_x(double); double v = sfa_cull_wide_x(LDF32((c->r[3] + (uint32_t)32))); c->f[5].d = v; c->ps1[5] = v; }
+80180D6C { extern double sfa_cull_wide_x(double); double v = sfa_cull_wide_x(LDF32(c->r[3])); c->f[6].d = v; c->ps1[6] = v; }
