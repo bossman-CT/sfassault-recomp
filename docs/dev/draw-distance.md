@@ -1,7 +1,8 @@
 # Draw distance
 
 Graphics > Rendering > Draw distance (`graphics.draw_distance`, issues #76 and #28). A slider
-from Original (1x) through 2x to 8x; the default is Original. An Unlimited step (x1000) is in the code
+from Original (1x) through 2x to 8x; the default is 2x (`tools/regress.ps1` holds it at
+Original, so its baselines stay the console's picture). An Unlimited step (x1000) is in the code
 but not offered yet: in the final mission it still faults (see the end). `SFASSAULT_DRAW_DISTANCE=9`
 selects it for testing.
 
@@ -103,7 +104,7 @@ the input log, though a replay now stays in sync at any value.
 
 ## Testing
 
-- `tools/regress.ps1` (the default, Original) matches the baselines recorded before the setting
+- `tools/regress.ps1` (held at Original with `SFASSAULT_DRAW_DISTANCE=1` unless you set it) matches the baselines recorded before the setting
   existed (`fortuna`, `title-short`), and at Original frame 27587 of the playthrough is byte for
   byte the frame from before.
 - To see a value in a replay, record with it: a replay takes the value from its log, not from
@@ -124,5 +125,6 @@ pad polls and virtual time:
   0x0508E2F0) in the final mission, after a pass undone there. Not yet found; the step is hidden.
 - At 2x the guard held back extra drawing in 2,415 frames of the missions 6-10 recording (least
   free 43%) and none of `fortuna` (least free 57%); no pass was undone. So no value above
-  Original draws all it is asked everywhere, and the default stays Original.
-- `tools/regress.ps1` (the default, Original): SAME on `fortuna` and `title-short`.
+  Original draws all it is asked everywhere, but 2x falls short in only about 1% of frames,
+  and there it still draws at least what Original does, so 2x is the default.
+- `tools/regress.ps1` (at Original): SAME on `fortuna` and `title-short`.

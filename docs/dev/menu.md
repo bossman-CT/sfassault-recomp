@@ -444,7 +444,8 @@ The **Layer** column says who builds an entry: **up** for gcn-recomp (generic) a
 **here** for this project (Star Fox Assault). The **Roadmap** column gives the milestone
 (and issue) from `docs/status.md`. Items marked "candidate" aren't on the roadmap yet.
 Everything that changes the original game is off by default. Graphics and audio defaults
-match what the runtime does today (2x internal scale, 4:3, VSync off).
+match what the runtime does today (2x internal scale, 4:3, VSync off). Draw distance
+defaults to 2x: it changes only what is drawn far away, never how the game plays.
 
 ### Game
 

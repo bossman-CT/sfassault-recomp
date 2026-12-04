@@ -38,10 +38,11 @@ constexpr double kUnlimitedFactor = 1000.0;
 
 void relabel(float v);
 
-// The default is Original. The second pass keeps the game's timing at any value, but every
-// value above it hits the display-list buffer's guard somewhere (at 2x, 2,415 frames of a
-// missions 6-10 recording), where it draws less than asked; a default should hold everywhere.
-constexpr float kDefaultStep = 1.0f;
+// The default is 2x. The second pass keeps the game's timing at any value. At 2x the
+// display-list buffer's guard holds back the extra drawing in about 1% of frames (2,415 of a
+// missions 6-10 recording, none on Fortuna), where it draws less than asked but never less
+// than Original.
+constexpr float kDefaultStep = 2.0f;
 // Unlimited isn't offered yet: in the final mission a model drew past the buffer even with
 // the pass undone (a fault at frame ~81000 of a missions 6-10 recording; issue #76). It is
 // still there for testing, with SFASSAULT_DRAW_DISTANCE=9.

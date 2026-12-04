@@ -48,7 +48,11 @@ foreach ($name in $Route) {
     # Relative to the project folder, where the game runs: Start-Process joins its arguments
     # with spaces and doesn't quote them, so a path with a space would split in two.
     # The settings come from a file that isn't there, so the frames don't depend on this PC's
-    # settings.txt (an aspect ratio, say).
+    # settings.txt (an aspect ratio, say). Draw distance is held at Original, the console's
+    # picture, since its default draws further and a replay doesn't take it from --set; set
+    # SFASSAULT_DRAW_DISTANCE yourself to check another value (docs/dev/draw-distance.md).
+    $prevDraw = $env:SFASSAULT_DRAW_DISTANCE
+    if (-not $prevDraw) { $env:SFASSAULT_DRAW_DISTANCE = '1' }
     $gameArgs = @("--replay=saves\routes\$name", '--hidden', '--fast', '--no-input-log', "--scale=$Scale",
                   "--settings=build\regress\$name\settings.txt",
                   "--dump-dir=build\regress\$name", "--dump-every=$Every") + @($Set | Where-Object { $_ } | ForEach-Object { "--set=$_" })
@@ -56,6 +60,7 @@ foreach ($name in $Route) {
     $start = Get-Date
     $p = Start-Process -FilePath $GameExe -ArgumentList $gameArgs -WorkingDirectory $ProjectRoot -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $cur 'stdout.txt') -RedirectStandardError $err
+    $env:SFASSAULT_DRAW_DISTANCE = $prevDraw  # the game has it; don't leave it in this shell
     $target = Join-Path $cur ('frame_{0:D5}.png' -f $last)
     while (-not $p.HasExited -and -not (Test-Path $target) -and ((Get-Date) - $start).TotalMinutes -lt $TimeoutMin) { Start-Sleep -Seconds 3 }
     Start-Sleep -Seconds 2
