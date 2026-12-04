@@ -38,10 +38,15 @@ constexpr double kUnlimitedFactor = 1000.0;
 
 void relabel(float v);
 
-auto& s_distance = settings::slider("graphics.draw_distance", "Graphics/Rendering", "Draw distance", 1.0f, 1.0f,
-                                    kUnlimitedStep)
+// The default is 2x: the second pass keeps the game's timing at any value, but at Unlimited a
+// model that draws everything in range can take more of the display-list buffer than the pass
+// may use (second_pass.cpp), so those models stay at the game's distance in the heaviest scenes.
+constexpr float kDefaultStep = 2.0f;
+
+auto& s_distance = settings::slider("graphics.draw_distance", "Graphics/Rendering", "Draw distance", kDefaultStep,
+                                    1.0f, kUnlimitedStep)
                        .step(1.0)
-                       .format("Original")
+                       .format("%.0fx")
                        .flags(settings::AffectsGuest)
                        .help("How far away the game draws ships, enemies and scenery, and where they fade in. "
                              "Original is the game's own distance, where Star Wolf's fighters and distant objects "

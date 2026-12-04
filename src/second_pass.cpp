@@ -29,12 +29,19 @@ bool in_ram(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u; }
 // so the extra models never take the room the game's own models need, and a frame cannot
 // overflow the buffer (the game never checks).
 constexpr double kKeepFree = 0.5;
+// A model can draw far more than a share of the room in one callback (a model that reads the
+// distance once and then draws everything within it), so the guard alone can't bound the pass.
+// When a callback leaves less than this share free, the whole pass is undone and that object is
+// left out of later passes: the game's own heaviest frames use under 40% of a half.
+constexpr double kHardFree = 0.4;
 
 uint32_t g_min_free = 0xFFFFFFFFu, g_half = 0;
 uint64_t s_regions;        // models drawn in the second pass (below)
 uint64_t s_journal_pages;  // pages its write journals put back
 uint64_t s_linked;         // sort-list entries the second flush linked (below)
 uint64_t s_redone;         // bytes the walk swapped in for the second pass's nodes (below)
+uint64_t s_guard_frames;   // frames in which the guard held back extra drawing
+uint64_t s_undone_passes;  // passes undone because a callback took too much room
 
 bool room_for_more() {
     const uint32_t state = mem_r32(kWriteState);
@@ -62,11 +69,13 @@ struct Log {
             if (frame % 600 || g_min_free == 0xFFFFFFFFu) return;
             fprintf(stderr,
                     "[second pass] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
-                    "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone\n",
+                    "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone, "
+                    "guard held back %llu frames, %llu passes undone\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
                     (unsigned long long)s_regions, (unsigned long long)s_linked,
                     (unsigned long long)clock_uncounted_edges(),
-                    (unsigned long long)s_journal_pages, (unsigned long long)s_redone);
+                    (unsigned long long)s_journal_pages, (unsigned long long)s_redone,
+                    (unsigned long long)s_guard_frames, (unsigned long long)s_undone_passes);
             g_min_free = 0xFFFFFFFFu;
         });
     }
@@ -218,7 +227,12 @@ struct Trace {
 void Trace::next_frame(uint32_t fr) {
     s_trace.frame = fr;
     s_trace_frame = fr;
-    if (s_trace.on()) fprintf(s_trace.f, "F %u %llu %08X %u\n", fr, (unsigned long long)g_vcount, pi_fifo_wptr(), g_gp_len);
+    if (s_trace.on()) {
+        const uint32_t state = mem_r32(kWriteState);
+        fprintf(s_trace.f, "F %u %llu %08X %u half %d state %08X cur %08X top %08X\n", fr, (unsigned long long)g_vcount,
+                pi_fifo_wptr(), g_gp_len, mem_r32(kHalfIndex) & 1, state, in_ram(state) ? mem_r32(state + 8) : 0u,
+                mem_r32(queue_top_address()));
+    }
     static FILE* pipe_log = [] { const char* e = getenv("SFASSAULT_PIPE_LOG"); return e ? fopen(e, "w") : nullptr; }();
     if (pipe_log) fprintf(pipe_log, "%u %llu %u\n", fr, (unsigned long long)g_vcount, g_gp_len);
     if (fr == s_trace.to + 1 && s_trace.f) {  // a diagnostic run: done
@@ -334,6 +348,67 @@ extern "C" uint32_t sfassault_draw_callback(uint32_t object) {
 }
 extern "C" void sfassault_draw_callback_done(uint32_t outer) { s_object = outer; }
 
+namespace {
+// The room left between the half's next display list and its lowest queue node; -1 if the
+// write state doesn't lie in that room (the lists ran into the nodes).
+int64_t free_room() {
+    const uint32_t state = mem_r32(kWriteState);
+    if (!in_ram(state)) return -1;
+    const uint32_t cur = mem_r32(state + 8), top = mem_r32(queue_top_address());
+    if (!in_ram(cur) || !in_ram(top) || top < cur) return -1;
+    return (int64_t)(top - cur);
+}
+
+// What a pass's journal keeps besides the free room, as it was before the pass, so an undone
+// pass can put it back: the write state, the queue table, the queues and their last links.
+struct Linkage {
+    uint32_t state = 0, queues = 0;
+    uint32_t state_words[4], table[0x60 / 4], queue_words[0x40 / 4];
+    uint32_t tail_at[4], tail_word[4];
+    int tails = 0;
+    void take() {
+        state = mem_r32(kWriteState);
+        if (in_ram(state))
+            for (int i = 0; i < 4; i++) state_words[i] = mem_r32(state + i * 4);
+        for (int i = 0; i < 0x60 / 4; i++) table[i] = mem_r32(kQueueTable + i * 4);
+        queues = mem_r32(kQueueTable + 32);
+        tails = 0;
+        if (in_ram(queues)) {
+            for (int i = 0; i < 0x40 / 4; i++) queue_words[i] = mem_r32(queues + i * 4);
+            for (int q = 0; q < 4; q++) {
+                const uint32_t tail = mem_r32(queues + q * 8 + 4);
+                if (in_ram(tail)) {
+                    tail_at[tails] = tail + 4;
+                    tail_word[tails++] = mem_r32(tail + 4);
+                }
+            }
+        }
+    }
+    void put_back() const {
+        if (in_ram(state))
+            for (int i = 0; i < 4; i++) mem_w32(state + i * 4, state_words[i]);
+        for (int i = 0; i < 0x60 / 4; i++) mem_w32(kQueueTable + i * 4, table[i]);
+        if (in_ram(queues))
+            for (int i = 0; i < 0x40 / 4; i++) mem_w32(queues + i * 4, queue_words[i]);
+        for (int t = 0; t < tails; t++) mem_w32(tail_at[t], tail_word[t]);
+    }
+};
+
+// Objects whose callback took too much room in a pass: left out of the passes after it.
+uint32_t s_too_big[64];
+int s_too_big_count, s_too_big_next;
+bool too_big(uint32_t object) {
+    for (int i = 0; i < s_too_big_count; i++)
+        if (s_too_big[i] == object) return true;
+    return false;
+}
+void add_too_big(uint32_t object) {
+    s_too_big[s_too_big_next] = object;
+    s_too_big_next = (s_too_big_next + 1) % 64;
+    if (s_too_big_count < 64) s_too_big_count++;
+}
+}  // namespace
+
 extern "C" void sfassault_draw_list_done(CPU* c) {
     trace_point('X');
     if (s_pass2) return;
@@ -353,6 +428,11 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
     s_extra_frame = s_trace_frame;
     for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
+    const int extra_before[2] = {s_extra_count[0], s_extra_count[1]};
+    Linkage linkage;
+    linkage.take();
+    const double half_size = (double)(mem_r32(kTotalSize) / 2);
+    bool undo = false;
     const uint32_t fill = g_gp_len;
     const uint32_t wptr_before = pi_fifo_wptr();
     mem_journal_begin(keep, nkeep);
@@ -362,22 +442,46 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         const uint32_t object = s_far[i].object;
         const uint32_t callback = mem_r32(object + 44);
         if (!callback || !(mem_r16(object + 6) & 1)) continue;  // as fn_8003CA20 checks
+        if (too_big(object)) continue;
+        if (!second_pass::room_for_more()) break;
         p->r[3] = object;
         p->ctr = callback;
         p->lr = 0x8003CA68u;
         const uint32_t outer = sfassault_draw_callback(object);
         if (s_trace.on()) {
-            fprintf(s_trace.f, "P %08X %08X%c", object, callback, '\n');
+            const uint32_t state = mem_r32(kWriteState);
+            fprintf(s_trace.f, "P %08X %08X cur %08X top %08X%c", object, callback,
+                    in_ram(state) ? mem_r32(state + 8) : 0u, mem_r32(queue_top_address()), '\n');
             fflush(s_trace.f);
         }
         call_indirect(p, callback);
         sfassault_draw_callback_done(outer);
         s_regions++;
+        const int64_t left = free_room();
+        if (left < 0 || (double)left < half_size * kHardFree) {
+            undo = true;
+            add_too_big(object);
+            break;
+        }
     }
     s_pass2 = false;
     if (s_trace.on()) fprintf(s_trace.f, "G %u %u %08X %08X%c", fill, g_gp_len, wptr_before, pi_fifo_wptr(), '\n');
     pipe_restore(fill);
     collect_entries();  // the rest of the pass's entries, for the second flush
+    if (undo) {
+        // Put back what the journal would keep, drop the pass's entries, and keep nothing of its
+        // writes for the walk: the frame draws no more than the game's own.
+        linkage.put_back();
+        s_extra_count[0] = extra_before[0];
+        s_extra_count[1] = extra_before[1];
+        clock_uncounted_end();
+        s_journal_pages += mem_journal_pages();
+        mem_journal_end();
+        s_far_count = first;
+        s_undone_passes++;
+        if (s_trace.on()) fprintf(s_trace.f, "U %08X%c", linkage.state, '\n');
+        return;
+    }
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
     if (diff) {  // everything the pass wrote, before the journal puts most of it back
@@ -389,7 +493,11 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     mem_journal_end_undone(record_undone, &s_redo[half]);
     s_far_count = first;
     const uint32_t top_after = mem_r32(queue_top_address());
-    if (s_trace.on()) fprintf(s_trace.f, "T %d %08X %08X%c", half, top_before, top_after, '\n');
+    if (s_trace.on()) {
+        const uint32_t state = mem_r32(kWriteState);
+        fprintf(s_trace.f, "T %d %08X %08X state %08X cur %08X%c", half, top_before, top_after, state,
+                in_ram(state) ? mem_r32(state + 8) : 0u, '\n');
+    }
     if (top_after < top_before && s_span_count[half] < 256) s_spans[half][s_span_count[half]++] = {top_after, top_before};
 }
 
@@ -494,6 +602,11 @@ extern "C" void sfassault_queue_walk_done() {
     walk_leave();
     s_redo[mem_r32(kHalfIndex) & 1].clear();
     trace_point('W');
+    if (s_trace.on()) {
+        const uint32_t state = mem_r32(kWriteState);
+        fprintf(s_trace.f, "w %d cur %08X top %08X%c", mem_r32(kHalfIndex) & 1,
+                in_ram(state) ? mem_r32(state + 8) : 0u, mem_r32(queue_top_address()), '\n');
+    }
     s_span_count[mem_r32(kHalfIndex) & 1] = 0;
 }
 
@@ -507,6 +620,14 @@ void second_pass::mark() {
 }
 uint32_t second_pass::current_object() { return s_object; }
 bool second_pass::running() { return s_pass2; }
-bool second_pass::room_for_more() { return ::room_for_more(); }
+bool second_pass::room_for_more() {
+    const bool room = ::room_for_more();
+    static uint32_t held_frame = ~0u;
+    if (!room && s_pass2 && held_frame != s_trace_frame) {
+        held_frame = s_trace_frame;
+        s_guard_frames++;
+    }
+    return room;
+}
 bool second_pass::logging() { return getenv_log(); }
 FILE* second_pass::trace() { return !s_pass2 && s_trace.on() ? s_trace.f : nullptr; }

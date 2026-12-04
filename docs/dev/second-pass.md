@@ -55,7 +55,15 @@ draws themselves.
    (`fn_801752CC`, 80175304) its spans and kept writes are dropped.
 
 Extra drawing stops once the frame's half of the display-list buffer has less than half its room
-free (`second_pass::room_for_more()`), so it can never take room the game's own drawing needs.
+free (`second_pass::room_for_more()`, checked at the feature's reads and before each callback),
+so it doesn't take room the game's own drawing needs; the game's heaviest frames use under 40%
+of a half. A single callback can still draw far more than that (a model that reads the distance
+once and then draws everything within it: one in the final mission wrote 2.1 MB at Unlimited,
+past the half's end). So after each callback the pass checks the room again, and if less than
+40% is left, or the lists ran into the nodes, the whole pass is undone: the write state, the
+queue table, the queues and their last links are put back as they were before it, its entries
+and its writes are dropped, and that object is left out of later passes. The frame then draws
+only the game's own.
 
 ## Adding a second user
 
@@ -82,7 +90,7 @@ feature).
 
 - `SFASSAULT_SECOND_PASS_LOG=1` prints, every 600 frames, the least free room in the buffer and
   how much the pass did (objects, entries linked, back-edges uncounted, pages put back, bytes
-  redone).
+  redone), the frames in which the guard held back extra drawing and the passes undone.
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. With the P lines filtered out, two runs at different settings
