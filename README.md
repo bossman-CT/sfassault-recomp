@@ -67,21 +67,29 @@ settings.
 
 ## Status
 
-**In progress: mission 1 is playable on Windows.** The game boots, saves to its memory
-card, and plays mission 1 at 60 fps, with sound, talking portraits, controller support and
-readable menus. There's no packaged release yet: you build it yourself from your own disc
-(below). See [docs/status.md](docs/status.md) for the roadmap and known problems, and the
-[issues](../../issues) for what's being worked on.
+**Playable start to finish on Windows.** The whole game has been played through on this port,
+from the first mission to the credits. There's no packaged release yet: you build it yourself
+from your own disc (below). See [docs/status.md](docs/status.md) for the roadmap and known
+problems, and the [issues](../../issues) for what's being worked on.
 
 **Works today:**
 - Native Windows build, no emulator
+- 60 or 120 fps, every frame a real game update (no interpolation)
+- Widescreen, with the HUD and reticle placed for it
 - Any internal resolution (`--scale=N`, fractions such as `2.25` too), or the window's own
   (`--scale=window`, so a 1440p or 4K screen is drawn natively), and fullscreen (F11 or Alt+Enter)
+- Draw distance from Original up to 8x (2x by default), so distant fleets and scenery no longer
+  pop in late. The game's timing stays exactly the console's at every value.
+- An in-game options menu. Every enhancement keeps an exact Original setting.
 - Keyboard and up to four game controllers through SDL, one per port, with remapping, a
   PlayStation-style face-button layout and gyro aiming ([Controls](#controls))
 
-**Being worked on:** widescreen (#11), 120 fps (#12), an in-game options menu (#10), and a
-launcher so you don't need to build from source (#34).
+**Known problems:** in widescreen, some objects at the far left and right edges are missing
+(#94); two modules (`m7`, `m009`) aren't built yet (#22); system-font text has almost no space
+between words (#25).
+
+**Being worked on:** the widescreen edges (#94), a launcher so you don't need to build from
+source (#34), unlocked frame rates (#12), and input-latency measurements (#66).
 
 ## Planned features
 
