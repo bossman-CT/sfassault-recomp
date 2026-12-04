@@ -104,7 +104,8 @@ bool in_ram(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u; }
 constexpr double kKeepFree = 0.5;
 
 uint32_t g_min_free = 0xFFFFFFFFu, g_half = 0;
-uint64_t s_regions;  // uncounted regions opened (below)
+uint64_t s_regions;        // models drawn in the second pass (below)
+uint64_t s_journal_pages;  // pages its write journals put back
 
 bool room_for_more() {
     const uint32_t state = mem_r32(kWriteState);
@@ -130,10 +131,11 @@ struct Log {
         settings::on_guest_frame([](uint32_t frame) {
             if (frame % 600 || g_min_free == 0xFFFFFFFFu) return;
             fprintf(stderr,
-                    "[draw distance] frame %u: least free %u of %u bytes (%.0f%%), %llu models drawn uncounted, "
-                    "%llu back-edges\n",
+                    "[draw distance] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
+                    "%llu back-edges uncounted, %llu pages put back\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
-                    (unsigned long long)s_regions, (unsigned long long)clock_uncounted_edges());
+                    (unsigned long long)s_regions, (unsigned long long)clock_uncounted_edges(),
+                    (unsigned long long)s_journal_pages);
             g_min_free = 0xFFFFFFFFu;
         });
     }
@@ -267,56 +269,27 @@ struct Diff {
     }
 } s_diff;
 
-// What the second pass may change and the game must not see. Drawing a model also leaves
-// things behind besides its display lists: a byte in the object (+0x100), the GX library's
-// record of the state it set, and other globals. The game's logic reads some of them later,
-// so the console's game would not have seen them changed. Before the second pass the game's
-// globals (kGlobalsLow to kGlobalsHigh) and each listed object are copied, and afterwards put
-// back, all but what the display lists themselves need: the queue table and the
-// display-list variables, kept as the second pass left them.
-constexpr uint32_t kGlobalsLow = 0x80290000u, kGlobalsHigh = 0x803E0000u;
-constexpr uint32_t kObjectSize = 0x200u;
-struct Keep {
-    uint32_t low, high;
-};
-constexpr Keep kKeep[] = {
-    {0x802FB050u, 0x802FB0B0u},  // the queue table (kQueueTable)
-    {0x80386900u, 0x80386B00u},  // the display-list variables (kHalfIndex .. kWriteState)
-};
-uint8_t* s_globals;
-uint8_t s_objects[4096][kObjectSize];
-
-// TEST: the object heap too (SFASSAULT_DRAW_HEAP_TEST).
-constexpr uint32_t kHeapLow = 0x80D00000u, kHeapHigh = 0x81000000u;
-uint8_t* s_heap;
-const bool s_heap_test = getenv("SFASSAULT_DRAW_HEAP_TEST") != nullptr;
-void save_for_second_pass(const Far* far, int n) {
-    if (s_heap_test) {
-        if (!s_heap) s_heap = (uint8_t*)malloc(kHeapHigh - kHeapLow);
-        memcpy(s_heap, mem_ptr(kHeapLow), kHeapHigh - kHeapLow);
-    }
-    if (!s_globals) s_globals = (uint8_t*)malloc(kGlobalsHigh - kGlobalsLow);
-    memcpy(s_globals, mem_ptr(kGlobalsLow), kGlobalsHigh - kGlobalsLow);
-    for (int i = 0; i < n; i++) memcpy(s_objects[i], mem_ptr(far[i].object), kObjectSize);
-}
-void restore_after_second_pass(const Far* far, int n) {
-    // The display-list write state lives outside the globals too; keep it wherever it is.
+// What the second pass may change and the game must not see. Drawing a model leaves more
+// behind than its display lists: a byte in the object (+0x100), flags in its model's records,
+// the GX library's record of the state it set, and other globals. The game's logic reads some
+// of them later, and the console's game never saw them change, so the second pass runs under
+// a write journal (gcn-recomp, mem_journal_begin) that puts back everything it wrote except
+// what its display lists need: the room it drew into (between the half's next list and its
+// lowest queue node, as they were before), the write position, and the queues' table and
+// heads.
+int journal_keep(MemRange* keep) {
     const uint32_t state = mem_r32(kWriteState);
-    uint32_t from = kGlobalsLow;
-    auto put_back = [&](uint32_t to) {
-        if (to > from) memcpy(mem_ptr(from), s_globals + (from - kGlobalsLow), to - from);
-    };
-    for (const Keep& k : kKeep) {
-        put_back(k.low);
-        from = k.high;
+    const uint32_t top = mem_r32(queue_top_address());
+    const uint32_t queues = mem_r32(kQueueTable + 32);
+    int n = 0;
+    if (in_ram(state)) {
+        keep[n++] = {state, state + 16};
+        const uint32_t cur = mem_r32(state + 8);
+        if (in_ram(cur) && in_ram(top) && top > cur) keep[n++] = {cur, top};
     }
-    if (state >= from && state + 32 <= kGlobalsHigh) {
-        put_back(state);
-        from = state + 32;
-    }
-    put_back(kGlobalsHigh);
-    for (int i = n - 1; i >= 0; i--) memcpy(mem_ptr(far[i].object), s_objects[i], kObjectSize);
-    if (s_heap_test) memcpy(mem_ptr(kHeapLow), s_heap, kHeapHigh - kHeapLow);
+    keep[n++] = {kQueueTable, kQueueTable + 0x60};
+    if (in_ram(queues)) keep[n++] = {queues, queues + 0x40};
+    return n;
 }
 
 }  // namespace
@@ -350,8 +323,8 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     const uint32_t top_before = mem_r32(queue_top_address());
     const bool diff = s_diff.on();
     if (diff) s_diff.take();
-    static const bool restore = !getenv("SFASSAULT_DRAW_NO_RESTORE");
-    if (restore) save_for_second_pass(s_far + first, s_far_count - first);
+    MemRange keep[4];
+    mem_journal_begin(keep, journal_keep(keep));
     clock_uncounted_begin();
     s_pass2 = true;
     for (int i = first; i < s_far_count; i++) {
@@ -368,7 +341,8 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     }
     s_pass2 = false;
     clock_uncounted_end();
-    if (restore) restore_after_second_pass(s_far + first, s_far_count - first);
+    s_journal_pages += mem_journal_pages();
+    mem_journal_end();
     if (diff) s_diff.report(s_far + first, s_far_count - first);
     s_far_count = first;
     const uint32_t top_after = mem_r32(queue_top_address());
