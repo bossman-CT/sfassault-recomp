@@ -88,10 +88,18 @@
 80070C98 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
 80088F78 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
 # The two functions that turn a model's distance into its share of the range (fn_80068C7C,
-# and fn_80070BD0 for one caller): on entry src/draw_distance.cpp works out what the share
-# would have been at the original distance, and on the way out, when the model is drawn
-# only because of the setting, the rest of its drawing is made free in guest time
-# (clock_uncounted_until_return), so the game's timing stays the console's.
+# and fn_80070BD0 for one caller), and the draw-list walk that calls each object's draw
+# callback (fn_8003CA20: its entry, the call and its exit). The game's own pass draws at its
+# own distance; src/draw_distance.cpp notes the objects the setting would draw more of, and
+# when the walk is done calls their callbacks again for just those models, off the guest's
+# clock (clock_uncounted_begin), so the game's timing stays the console's.
+8003CA20 { void sfassault_draw_list_enter(void); sfassault_draw_list_enter(); } { uint32_t ea = (c->r[1] + (uint32_t)-32); ST32(ea, c->r[1]); c->r[1] = ea; }
+8003CA64 { uint32_t sfassault_draw_callback(uint32_t); void sfassault_draw_callback_done(uint32_t); uint32_t t = c->ctr; c->lr = 0x8003CA68u; uint32_t o = sfassault_draw_callback(c->r[3]); call_indirect(c, t); sfassault_draw_callback_done(o); }
+8003CB3C { void sfassault_draw_list_done(CPU*); c->lr = c->r[0]; sfassault_draw_list_done(c); }
+# The walk of the display-list queues at the end of the frame (fn_801751BC) takes a back-edge
+# per node; the console never took one for a node the second pass added.
+8017524C { int sfassault_extra_node(uint32_t); if ((!CRB(2))) { if (!sfassault_extra_node(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
+80175260 { void sfassault_queue_walk_done(void); sfassault_queue_walk_done(); c->r[3] = LD16((c->r[13] + (uint32_t)-26396)); }
 80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
 80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }
 80070C70 { void sfassault_share_done(CPU*); c->f[1].u = c->f[5].u; sfassault_share_done(c); }

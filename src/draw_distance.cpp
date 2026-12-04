@@ -139,50 +139,271 @@ struct Log {
     }
 } s_log;
 
-// Free extra drawing. A model the game would not draw at its own distance, drawn only
-// because of the setting, is drawn in an uncounted region (gcn-recomp,
-// clock_uncounted_until_return): its drawing costs no guest time, so every frame keeps the
+// Free extra drawing. The game's own draw pass runs exactly as on the console: every read of
+// the distance gives the game's own value, so it draws and pays for what it always did. Then
+// the models only the setting draws are drawn in a second pass, run in an uncounted region
+// (gcn-recomp, clock_uncounted_begin): it costs no guest time, so every frame keeps the
 // console's timing and a recording replays the same at any setting.
 //
-// The decision is made where the game turns a model's distance into its share of the range
-// (fn_80068C7C, and fn_80070BD0 for one caller; recomp/patches.txt). Both are pure: they read
-// the camera and the model's position, write only below their own stack frame, and take no
-// back-edge, so they cost no guest time either way. On entry the function is run a first
-// time on a copy of the CPU at the original distance (s_shadow). fn_80068C7C mostly gets
-// its range from its caller, which worked it out from the reads below: a multiple of the
-// distance plus a multiple of the offset, both scaled by the same factor, so the original
-// range is the one passed divided by that factor. On the way out, if the real share draws
-// the model (0 to 1) and the original one would not have, the region opens for the rest of
-// that model's drawing: to the return of the function that asked. When that is one of the
-// two helpers that only pass a share on (fn_80070C78, the range for a draw callback, and
-// fn_80068ABC, a visible-or-not), it is the helper's caller instead. A model the original
-// distance draws, faded or not, is counted as it always was.
-CPU s_copy;
-bool s_shadow;
-struct Pending {
-    bool on;
-    double original;
-    uint32_t sp, lr;
-} s_pending;
-double s_last_factor = 1.0;  // what the latest read was multiplied by
+// The game draws a list of objects with fn_8003CA20, which calls each one's draw callback
+// (its +44, with the object; recomp/patches.txt). The decision is made where the game turns
+// a model's distance into its share of the range (fn_80068C7C, and fn_80070BD0 for one
+// caller). Both are pure: they read the camera and the model's position, write only below
+// their own stack frame, and take no back-edge. So on entry each is first run on a copy of
+// the CPU (s_shadow), which costs nothing, at the other distance:
+//
+// - In the game's own pass, at the setting's distance. When that would draw a model the
+//   game's distance leaves out, its object goes on a list for the second pass.
+// - In the second pass, which calls the listed objects' callbacks again when fn_8003CA20 is
+//   done, at the game's own distance. When that draws the model, the first pass drew it, and
+//   the second pass is told it is out of range. Only the models the setting adds are drawn.
+//
+// fn_80068C7C mostly gets its range from its caller, worked out from the reads: a multiple of
+// the distance plus a multiple of the offset, so the range at another distance is the one
+// passed times the ratio of the two.
+//
+// A model the game draws faded (0.8 to 1 of its range) costs the game another amount than one
+// at full strength (almost faded out, it is skipped), so the game's own pass draws it faded,
+// as on the console, and the second pass draws it again at full strength. The faded copy
+// blends over the full one, which looks the same.
+CPU s_copy, s_pass2_cpu;
+bool s_shadow, s_pass2;
+double s_shadow_scale = 1.0;  // what the shadow's reads are multiplied by
+double s_pending = -1.0;      // the shadow's share
+bool s_pending_on;
+double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
 
-// Where fn_80070C78's and fn_80068ABC's calls of fn_80068C7C return.
-bool passes_share_on(uint32_t lr) { return lr == 0x80070CACu || lr == 0x80068B34u || lr == 0x80068B50u; }
+uint32_t s_trace_frame;  // the guest frame, for the diagnostics
+uint32_t s_object;  // the object whose callback fn_8003CA20 is running
+int s_depth;        // fn_8003CA20's nesting
+struct Far {
+    int depth;
+    uint32_t object;
+};
+Far s_far[4096];
+int s_far_count;
+
+// The queue nodes the second pass added, per half of the display-list buffer: nodes are
+// taken from the top of the half downwards, so each second pass's nodes lie between the top
+// before it and the top after. The game walks a half's four queues at the end of the frame
+// (fn_801751BC), one back-edge per node; for these nodes the walk's back-edge is not counted
+// (recomp/patches.txt), as the console never took it.
+struct Span {
+    uint32_t low, high;
+};
+Span s_spans[2][256];
+int s_span_count[2];
+uint32_t queue_top_address() { return kQueueTable + (mem_r32(kHalfIndex) & 1) * 4 + 40; }
 
 bool drawn(double share) { return share >= 0.0 && share < 1.0; }
 
+// The fade (fn_80070B80): full strength below 0.8 of the range, (1 - share) x 5 from there.
+constexpr double kFadeFrom = 0.8;
+
+// SFASSAULT_DRAW_TRACE=<from>:<to>:<file>: for checking that a setting above Original keeps
+// the console's timing. Every share call of the game's own pass in those frames, with the
+// back-edge count it was made at, and its share. A run at Original and one above it must
+// write the same counts; the first that differs follows the model whose drawing cost guest
+// time. The run ends after <to>.
+struct Trace {
+    FILE* f = nullptr;
+    uint32_t from = 0, to = 0, frame = 0;
+    Trace() {
+        settings::on_guest_frame(next_frame);
+        const char* e = getenv("SFASSAULT_DRAW_TRACE");
+        char path[512];
+        if (!e || sscanf(e, "%u:%u:%511s", &from, &to, path) != 3) return;
+        f = fopen(path, "w");
+    }
+    static void next_frame(uint32_t fr);
+    bool on() const { return f && frame >= from && frame <= to; }
+} s_trace;
+void Trace::next_frame(uint32_t fr) {
+    s_trace.frame = fr;
+    s_trace_frame = fr;
+    if (s_trace.on()) fprintf(s_trace.f, "F %u %llu\n", fr, (unsigned long long)g_vcount);
+    if (fr == s_trace.to + 1 && s_trace.f) {  // a diagnostic run: done
+        fclose(s_trace.f);
+        fflush(stderr);
+        _Exit(0);
+    }
+}
+
+// SFASSAULT_DRAW_DIFF=<from>:<to>: in those frames, what each second pass changed in guest
+// memory, as ranges, to stderr. Diagnostic: copies all of RAM before each pass.
+struct Diff {
+    uint32_t from = 0, to = 0;
+    uint8_t* before = nullptr;
+    Diff() {
+        const char* e = getenv("SFASSAULT_DRAW_DIFF");
+        if (!e || sscanf(e, "%u:%u", &from, &to) != 2) return;
+        before = (uint8_t*)malloc(RAM_SIZE);
+    }
+    bool on() const { return before && s_trace_frame >= from && s_trace_frame <= to; }
+    void take() { memcpy(before, mem_ptr(0x80000000u), RAM_SIZE); }
+    void report(const Far* far, int n) {
+        const uint8_t* now = mem_ptr(0x80000000u);
+        fprintf(stderr, "[draw diff] frame %u, %d objects:", s_trace_frame, n);
+        for (int i = 0; i < n && i < 16; i++) fprintf(stderr, " %08X", far[i].object);
+        fputc('\n', stderr);
+        int shown = 0;
+        for (uint32_t a = 0; a < RAM_SIZE && shown < 400;) {
+            if (now[a] == before[a]) { a++; continue; }
+            uint32_t b = a, gap = 0;
+            while (b < RAM_SIZE && gap < 16) { gap = now[b] == before[b] ? gap + 1 : 0; b++; }
+            const uint32_t len = b - gap - a;
+            fprintf(stderr, "[draw diff]   %08X +%u (%02X -> %02X)%c", 0x80000000u + a, len, before[a], now[a], '\n');
+            // Which listed object points near it, and from which offset.
+            for (int i = 0; i < n; i++)
+                for (uint32_t o = 0; o < 0x400; o += 4) {
+                    const uint32_t v = mem_r32(far[i].object + o);
+                    if (v >= 0x80000000u && 0x80000000u + a >= v && 0x80000000u + a < v + 0x1000)
+                        fprintf(stderr, "[draw diff]     object %08X +%X -> %08X, +%X%c", far[i].object, o, v,
+                                0x80000000u + a - v, '\n');
+                }
+            shown++;
+            a = b;
+        }
+    }
+} s_diff;
+
+// What the second pass may change and the game must not see. Drawing a model also leaves
+// things behind besides its display lists: a byte in the object (+0x100), the GX library's
+// record of the state it set, and other globals. The game's logic reads some of them later,
+// so the console's game would not have seen them changed. Before the second pass the game's
+// globals (kGlobalsLow to kGlobalsHigh) and each listed object are copied, and afterwards put
+// back, all but what the display lists themselves need: the queue table and the
+// display-list variables, kept as the second pass left them.
+constexpr uint32_t kGlobalsLow = 0x80290000u, kGlobalsHigh = 0x803E0000u;
+constexpr uint32_t kObjectSize = 0x200u;
+struct Keep {
+    uint32_t low, high;
+};
+constexpr Keep kKeep[] = {
+    {0x802FB050u, 0x802FB0B0u},  // the queue table (kQueueTable)
+    {0x80386900u, 0x80386B00u},  // the display-list variables (kHalfIndex .. kWriteState)
+};
+uint8_t* s_globals;
+uint8_t s_objects[4096][kObjectSize];
+
+// TEST: the object heap too (SFASSAULT_DRAW_HEAP_TEST).
+constexpr uint32_t kHeapLow = 0x80D00000u, kHeapHigh = 0x81000000u;
+uint8_t* s_heap;
+const bool s_heap_test = getenv("SFASSAULT_DRAW_HEAP_TEST") != nullptr;
+void save_for_second_pass(const Far* far, int n) {
+    if (s_heap_test) {
+        if (!s_heap) s_heap = (uint8_t*)malloc(kHeapHigh - kHeapLow);
+        memcpy(s_heap, mem_ptr(kHeapLow), kHeapHigh - kHeapLow);
+    }
+    if (!s_globals) s_globals = (uint8_t*)malloc(kGlobalsHigh - kGlobalsLow);
+    memcpy(s_globals, mem_ptr(kGlobalsLow), kGlobalsHigh - kGlobalsLow);
+    for (int i = 0; i < n; i++) memcpy(s_objects[i], mem_ptr(far[i].object), kObjectSize);
+}
+void restore_after_second_pass(const Far* far, int n) {
+    // The display-list write state lives outside the globals too; keep it wherever it is.
+    const uint32_t state = mem_r32(kWriteState);
+    uint32_t from = kGlobalsLow;
+    auto put_back = [&](uint32_t to) {
+        if (to > from) memcpy(mem_ptr(from), s_globals + (from - kGlobalsLow), to - from);
+    };
+    for (const Keep& k : kKeep) {
+        put_back(k.low);
+        from = k.high;
+    }
+    if (state >= from && state + 32 <= kGlobalsHigh) {
+        put_back(state);
+        from = state + 32;
+    }
+    put_back(kGlobalsHigh);
+    for (int i = n - 1; i >= 0; i--) memcpy(mem_ptr(far[i].object), s_objects[i], kObjectSize);
+    if (s_heap_test) memcpy(mem_ptr(kHeapLow), s_heap, kHeapHigh - kHeapLow);
+}
+
 }  // namespace
+
+// fn_8003CA20's entry, its call of an object's callback, and its exit.
+void trace_point(char what) {
+    if (!s_pass2 && s_trace.on()) fprintf(s_trace.f, "%c %llu\n", what, (unsigned long long)g_vcount);
+}
+extern "C" void sfassault_draw_list_enter() {
+    trace_point('E');
+    if (!s_pass2) s_depth++;
+}
+extern "C" uint32_t sfassault_draw_callback(uint32_t object) {
+    const uint32_t outer = s_object;
+    s_object = object;
+    return outer;
+}
+extern "C" void sfassault_draw_callback_done(uint32_t outer) { s_object = outer; }
+
+extern "C" void sfassault_draw_list_done(CPU* c) {
+    trace_point('X');
+    if (s_pass2) return;
+    int first = s_far_count;
+    while (first > 0 && s_far[first - 1].depth == s_depth) first--;
+    s_depth--;
+    if (first == s_far_count) return;
+    // The second pass, on a copy of the CPU as fn_8003CA20 leaves it, its frame still there.
+    s_pass2_cpu = *c;
+    CPU* p = &s_pass2_cpu;
+    const int half = mem_r32(kHalfIndex) & 1;
+    const uint32_t top_before = mem_r32(queue_top_address());
+    const bool diff = s_diff.on();
+    if (diff) s_diff.take();
+    static const bool restore = !getenv("SFASSAULT_DRAW_NO_RESTORE");
+    if (restore) save_for_second_pass(s_far + first, s_far_count - first);
+    clock_uncounted_begin();
+    s_pass2 = true;
+    for (int i = first; i < s_far_count; i++) {
+        const uint32_t object = s_far[i].object;
+        const uint32_t callback = mem_r32(object + 44);
+        if (!callback || !(mem_r16(object + 6) & 1)) continue;  // as fn_8003CA20 checks
+        p->r[3] = object;
+        p->ctr = callback;
+        p->lr = 0x8003CA68u;
+        const uint32_t outer = sfassault_draw_callback(object);
+        call_indirect(p, callback);
+        sfassault_draw_callback_done(outer);
+        s_regions++;
+    }
+    s_pass2 = false;
+    clock_uncounted_end();
+    if (restore) restore_after_second_pass(s_far + first, s_far_count - first);
+    if (diff) s_diff.report(s_far + first, s_far_count - first);
+    s_far_count = first;
+    const uint32_t top_after = mem_r32(queue_top_address());
+    if (top_after < top_before && s_span_count[half] < 256) s_spans[half][s_span_count[half]++] = {top_after, top_before};
+}
+
+// fn_801751BC's walk of the queues: whether a node is one the second pass added, and the end
+// of the walk.
+extern "C" int sfassault_extra_node(uint32_t node) {
+    const int half = mem_r32(kHalfIndex) & 1;
+    for (int i = 0; i < s_span_count[half]; i++)
+        if (node >= s_spans[half][i].low && node < s_spans[half][i].high) return 1;
+    return 0;
+}
+extern "C" void sfassault_queue_walk_done() {
+    trace_point('W');
+    s_span_count[mem_r32(kHalfIndex) & 1] = 0;
+}
 
 // range_arg: the function takes its range in f2 when that is above 0 (fn_80068C7C).
 extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
-    s_pending.on = false;
-    if (s_shadow || factor() == 1.0 || !clock_is_virtual()) return;
-    // The registers are all the function reads or writes; spr[] and the rest are left as
-    // the last copy had them.
+    s_pending_on = false;
+    if (s_shadow) return;
+    if (!s_pass2 && s_trace.on()) fprintf(s_trace.f, "S %08X %llu\n", c->lr, (unsigned long long)g_vcount);
+    const double f = factor();
+    if (f == 1.0 || !clock_is_virtual()) return;
+    // In the game's own pass, a share asked outside a callback of fn_8003CA20 draws nothing more.
+    if (!s_pass2 && !s_object) return;
+    // The share at the other distance. The registers are all the function reads or writes.
     memcpy(&s_copy, c, offsetof(CPU, spr));
     s_copy.host = c->host;
-    if (range_arg && s_copy.f[2].d > 0.0 && s_last_factor != 1.0) {
-        const double r = s_copy.f[2].d / s_last_factor;
+    s_shadow_scale = s_pass2 ? 1.0 : f;
+    const double ratio = s_pass2 ? 1.0 / s_last_factor : f;
+    if (range_arg && s_copy.f[2].d > 0.0 && ratio != 1.0) {
+        const double r = s_copy.f[2].d * ratio;
         s_copy.f[2].d = r;
         s_copy.ps1[2] = r;
     }
@@ -191,28 +412,39 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     fn(&s_copy);
     g_vcount = count;
     s_shadow = false;
-    s_pending = {true, s_copy.f[1].d, c->r[1], c->lr};
+    s_pending = s_copy.f[1].d;
+    s_pending_on = true;
 }
 
 extern "C" void sfassault_share_done(CPU* c) {
-    if (s_shadow || !s_pending.on) return;
-    s_pending.on = false;
-    if (!drawn(c->f[1].d) || drawn(s_pending.original)) return;
-    const uint32_t frame = passes_share_on(s_pending.lr) ? mem_r32(s_pending.sp) : s_pending.sp;
-    clock_uncounted_until_return(c, frame);
-    s_regions++;
+    if (s_shadow) return;
+    if (!s_pass2 && s_trace.on()) fprintf(s_trace.f, "D %.4f\n", c->f[1].d);
+    if (!s_pending_on) return;
+    s_pending_on = false;
+    if (s_pass2) {
+        // The game's own pass drew this one at full strength.
+        if (drawn(s_pending) && s_pending < kFadeFrom) {
+            c->f[1].d = -1.0;
+            c->ps1[1] = -1.0;
+        }
+        return;
+    }
+    const double own = c->f[1].d;
+    if (drawn(own) && own < kFadeFrom) return;   // full strength either way
+    if (!drawn(s_pending) || s_pending >= (drawn(own) ? kFadeFrom : 1.0)) return;  // nothing more to draw
+    if (s_far_count && s_far[s_far_count - 1].object == s_object && s_far[s_far_count - 1].depth == s_depth) return;
+    if (s_far_count < (int)(sizeof s_far / sizeof s_far[0])) s_far[s_far_count++] = {s_depth, s_object};
 }
 
 // The game's reads of the draw distance and its offset (recomp/patches.txt), all in model
-// draw code: returns what the code is to use instead. At Original that is the value itself,
-// and the buffer is not looked at.
+// draw code: returns what the code is to use instead. The game's own pass gets the value
+// itself; the second pass gets it times the setting, while the display-list buffer has room.
 extern "C" double sfassault_draw_range(double v) {
-    if (s_shadow) return v;
-    const double f = factor();
-    if (f == 1.0) {
+    if (s_shadow) return v * s_shadow_scale;
+    if (!s_pass2) {
         if (getenv_log()) room_for_more();
         return v;
     }
-    s_last_factor = room_for_more() ? f : 1.0;
+    s_last_factor = room_for_more() ? factor() : 1.0;
     return v * s_last_factor;
 }
