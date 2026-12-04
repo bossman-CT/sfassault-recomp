@@ -57,3 +57,8 @@ The #89 recording, replayed hidden with `--fast` at the player's settings (16:9,
   only at 4 and 6 single checkpoints of lens-flare display lists, which match again 30 frames on.
 - `tools/regress.ps1 -Every 600` against a baseline from the previous pin (430be58): fortuna and
   title-short SAME.
+- Two later live crashes at the same moment, one at internal scale 5 (11 minutes from the
+  mission's save, 46570 frames) and one after lowering it to 1 (2 minutes, 11854 frames), are
+  the same read: lr 818E79C0, physical 0x01D56860. On the fixed build each replays to its end
+  at scale 1 and at scale 5, with frame dumping (`--dump-every=60`) on one of the two, and
+  their state hashes match at every checkpoint. Neither scale nor dumping changes the state.
