@@ -1,0 +1,35 @@
+// The second pass: drawing more than the game does at no cost to its timing.
+//
+// A feature that wants objects drawn that the game leaves out (beyond its draw distance,
+// outside its 4:3 view) must not make the game's own pass do the extra work: that costs guest
+// time, and it leaves memory the game reads later, so the game would run differently from the
+// console and replays would part from their recordings. Instead the game's own pass runs as on
+// the console, and the feature marks the objects it wants more of. When the game's list of
+// objects is done (fn_8003CA20), their draw callbacks run again, off the guest's clock and
+// under a write journal, and their draws are linked and run with the game's own. The feature's
+// hooks then see running() and draw only what the game's pass didn't.
+//
+// See docs/dev/second-pass.md, and draw_distance.cpp for a user.
+#pragma once
+#include <cstdint>
+#include <cstdio>
+
+namespace second_pass {
+
+// In the game's own pass, from code under an object's draw callback: draw that object again in
+// the second pass. Marking it twice draws it once. Does nothing outside a callback.
+void mark();
+// The object whose draw callback is running, in either pass; 0 outside one.
+uint32_t current_object();
+// The second pass is drawing: the feature's hooks decide what more is drawn.
+bool running();
+// Whether this frame's display-list buffer still has room for more: extra drawing must stop
+// short of what the game's own may need.
+bool room_for_more();
+// SFASSAULT_SECOND_PASS_LOG=1: the pass prints its counts every 600 frames.
+bool logging();
+// SFASSAULT_DRAW_TRACE: the trace file while a traced frame runs, else null. A feature may add
+// its own lines; the game's own pass must write the same ones at every setting.
+FILE* trace();
+
+}  // namespace second_pass

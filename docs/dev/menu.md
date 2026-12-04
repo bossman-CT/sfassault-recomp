@@ -444,7 +444,8 @@ The **Layer** column says who builds an entry: **up** for gcn-recomp (generic) a
 **here** for this project (Star Fox Assault). The **Roadmap** column gives the milestone
 (and issue) from `docs/status.md`. Items marked "candidate" aren't on the roadmap yet.
 Everything that changes the original game is off by default. Graphics and audio defaults
-match what the runtime does today (2x internal scale, 4:3, VSync off).
+match what the runtime does today (2x internal scale, 4:3, VSync off). Draw distance
+defaults to 2x: it changes only what is drawn far away, never how the game plays.
 
 ### Game
 
@@ -461,6 +462,7 @@ match what the runtime does today (2x internal scale, 4:3, VSync off).
 |---|---|---|---|
 | Display | Window mode (windowed, borderless, fullscreen); display; VSync; frame cap | up | M4 |
 | Rendering | Internal resolution (`render_set_internal_scale`, 1x to 8x); anti-aliasing; shader cache status | up | M4 |
+| Rendering | Draw distance: Original, 2x to 8x, Unlimited (`graphics.draw_distance`, docs/dev/draw-distance.md) | here | #76 |
 | Aspect ratio | Output aspect (4:3, 16:9, 16:10, 21:9, window), replacing the fixed 4:3 letterbox | up | M4 #11 |
 | Aspect ratio | Widescreen projection; HUD placement (centered 4:3, stretched, at the edges); culling margin | here | M4 #11 |
 | Frame rate | Target rate (native, 60, 120, 144, unlimited) through `recomp/steps.txt` and `step_set_scale`. Done: 60 / 120 (`graphics.frame_rate`, docs/dev/frame-rate.md) | up (mechanism), here (which modes allow what) | M4 #12 |

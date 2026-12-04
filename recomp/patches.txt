@@ -56,3 +56,60 @@
 800C3398 { extern int32_t sfa_movie_skip_after(void); c->cr[0] = CMPS((int32_t)c->r[0], sfa_movie_skip_after()); }
 # A scene the game plays itself, where it tests Start each frame.
 800ABE38 { extern uint32_t sfa_scene_start(uint32_t, uint32_t); c->r[0] = sfa_scene_start(c->r[30], c->r[0] & 0x1000u); SET_CR0(c->r[0]); }
+
+# Draw distance (issues #76, #28, src/draw_distance.cpp). The game draws a model only within
+# a scene-wide distance of the camera (sda-29516, 0x80385DD4, worked out every frame by
+# fn_80071054) plus an offset (sda-29512), fading it out over the last fifth. These are all
+# the game's reads of the two, every one in a model's draw code (fn_80068ABC, fn_80068C7C,
+# fn_8006A510, fn_8006BA14, fn_8006E2A8, fn_8006EB8C, fn_8006F414, fn_8007017C, fn_80070BD0,
+# fn_80070C78, fn_80088B00). Each reads the value times the Draw distance setting, or the
+# value itself at Original or when the frame's display-list buffer is running low.
+80068AEC { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[2].d = v; c->ps1[2] = v; }
+80068B00 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+80068CBC { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[31].d = v; c->ps1[31] = v; }
+8006A54C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+8006A56C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+8006BA5C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+8006BA7C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+8006E3F0 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[2].d = v; c->ps1[2] = v; }
+8006EC3C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+8006EC50 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+8006F554 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+8006F56C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+8006FE8C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+80070264 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+8007027C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+80070360 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+8007056C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+80070754 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[1].d = v; c->ps1[1] = v; }
+80070BD0 { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80070BD0, 0); } { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[3].d = v; c->ps1[3] = v; }
+80070BE4 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+80070C8C { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range(LDF32(ea)); c->f[3].d = v; c->ps1[3] = v; }
+80070C98 { double sfassault_draw_range(double); uint32_t ea = (c->r[13] + (uint32_t)-29512); double v = sfassault_draw_range(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+80088F78 { double sfassault_draw_range_grid(double); uint32_t ea = (c->r[13] + (uint32_t)-29516); double v = sfassault_draw_range_grid(LDF32(ea)); c->f[0].d = v; c->ps1[0] = v; }
+# The two functions that turn a model's distance into its share of the range (fn_80068C7C,
+# and fn_80070BD0 for one caller), and the draw-list walk that calls each object's draw
+# callback (fn_8003CA20: its entry, the call and its exit). The game's own pass draws at its
+# own distance; src/draw_distance.cpp notes the objects the setting would draw more of, and
+# when the walk is done calls their callbacks again for just those models, off the guest's
+# clock (clock_uncounted_begin), so the game's timing stays the console's.
+8003CA20 { void sfassault_draw_list_enter(void); sfassault_draw_list_enter(); } { uint32_t ea = (c->r[1] + (uint32_t)-32); ST32(ea, c->r[1]); c->r[1] = ea; }
+8003CA64 { uint32_t sfassault_draw_callback(uint32_t); void sfassault_draw_callback_done(uint32_t); uint32_t t = c->ctr; c->lr = 0x8003CA68u; uint32_t o = sfassault_draw_callback(c->r[3]); call_indirect(c, t); sfassault_draw_callback_done(o); }
+8003CB3C { void sfassault_draw_list_done(CPU*); c->lr = c->r[0]; sfassault_draw_list_done(c); }
+# The walk of the display-list queues at the end of the frame (fn_801751BC) takes a back-edge
+# per node; the console never took one for a node the second pass added.
+80175238 { void sfassault_walk_node(uint32_t); sfassault_walk_node(c->r[30]); c->r[3] = LD32(c->r[30]); }
+8017524C { int sfassault_walk_next(uint32_t); if ((!CRB(2))) { if (!sfassault_walk_next(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
+80175250 { void sfassault_walk_leave(void); sfassault_walk_leave(); c->r[29] = c->r[29] + (uint32_t)1; }
+80175260 { void sfassault_queue_walk_done(void); sfassault_queue_walk_done(); c->r[3] = LD16((c->r[13] + (uint32_t)-26396)); }
+# fn_801752CC starts a half of the display-list buffer afresh: its top store. The second pass
+# forgets the nodes and writes it kept for that half (frames that draw nothing don't walk it).
+80175304 { void sfassault_half_reset(uint32_t); ST32((c->r[3] + (uint32_t)40), c->r[0]); sfassault_half_reset(c->r[3] + (uint32_t)40); }
+# In the second pass the game's flush links nothing and a reset keeps the pass's entries
+# first (src/second_pass.cpp): the flush's links would be half put back by the pass's journal.
+80176C74 { int sfassault_flush_enter(void); if (sfassault_flush_enter()) { RET(); } { uint32_t ea = (c->r[1] + (uint32_t)-16); ST32(ea, c->r[1]); c->r[1] = ea; } }
+80176690 { void sfassault_lists_reset(void); sfassault_lists_reset(); c->r[0] = 0x0u; }
+80176D4C { void sfassault_flush_done(CPU*); c->lr = c->r[0]; sfassault_flush_done(c); }
+80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
+80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }
+80070C70 { void sfassault_share_done(CPU*); c->f[1].u = c->f[5].u; sfassault_share_done(c); }
