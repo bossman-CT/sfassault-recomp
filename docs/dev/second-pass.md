@@ -35,13 +35,18 @@ draws themselves.
    journal (gcn-recomp's `mem_journal_begin` / `mem_journal_end_undone`). The journal keeps
    the display-list buffer's free room the pass drew into, its write state, the queue table, the
    queues' heads and the link word of each queue's last node (the pass's nodes hang from it, and
-   the game's own nodes added later hang from the pass's); it puts every other write back. While the pass runs, `second_pass::running()`
-   is true, and the feature's hooks make the callbacks draw only what the game's own pass didn't.
+   the game's own nodes added later hang from the pass's); it puts every other write back. While
+   the pass runs, `second_pass::running()` is true, and the feature's hooks make the callbacks
+   draw only what the game's own pass didn't.
 3. **The sort lists.** Most models add an entry to one of two sort lists (0x802FBA80,
-   0x802FBAC0), which `fn_80176C74` sorts and links into the queues at the end of drawing. The
-   pass's entries are kept aside, and when the game's own `fn_80176C74` returns (80176D4C) they
-   are linked by running it again on them alone, uncounted, under a journal that keeps only the
-   links.
+   0x802FBAC0), which `fn_80176C74` sorts and links into the queues; the game resets the lists
+   (`fn_80176690`) and flushes them many times a frame, between its layers. The callbacks the
+   pass runs do the same, but what a flush links in the pass would be half put back by the
+   journal (the queues' tails kept, the packets' links not), and the game's next packet would cut
+   its queue's chain short. So in the pass the flush links nothing (hooked on entry at 80176C74)
+   and a reset (80176690) first keeps the entries: the pass's entries are all kept aside, and
+   when the game's own `fn_80176C74` next returns (80176D4C) they are linked by running it again
+   on them alone, uncounted, under a journal that keeps only the links.
 4. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
    Nodes from the pass (the span of the buffer's top it used, per half) run in an uncounted
    region, with the pass's undone writes (lists and vertex data kept with the model) swapped in
@@ -84,3 +89,9 @@ feature).
   must give the same file: the first line that differs is where timing parted.
 - `GCN_STATE_HASH=600:<file>` on a replay at two settings: the pad polls and virtual time must
   match at every line.
+- `SFASSAULT_PIPE_LOG=<file>` writes, at every frame's end, the back-edge count and how full the
+  gather pipe's line is. Two runs at different settings must give the same file; the first line
+  that differs is the frame to trace. The trace's lines carry the same count and fill, and it
+  also has a line per queue node walked (N: address, half, whether the pass added it), per queue
+  end (Q), per flush (C) and per pass (G: the pipe before and after; T: the buffer's top before
+  and after).

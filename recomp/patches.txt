@@ -105,6 +105,10 @@
 # fn_801752CC starts a half of the display-list buffer afresh: its top store. The second pass
 # forgets the nodes and writes it kept for that half (frames that draw nothing don't walk it).
 80175304 { void sfassault_half_reset(uint32_t); ST32((c->r[3] + (uint32_t)40), c->r[0]); sfassault_half_reset(c->r[3] + (uint32_t)40); }
+# In the second pass the game's flush links nothing and a reset keeps the pass's entries
+# first (src/second_pass.cpp): the flush's links would be half put back by the pass's journal.
+80176C74 { int sfassault_flush_enter(void); if (sfassault_flush_enter()) { RET(); } { uint32_t ea = (c->r[1] + (uint32_t)-16); ST32(ea, c->r[1]); c->r[1] = ea; } }
+80176690 { void sfassault_lists_reset(void); sfassault_lists_reset(); c->r[0] = 0x0u; }
 80176D4C { void sfassault_flush_done(CPU*); c->lr = c->r[0]; sfassault_flush_done(c); }
 80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
 80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }

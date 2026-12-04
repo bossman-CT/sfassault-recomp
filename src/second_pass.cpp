@@ -11,6 +11,8 @@
 #include <cstring>
 #include <vector>
 
+uint32_t& pi_fifo_wptr();  // gcn-recomp's write-gather pipe (diagnostics)
+
 namespace {
 
 // The display-list buffer the game builds each frame's draws in : which half is
@@ -113,6 +115,18 @@ struct Entry {
 Entry s_extra[2][4096];
 int s_extra_count[2];
 uint32_t s_extra_frame = ~0u;  // the guest frame they were drawn in
+// How many entries of each list were there before the pass's own: the game's.
+uint32_t s_listed[2];
+// The pass's entries so far, into s_extra.
+void collect_entries() {
+    for (int l = 0; l < 2; l++) {
+        const uint32_t base = mem_r32(kSortList[l] + 28);
+        const uint32_t count = mem_r32(kSortList[l]);
+        for (uint32_t i = s_listed[l]; i < count && s_extra_count[l] < 4096; i++)
+            s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4)};
+        if (count > s_listed[l]) s_listed[l] = count;
+    }
+}
 
 // What a second pass leaves for its display lists outside the room it drew into: lists kept
 // with a model, the vertices and matrices they use. Its journal puts those back, as the game
@@ -140,6 +154,17 @@ void record_undone(uint32_t addr, const uint8_t* written, uint32_t len, void* us
     v->insert(v->end(), written, written + len);
 }
 
+// The second pass's commands go through the gather pipe, which hands the GPU 32 bytes at a
+// time, and a sync command (a token, the end of a frame) takes effect when its line is handed
+// over. So that the game's own commands after them are handed over at the same instructions as
+// on the console, the pipe is filled with no-ops (zero bytes) to the end of the line, which also
+// hands over the pass's last commands, and then with as many as it held when the pass began.
+void pipe_restore(uint32_t fill) {
+    if (g_gp_len)
+        for (uint32_t n = 32 - g_gp_len; n > 0; n--) gp_write8(0);
+    for (uint32_t n = fill; n > 0; n--) gp_write8(0);
+}
+
 void walk_enter(int half) {
     if (s_walk_extra) return;
     s_walk_extra = true;
@@ -158,17 +183,10 @@ void walk_enter(int half) {
     }
 }
 
-// The nodes' commands go through the gather pipe, which hands the GPU 32 bytes at a time, and
-// a sync command (a token, the end of a frame) takes effect when its line is handed over. So
-// that the game's own commands after them are handed over at the same instructions as on the
-// console, the pipe is filled with no-ops (zero bytes) to the end of the line, which also hands
-// over the nodes' last commands while their memory is swapped in, and then with as many as it
-// held when the walk came to them.
+// The nodes' last commands are handed over while their memory is swapped in.
 void walk_leave() {
     if (!s_walk_extra) return;
-    if (g_gp_len)
-        for (uint32_t n = 32 - g_gp_len; n > 0; n--) gp_write8(0);
-    for (uint32_t n = s_walk_fill; n > 0; n--) gp_write8(0);
+    pipe_restore(s_walk_fill);
     for (size_t i = s_saved.size(); i-- > 0;)
         memcpy(mem_ptr(s_saved[i].addr), &s_saved_bytes[s_saved[i].at], s_saved[i].len);
     s_saved.clear();
@@ -200,7 +218,9 @@ struct Trace {
 void Trace::next_frame(uint32_t fr) {
     s_trace.frame = fr;
     s_trace_frame = fr;
-    if (s_trace.on()) fprintf(s_trace.f, "F %u %llu\n", fr, (unsigned long long)g_vcount);
+    if (s_trace.on()) fprintf(s_trace.f, "F %u %llu %08X %u\n", fr, (unsigned long long)g_vcount, pi_fifo_wptr(), g_gp_len);
+    static FILE* pipe_log = [] { const char* e = getenv("SFASSAULT_PIPE_LOG"); return e ? fopen(e, "w") : nullptr; }();
+    if (pipe_log) fprintf(pipe_log, "%u %llu %u\n", fr, (unsigned long long)g_vcount, g_gp_len);
     if (fr == s_trace.to + 1 && s_trace.f) {  // a diagnostic run: done
         fclose(s_trace.f);
         fflush(stderr);
@@ -301,7 +321,7 @@ int journal_keep(MemRange* keep) {
 
 // fn_8003CA20's entry, its call of an object's callback, and its exit.
 static void trace_point(char what) {
-    if (!s_pass2 && s_trace.on()) fprintf(s_trace.f, "%c %llu\n", what, (unsigned long long)g_vcount);
+    if (!s_pass2 && s_trace.on()) fprintf(s_trace.f, "%c %llu %u\n", what, (unsigned long long)g_vcount, g_gp_len);
 }
 extern "C" void sfassault_draw_list_enter() {
     trace_point('E');
@@ -330,8 +350,11 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     if (diff) s_diff.take();
     MemRange keep[kKeepMax];
     const int nkeep = journal_keep(keep);
-    uint32_t listed[2];
-    for (int l = 0; l < 2; l++) listed[l] = mem_r32(kSortList[l]);
+    if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
+    s_extra_frame = s_trace_frame;
+    for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
+    const uint32_t fill = g_gp_len;
+    const uint32_t wptr_before = pi_fifo_wptr();
     mem_journal_begin(keep, nkeep);
     clock_uncounted_begin();
     s_pass2 = true;
@@ -352,14 +375,9 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         s_regions++;
     }
     s_pass2 = false;
-    // The entries the pass added to the sort lists, for the second flush.
-    if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
-    s_extra_frame = s_trace_frame;
-    for (int l = 0; l < 2; l++) {
-        const uint32_t base = mem_r32(kSortList[l] + 28);
-        for (uint32_t i = listed[l]; i < mem_r32(kSortList[l]) && s_extra_count[l] < 4096; i++)
-            s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4)};
-    }
+    if (s_trace.on()) fprintf(s_trace.f, "G %u %u %08X %08X%c", fill, g_gp_len, wptr_before, pi_fifo_wptr(), '\n');
+    pipe_restore(fill);
+    collect_entries();  // the rest of the pass's entries, for the second flush
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
     if (diff) {  // everything the pass wrote, before the journal puts most of it back
@@ -387,8 +405,8 @@ bool extra_node(uint32_t node) {
 // uncounted), and the end of a queue.
 extern "C" void sfassault_walk_node(uint32_t node) {
     if (s_trace.on())
-        fprintf(s_trace.f, "N %08X %d %d %llu%c", node, mem_r32(kHalfIndex) & 1, extra_node(node) ? 1 : 0,
-                (unsigned long long)g_vcount, '\n');
+        fprintf(s_trace.f, "N %08X %d %d %llu %u%c", node, mem_r32(kHalfIndex) & 1, extra_node(node) ? 1 : 0,
+                (unsigned long long)g_vcount, g_gp_len, '\n');
     if (extra_node(node)) walk_enter(mem_r32(kHalfIndex) & 1);
     else walk_leave();
 }
@@ -397,9 +415,32 @@ extern "C" int sfassault_walk_next(uint32_t node) {
     walk_leave();
     return 0;
 }
-extern "C" void sfassault_walk_leave() { walk_leave(); }
+extern "C" void sfassault_walk_leave() {
+    walk_leave();
+    if (s_trace.on()) fprintf(s_trace.f, "Q %llu %u\n", (unsigned long long)g_vcount, g_gp_len);
+}
+// The game's own flush (fn_80176C74) and the lists' reset (fn_80176690), on entry. The
+// callbacks the pass runs may flush the lists, as the game's pass does between its layers, but
+// what the flush links in the pass would be put back by its journal, all but the queues' heads:
+// a queue's tail would be left on a packet already in its chain, and the game's next packet
+// would cut the rest of the chain off. So in the pass the flush links nothing; its entries are
+// kept aside like the rest, for the second flush. A reset in the pass keeps its entries first.
+extern "C" int sfassault_flush_enter() {
+    if (!s_pass2) return 0;
+    collect_entries();
+    return 1;
+}
+extern "C" void sfassault_lists_reset() {
+    if (!s_pass2) return;
+    collect_entries();
+    s_listed[0] = s_listed[1] = 0;
+}
+
 // fn_80176C74's exit: link the second pass's entries.
 extern "C" void sfassault_flush_done(CPU* c) {
+    if (s_trace.on())
+        fprintf(s_trace.f, "C %d %d %d %u %u\n", s_pass2 ? 1 : 0, s_flush2 ? 1 : 0, s_extra_count[0] + s_extra_count[1],
+                mem_r32(kSortList[0]), mem_r32(kSortList[1]));
     if (s_flush2 || s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
     // What linking writes: the queues' heads and the link word of each queue's last packet
     // (journal_keep), the link word (+8) of each packet linked, and nothing else.
@@ -412,6 +453,7 @@ extern "C" void sfassault_flush_done(CPU* c) {
         }
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;
+    const uint32_t fill = g_gp_len;
     mem_journal_begin(keep, n);
     clock_uncounted_begin();
     for (int l = 0; l < 2; l++) {
@@ -430,6 +472,8 @@ extern "C" void sfassault_flush_done(CPU* c) {
     p->lr = 0x80177614u;
     call_indirect(p, kFlush);
     s_flush2 = false;
+    if (s_trace.on()) fprintf(s_trace.f, "L %u %u%c", fill, g_gp_len, '\n');
+    pipe_restore(fill);
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
     mem_journal_end();
