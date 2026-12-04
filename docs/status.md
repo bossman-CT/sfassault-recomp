@@ -114,4 +114,6 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 
 - Modules `m7` and `m009` aren't built, because they share module ID 11 with `m8` (#22).
 - System-font text has almost no space between words (#25).
-- On Fortuna, enemies and obstacles fade in late, and the central tower appears late (#28).
+- On Fortuna, enemies and obstacles fade in late, and the central tower appears late (#28): the
+  original game's draw distance. Graphics > Rendering > Draw distance draws further (up to
+  8x; #76).

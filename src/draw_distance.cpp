@@ -38,21 +38,24 @@ constexpr double kUnlimitedFactor = 1000.0;
 
 void relabel(float v);
 
-// The default is 2x: the second pass keeps the game's timing at any value, but at Unlimited a
-// model that draws everything in range can take more of the display-list buffer than the pass
-// may use (second_pass.cpp), so those models stay at the game's distance in the heaviest scenes.
-constexpr float kDefaultStep = 2.0f;
+// The default is Original. The second pass keeps the game's timing at any value, but every
+// value above it hits the display-list buffer's guard somewhere (at 2x, 2,415 frames of a
+// missions 6-10 recording), where it draws less than asked; a default should hold everywhere.
+constexpr float kDefaultStep = 1.0f;
+// Unlimited isn't offered yet: in the final mission a model drew past the buffer even with
+// the pass undone (a fault at frame ~81000 of a missions 6-10 recording; issue #76). It is
+// still there for testing, with SFASSAULT_DRAW_DISTANCE=9.
+constexpr float kShownMax = 8.0f;
 
 auto& s_distance = settings::slider("graphics.draw_distance", "Graphics/Rendering", "Draw distance", kDefaultStep,
-                                    1.0f, kUnlimitedStep)
+                                    1.0f, kShownMax)
                        .step(1.0)
-                       .format("%.0fx")
+                       .format("Original")
                        .flags(settings::AffectsGuest)
                        .help("How far away the game draws ships, enemies and scenery, and where they fade in. "
                              "Original is the game's own distance, where Star Wolf's fighters and distant objects "
-                             "appear late. 2x to 8x multiply it. Unlimited draws everything the level has loaded, "
-                             "with no fade. Higher values cost more GPU time; the game itself runs the same at any "
-                             "value.")
+                             "appear late. 2x to 8x multiply it. Higher values cost more GPU time; the game itself "
+                             "runs the same at any value.")
                        .on_change(relabel);
 
 const char* format_for(float v) {

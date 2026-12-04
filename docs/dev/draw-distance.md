@@ -1,7 +1,9 @@
 # Draw distance
 
 Graphics > Rendering > Draw distance (`graphics.draw_distance`, issues #76 and #28). A slider
-from Original (1x) through 2x to 8x, then Unlimited.
+from Original (1x) through 2x to 8x; the default is Original. An Unlimited step (x1000) is in the code
+but not offered yet: in the final mission it still faults (see the end). `SFASSAULT_DRAW_DISTANCE=9`
+selects it for testing.
 
 ## What the game does
 
@@ -107,3 +109,20 @@ the input log, though a replay now stays in sync at any value.
 - To see a value in a replay, record with it: a replay takes the value from its log, not from
   `--set`. `SFASSAULT_DRAW_DISTANCE=<1 to 9>` forces a value for a test; the replay stays in step
   with its recording (`GCN_STATE_HASH`, `docs/dev/second-pass.md`).
+
+## Results
+
+Replays with `GCN_STATE_HASH` every 600 frames, compared with the same replay at Original on
+pad polls and virtual time:
+
+- `fortuna` route (to frame 50,400): the same at 2x, 4x and Unlimited at all 84 lines. At
+  Unlimited the guard held back extra drawing in about 8,000 frames (the base), least free 50%.
+- Missions 6-10 recording (to frame 255,600): the same at 2x, 4x and 8x at all 426 lines, no
+  fault; the mark frames show the extra distance. At 8x the guard held back 39,471 frames and 4
+  passes were undone; at 4x 23,616 and 1.
+- Unlimited on that recording: in step to frame 81,000, then a guest memory fault (an access at
+  0x0508E2F0) in the final mission, after a pass undone there. Not yet found; the step is hidden.
+- At 2x the guard held back extra drawing in 2,415 frames of the missions 6-10 recording (least
+  free 43%) and none of `fortuna` (least free 57%); no pass was undone. So no value above
+  Original draws all it is asked everywhere, and the default stays Original.
+- `tools/regress.ps1` (the default, Original): SAME on `fortuna` and `title-short`.
