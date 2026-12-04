@@ -44,3 +44,16 @@ A read of the physical window above RAM's guard, below the page-table window
 `[mem] read of physical ..., past the end of RAM (lr ...)`. That is what the hardware and
 Dolphin give, and it is the same in every run, so replays and state hashes still match.
 A write there is still a fault. See gcn-recomp's `docs/diagnostics.md`, "Panics and faults".
+
+## How it was checked
+
+The #89 recording, replayed hidden with `--fast` at the player's settings (16:9, 120 fps),
+`GCN_STATE_HASH=30`:
+
+- Before the fix (46b5665), scale 5 and `--scale=1` both fault at frame 285247.
+- With it, scales 1, 3, 5 (the player's, 2.6875 after Match window) and 8 all play the
+  recording to its end, frame 285248, each logging the read once. Their hashes match at the
+  last checkpoints (285180, 285210, 285240). Scale 3 matches at every one; 5 and 8 differ
+  only at 4 and 6 single checkpoints of lens-flare display lists, which match again 30 frames on.
+- `tools/regress.ps1 -Every 600` against a baseline from the previous pin (430be58): fortuna and
+  title-short SAME.
