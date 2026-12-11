@@ -298,6 +298,19 @@ at the first frame back on the ground.
 - **Hits and damage** were not reached in this test: a door separates the two players.
 - The regression check at the original rate reports SAME (`fortuna`, `title-short`).
 
+#### Mission 2 at 4×
+
+Method: the mission 2 recording from #59, replayed by virtual time at 60 and at 120 (as
+above, "Mission 2 on foot"). Player 1's position is logged every frame.
+
+- At 120, the mission runs at 4×: 119.9 frames a second of virtual time, from the mission
+  start (232 s) to the end of the recording (2889 s). At 60 it runs at 30.
+- The runs stay in step until about 2320 s. Movement starts at about 1870 s. Until 2320 s,
+  player 1 is within about 5 units of the 60 run at the same moments.
+- At about 2340 s, the 120 run's pilot goes back to near the mission start. This looks like
+  a lost life. The 60 run's pilot does the same at about 2680 s. After that, the open-loop
+  replays part.
+
 ## Not covered yet
 
 - **Menus and briefing at 120.** They run at the original rate instead. At 120 the menus'
