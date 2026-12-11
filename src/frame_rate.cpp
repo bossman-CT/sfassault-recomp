@@ -45,6 +45,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 
 namespace {
@@ -325,7 +326,11 @@ void on_frame(uint32_t frame) {
     step_frame();
     g_frame++;
     if (g_frame_log) {
-        fprintf(g_frame_log, "%u %llu", frame, (unsigned long long)now_ticks());
+        // Frame, virtual time, the multiple, and host time in microseconds: the host time
+        // gives the frames a second the PC reached.
+        const long long host_us = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        fprintf(g_frame_log, "%u %llu %d %lld", frame, (unsigned long long)now_ticks(), g_mult, host_us);
         write_peeks(g_frame_log);
         fputc('\n', g_frame_log);
         fflush(g_frame_log);  // a replay is usually ended by killing it

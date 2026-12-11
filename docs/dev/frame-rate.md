@@ -50,7 +50,8 @@ frames. These environment variables are for testing:
 - `SFASSAULT_FPS=120` forces the 120 setting, and replays by virtual time
   (`input_replay_by_time`), so a route recorded at 60 lands its inputs at the same moments.
 - `SFASSAULT_FPS_AT=<seconds>`, with it, holds off until that much virtual time has passed.
-- `SFASSAULT_FRAMELOG=<file>` writes each presented frame's number and virtual time.
+- `SFASSAULT_FRAMELOG=<file>` writes a line for each presented frame. The line holds the frame
+  number, the virtual time, the multiple N, and the host time in microseconds.
 - `SFASSAULT_FRAMELOG_PEEK=<addr>:<bytes>[,...]` adds guest memory, in hex words, to each
   line of the frame log. `*<addr>` first reads the address that `<addr>` holds. For
   example, `*802A2B60:400` gives player 1's pilot object.
