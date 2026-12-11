@@ -77,6 +77,12 @@ jobs:
           cat undefined.txt
           # A failed link must at least have undefined references; anything else is a real error.
           if grep -q "error" link.txt && [ ! -s undefined.txt ]; then cat link.txt; exit 1; fi
+          # The recompiled code gives the g_recomp_* tables and the orig_* originals of the
+          # functions the runtime replaces. Nothing else may be missing.
+          if grep -v -E '^(g_recomp_|orig_)' undefined.txt; then
+            echo "::error::The symbols above are undefined on Linux, and the game code does not give them."
+            exit 1
+          fi
       - name: Summary
         if: always()
         run: |
