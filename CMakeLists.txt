@@ -39,8 +39,24 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/cutscenes.cpp
           ${CMAKE_SOURCE_DIR}/src/exit_to_desktop.cpp
           ${CMAKE_SOURCE_DIR}/src/draw_distance.cpp ${CMAKE_SOURCE_DIR}/src/second_pass.cpp ${CMAKE_SOURCE_DIR}/src/wide_cull.cpp
+          ${CMAKE_SOURCE_DIR}/src/bug_report.cpp
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
+
+# Which source this is, for bug reports (src/bug_report.cpp): asked again at every build,
+# and written only when it changes.
+set(_stamp_dir ${CMAKE_BINARY_DIR}/stamp)
+add_custom_target(sfassault_stamp
+  BYPRODUCTS ${_stamp_dir}/build_stamp.h
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${_stamp_dir}/build_stamp.h
+          -P ${CMAKE_SOURCE_DIR}/tools/build_stamp.cmake
+  VERBATIM)
+foreach(_target sfassault sfassault_bench)
+  if(TARGET ${_target})
+    add_dependencies(${_target} sfassault_stamp)
+    target_include_directories(${_target} PRIVATE ${_stamp_dir})
+  endif()
+endforeach()
 
 # LLVM-MinGW's C++ runtime is a pair of DLLs. Put them next to the executables so the game
 # starts from Explorer, not only from a shell with LLVM-MinGW on PATH.

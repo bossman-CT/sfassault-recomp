@@ -15,6 +15,7 @@ yet), and this project adds nothing of its own so far.
 | `settings.txt`: only changed values, unknown keys kept, `--set=k=v`, `--settings=`, `--list-settings`, saved on close, 2 s after a change and at exit | done |
 | Menu registry (`runtime/menu.h`): buttons with a confirmation, page order | done |
 | Opening: F1, Esc, controller Back, L + R + Start held 1 s; Start closes | done |
+| Help > Report a problem (issue #103): [Report a problem](#report-a-problem) | done |
 | Pause gate at the guest's frame boundary, clock re-anchored on resume, audio paused, rumble stopped | done |
 | Input capture on every port (the overlay is `input_ports`' filter): the game reads pads at rest; buttons held at close are kept from it until released | done |
 | Last frame shown again under the menu while the game is paused | done (kept by the overlay, not the renderer) |
@@ -37,6 +38,45 @@ Notes from building it:
 
 It is based on gcn-recomp at `9e93f1b` (the commit this repository pins) and on Ship of
 Harkinian's menu, which was read for its ideas only: none of its code is used or copied.
+
+## Report a problem
+
+**Help > Report a problem** (issue #103) makes a bug report ready to send. The page shows all
+of the text. Two buttons use it:
+
+- **Open on GitHub** opens the bug report form in the browser (`SDL_OpenURL`), filled in.
+  The player adds a description and clicks Submit there.
+- **Copy system info** copies the text to the clipboard.
+
+The game sends nothing. It has no token and no server address.
+
+The text holds:
+
+- the build commit and the release tag (`tools/build_stamp.cmake` writes them at each build;
+  a release ZIP takes them from its `VERSION.txt`);
+- the Windows version, the CPU, and the OpenGL renderer and version;
+- the settings that differ from their defaults, with a mark on those from the command line;
+- the title screen, the main menu or what each player controls, and the game's linked modules;
+- the last message in `saves/crash.txt`.
+
+`report::scrub` removes absolute file paths and the Windows user name from each free text.
+The page holds no game files, saves or pictures.
+
+The link is `issues/new?template=bug_report.yml` with the form's field ids: `commit`,
+`version`, `system`, `where`, `settings` and `logs`. Keep these ids in
+`.github/ISSUE_TEMPLATE/bug_report.yml`. GitHub refuses long links, so the link stays under
+7,500 characters. The settings list gets shorter first, then the crash message.
+
+| Part | Where |
+|---|---|
+| Text, scrubbing, link | `gcn-recomp/runtime/report.h` and `report.cpp` |
+| OS and CPU names, last crash message | `gcn-recomp/runtime/platform.cpp` |
+| The page | `gcn-recomp/runtime/overlay_pages.cpp` |
+| Repository, build, game version, where the player is | `src/bug_report.cpp` |
+
+To test it without a browser, set `GCN_REPORT=1` with `GCN_MENU_OPEN=<frame>:Help` and
+`GCN_MENU_SHOT=<dir>`. The game then prints the text and the link (gcn-recomp
+`docs/diagnostics.md`).
 
 ## Summary
 
