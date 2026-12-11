@@ -19,6 +19,14 @@
 // the split in replays of a space-battle route and a long playthrough (the draw log's `t0=` hashes): the reticle and lock-on
 // brackets, the labels and the markers of allies and enemies, and the flashes and effects
 // laid over the scene.
+//
+// The dialogue box of the in-engine cutscenes (missions 6 to 10) is a row of tiles, each a
+// draw of its own: a left cap, 8-pixel strips and a right cap. No tile lies under the
+// others, so none is a panel. The strips and the cap past the split lie wholly in the
+// right outer half, and the rule by position moved them out to the wide frame's edge, away
+// from the rest of the box (issue #100). Their textures are on the same list, so the box
+// stays centred in one piece. The left cap is not on it: it crosses the split, and the
+// portrait lies on it, which keeps the portrait centred (a listed draw is never a panel).
 // See docs/dev/widescreen.md.
 #include "gx/render_gl.h"
 
@@ -35,6 +43,7 @@ constexpr uint64_t kSceneMarkers[] = {
     0x2e9c66f818445369, 0xcd9bbec80747f48d, 0x6432a6aacfad6180, 0x1960c099b160fc53,
     0x209ac4fb2f3eebed, 0x5d444f2a66b55532, 0xfcf23dabf96043ca, 0x49ecec18027be227,
     0xeb16cf3aa5e9b4d6, 0x9c73aa5e639f09ec,
+    0x8a85e8f1917f2a67, 0xc8f5138dc68de8a3,  // cutscene dialogue box: the strip, the right cap
 };
 
 struct WidescreenHud {
