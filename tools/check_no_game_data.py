@@ -49,7 +49,10 @@ RESTRICTED_EXTENSIONS = {
     ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".zst", ".bz2",
 }
 # Original files a maintainer has checked, which may use a restricted extension.
-ALLOWED_PATHS = {"src/shader_keys.bin", "rom/README.md"}
+ALLOWED_PATHS = {"src/shader_keys.bin", "rom/README.md",
+                 # gcn-recomp's replacement system fonts, made from Droid Sans (Apache-2.0,
+                 # gcn-recomp/fonts/font-licenses.txt), not Nintendo's. The release ZIP has them.
+                 "gcn-recomp/fonts/font_western.bin", "gcn-recomp/fonts/font_japanese.bin"}
 # Where game data lives on a developer's machine; nothing from these may be committed.
 BANNED_DIRS = ("rom/", "saves/", "build/", "build-", "orig/", "analysis/out/")
 # The magic word at offset 0x1C of every GameCube disc image.
