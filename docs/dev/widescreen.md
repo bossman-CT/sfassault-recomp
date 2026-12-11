@@ -64,24 +64,41 @@ else stays centred at its own proportions. In missions:
 
 ## Culling
 
-The game does not cull mission 1 to its 4:3 view, so nothing pops in at the new sides. With
-`GCN_WIDE_LOG=20` (how many scene draws lie wholly past the 4:3 frame's sides, and how far out
-the farthest starts), a replay of the `fortuna` route showed:
+The game culls each model's joints to its own 4:3 view (issue #94). `fn_80180D0C` builds the
+view's four side planes (`0x802FA0F0`) from the projection `fn_80180218` or `fn_801803D0` has
+just stored (`0x802FA230`). The model drawing (`fn_80162108`) tests every joint's bounding sphere
+against them, and against the near and far planes, in `fn_801626CC`, `fn_80162F4C`,
+`fn_80163878`, `fn_80164184`, `fn_80164B70`, `fn_80166950` and `fn_801672D8`. Nothing else
+reads the planes. So at 16:9, scenery and objects that lie only in the strips widescreen adds
+were never drawn: the Corneria cutscenes with Pepper and Peppy showed it most, with buildings
+missing at the far left and right. Mission 1's space battle and the Fortuna base hardly show
+it (most of their draws are not culled this way).
 
-| Stretch | Samples | With draws wholly past the 4:3 sides | Farthest one past the 16:9 sides too |
-|---|---|---|---|
-| Space battle | 1419 | 1016 | 399 |
-| Fortuna base (frames 32800 to 34400) | 85 | 77 | 24 |
+Widening the game's planes draws them, but the extra drawing costs guest CPU time. A 16:9 replay
+of a long recording then parted from it (a clock jump at frame 278862), and widescreen is not
+something a replay or a netplay peer may see. So `src/wide_cull.cpp` leaves the game's planes
+and test as they are and uses the second pass (`docs/dev/second-pass.md`):
 
-A replay of the base at 2.4:1, much wider than 16:9, shows the level and its objects out to
-the edges, with nothing cut at a line. The on-foot and Landmaster missions are not checked yet.
-If one of them culls tightly, the game's 3D projection parameters are the place to start:
+- the game's own pass runs as on the console. Where it culls a joint, the same test is done again
+  on the host, with the left and right planes swapped for the wide frame's (worked out as the game
+  works out its own, with the projection's x row narrowed by the factor gcn-recomp narrows a wide
+  frame's x by, 3/4 at 16:9). A joint that only the 4:3 side planes cull marks its object;
+- in the second pass the test's verdict is "drawn" for exactly those joints and "culled" for the
+  rest, so nothing is drawn twice. An object draw distance marked as well is drawn whole, to the
+  wide frame's edges.
 
-- `fn_80180218` and `fn_801803D0` store the projection's aspect, vertical field of view,
-  near and far planes in four globals at `0x803868F8` to `0x80386904` (sbss);
-- `fn_8016E80C` reads them and calls `C_MTXPerspective` (`fn_8013AFB8`, unnamed in the
-  symbols), the only caller of it in `main.dol`;
-- `fn_800B3B38` saves all four, apparently to draw with another projection and put them back.
+At 4:3 nothing is marked and every verdict is the game's. An orthographic view (`fn_80180F0C`)
+has no wide planes. `SFASSAULT_WIDE_CULL=0` turns it off at widescreen, to compare.
+`SFASSAULT_WIDE_CULL_LOG=1` prints, every 600 frames, the culled joints tested, the objects
+marked, the joints the second pass drew, and how often the host's test disagreed with the game's
+own (never so far).
+
+Checked: the recording `20261203-214217` (missions 6 to 10) and the `fortuna` route, replayed at
+16:9 with it on and off, have the same pad polls and virtual time at every `GCN_STATE_HASH` line,
+at draw distance 2x (the default) and 8x. The projection's parameters for reference:
+`fn_80180218` and `fn_801803D0` store its aspect, vertical field of view, near and far planes in
+four globals at `0x803868F8` to `0x80386904`; `fn_8016E80C` reads them for `C_MTXPerspective`
+(`fn_8013AFB8`); `fn_800B3B38` saves and restores all four.
 
 ## Known limits
 
