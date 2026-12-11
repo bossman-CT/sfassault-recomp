@@ -41,8 +41,8 @@ jobs:
           fi
       - name: Check the scripts
         run: |
-          sh -n tools/build.sh play.sh build.sh
-          shellcheck -S warning tools/build.sh play.sh build.sh
+          sh -n tools/build.sh tools/host_check.sh play.sh launch.sh build.sh
+          shellcheck -S warning tools/build.sh tools/host_check.sh play.sh launch.sh build.sh
           python3 -m py_compile gcn-recomp/recomp/*.py tools/*.py
       - name: The missing-package message
         if: success() || failure()  # also after a failed script check, to see every problem
@@ -83,6 +83,39 @@ jobs:
             echo "::error::The symbols above are undefined on Linux, and the game code does not give them."
             exit 1
           fi
+      - name: Steam Deck path (host check)
+        if: matrix.compiler == 'clang' && (success() || failure())
+        run: |
+          # This runner is Ubuntu 24.04, the image of the README's distrobox container. Link the
+          # runtime into a real program, with empty stand-ins for the tables that the game code
+          # gives, and with the C++ runtime inside as CMakeLists.txt does on Linux. It never runs.
+          printf '%s\n' 'char g_recomp_funcs[64], g_recomp_modules[64], g_recomp_rels[64];' \
+            'const unsigned g_recomp_func_count, g_recomp_code_base, g_recomp_code_end;' \
+            'const unsigned g_recomp_module_count, g_recomp_rel_count;' \
+            'void orig_OSSaveContext(void) {}' > stub.c
+          clang -c stub.c -o stub.o
+          clang++ -o deck-test @objs.txt stub.o build-check/libgcn_imgui.a \
+              $(pkg-config --libs sdl2) -lGL -pthread -static-libstdc++ -static-libgcc
+          objdump -p deck-test | awk '$1 == "NEEDED"'
+          # 1. This system: must pass.
+          tools/host_check.sh deck-test /
+          # 2. Arch Linux, which SteamOS is made from, with SDL2 and libglvnd: must pass.
+          #    (SteamOS lags behind Arch, so this checks the libraries, not the glibc version:
+          #    Ubuntu 24.04 has glibc 2.39, SteamOS 3.7 has 2.41.)
+          root_of() {  # IMAGE PACKAGE-COMMAND -> a folder with the image's files
+            docker run --name "box-$1" "$2" sh -c "$3"
+            mkdir -p "$RUNNER_TEMP/root-$1"
+            docker export "box-$1" | sudo tar -x -C "$RUNNER_TEMP/root-$1" --exclude='dev/*'
+          }
+          root_of arch archlinux:latest 'pacman -Sy --noconfirm sdl2-compat libglvnd || pacman -Sy --noconfirm sdl2 libglvnd'
+          tools/host_check.sh deck-test "$RUNNER_TEMP/root-arch"
+          # 3. Ubuntu 22.04 (glibc 2.35): must fail, which shows that the check finds an old host.
+          root_of jammy ubuntu:22.04 'apt-get update -q && apt-get install -y -q libsdl2-2.0-0 libgl1'
+          if tools/host_check.sh deck-test "$RUNNER_TEMP/root-jammy"; then
+            echo "::error::host_check.sh passed an Ubuntu 22.04 host, which has an older glibc"
+            exit 1
+          fi
+          echo "Ubuntu 22.04 failed the check, as it must."
       - name: Summary
         if: always()
         run: |
@@ -90,5 +123,6 @@ jobs:
             echo "### Linux, ${{ matrix.compiler }}"
             echo
             echo "Compiled: the gcn-recomp runtime and renderer, the menu, src/ and shader_keys."
+            echo "Linked: the runtime, with stand-ins for the game's tables. The clang job checks that program against Arch and Ubuntu 22.04 hosts (tools/host_check.sh)."
             echo "Not built: the game. It is recompiled from the player's own main.dol, and CI has no disc."
           } >> "$GITHUB_STEP_SUMMARY"

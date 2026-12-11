@@ -48,6 +48,17 @@ fail() { echo; say "$1" "$c_red"; exit 1; }
 
 disc_file=$root/rom/disc-path.txt
 
+# On SteamOS (the Steam Deck) the build runs in a distrobox container (README.md, "Steam
+# Deck"). Outside it, start what the container built; tools/build.sh prints the container
+# steps when there is nothing built yet.
+in_container() { [ -n "${CONTAINER_ID:-}" ] || [ -e /run/.containerenv ] || [ -e /.dockerenv ]; }
+if [ "$(. /etc/os-release 2>/dev/null; echo "${ID:-}")" = steamos ] && ! in_container && [ -x "$root/build/sfassault" ]; then
+    echo 'SteamOS: starting the game that the container built. To build again after an update:'
+    say "  distrobox enter sfa-build -- \"$root/play.sh\" --no-launch" "$c_white"
+    [ $launch -eq 1 ] || exit 0
+    exec "$root/launch.sh" "$@"
+fi
+
 # A file dialog where the desktop has one, otherwise a question in the terminal.
 select_disc() {
     title='Select your Star Fox Assault (USA) disc image'
@@ -102,7 +113,7 @@ fi
 
 if [ $launch -eq 0 ]; then
     echo
-    say "Built. To play, run ./play.sh again, or start ./build/sfassault in this folder." "$c_green"
+    say "Built. To play, run ./play.sh or ./launch.sh, or add launch.sh to Steam as a non-Steam game." "$c_green"
     exit 0
 fi
 echo

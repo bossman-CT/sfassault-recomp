@@ -59,6 +59,17 @@ foreach(_target sfassault sfassault_bench runtime_check)
   endif()
 endforeach()
 
+# On Linux, the C++ runtime goes into the executable. A game built in a container (the Steam
+# Deck path in README.md) then needs only the C library, SDL2 and OpenGL from the system it
+# runs on, whatever libstdc++ that system has (tools/host_check.sh checks the rest).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  foreach(_target sfassault sfassault_bench)
+    if(TARGET ${_target})
+      target_link_options(${_target} PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+  endforeach()
+endif()
+
 # LLVM-MinGW's C++ runtime is a pair of DLLs. Put them next to the executables so the game
 # starts from Explorer, not only from a shell with LLVM-MinGW on PATH.
 if(MINGW)

@@ -78,6 +78,14 @@ for id in $distro $distro_like; do
     esac
     [ -n "$family" ] && break
 done
+# SteamOS (the Steam Deck) keeps its system folders read-only: packages installed there with
+# pacman go away at the next update. There the build runs in a distrobox container, which
+# sees the host's files in /run/host.
+in_container() { [ -n "${CONTAINER_ID:-}" ] || [ -e /run/.containerenv ] || [ -e /.dockerenv ]; }
+steamos_host=0
+if [ "$distro" = steamos ] && ! in_container; then steamos_host=1; fi
+host_root=''
+if in_container && [ -d /run/host/usr ]; then host_root=/run/host; fi
 if [ -z "$family" ]; then
     for pm in apt-get dnf pacman zypper; do
         if have $pm; then family=${pm%-get}; break; fi
@@ -157,6 +165,8 @@ if [ $disc_only -eq 0 ]; then
         done
     fi
     [ $gl_ok -eq 1 ] || need gl 'OpenGL (development files)'
+    # In a container, the build checks that the game also runs on the host (tools/host_check.sh).
+    if [ -n "$host_root" ] && ! have objdump; then need binutils 'binutils (objdump), to check that the game runs outside the container'; fi
 
     # The recompiler and runtime are a submodule (gcn-recomp). The release ZIP has it.
     if [ ! -f gcn-recomp/CMakeLists.txt ]; then
@@ -173,17 +183,23 @@ if [ $disc_only -eq 0 ]; then
         fi
     fi
 
+    if [ -n "$missing" ] && [ $steamos_host -eq 1 ]; then
+        say 'SteamOS keeps its system folders read-only, so build in a distrobox container.' "$c_yellow"
+        say 'SteamOS 3.5 and later have distrobox. In Desktop Mode, paste these lines in Konsole:' "$c_yellow"
+        echo
+        say '  distrobox create --yes --name sfa-build --image docker.io/library/ubuntu:24.04' "$c_white"
+        say '  distrobox enter sfa-build -- sudo apt-get update' "$c_white"
+        say "  distrobox enter sfa-build -- sudo apt-get install -y $(family=apt; pkg cmake) $(family=apt; pkg ninja) clang $(family=apt; pkg pkgconf) $(family=apt; pkg sdl2) $(family=apt; pkg gl) python3 git binutils" "$c_white"
+        say "  distrobox enter sfa-build -- \"$root/play.sh\" --no-launch" "$c_white"
+        echo
+        echo 'Then start the game with launch.sh, or add launch.sh to Steam (README.md, "Steam Deck").'
+        echo 'Ubuntu 24.04 is older than SteamOS, so the game it builds also runs outside the container.'
+        exit 1
+    fi
     if [ -n "$missing" ]; then
         say "Missing:$missing_what" "$c_yellow"
         echo
         say "  $(install_command $missing)" "$c_white"
-        case "$distro $distro_like" in
-            *steamos*)
-                echo
-                say 'SteamOS keeps its system folders read-only, so packages installed with pacman go' "$c_yellow"
-                say 'away at the next update. Build in a container (distrobox, from the Discover store)' "$c_yellow"
-                say 'with an Arch or Ubuntu image, and run this script in it.' "$c_yellow" ;;
-        esac
         fail 'Install what is missing (the command above goes in a terminal), then run this again.'
     fi
     say "Tools: OK (cmake, ninja, $(basename "$cxx"), python3, SDL2, OpenGL) on $distro_name" "$c_green"
@@ -334,6 +350,26 @@ took=$(( $(date +%s) - start ))
 
 echo
 say "Built in $((took / 60)) min $((took % 60)) s: build/sfassault" "$c_green"
+
+# ---- 4. Outside the container ----
+# Built in a container: can the host (SteamOS's Game Mode, say) run the game without it?
+# launch.sh reads build/needs-container: with it, the game runs in this container.
+rm -f build/needs-container
+if [ -n "$host_root" ]; then
+    box=${CONTAINER_ID:-}
+    if [ -z "$box" ] && [ -f /run/.containerenv ]; then
+        box=$(sed -n 's/^name="\(.*\)"$/\1/p' /run/.containerenv)
+    fi
+    echo
+    if problems=$("$root/tools/host_check.sh" build/sfassault "$host_root"); then
+        say 'The host system has every library the game needs: launch.sh runs it outside this container.' "$c_green"
+    else
+        printf '%s\n' "${box:-sfa-build}" > build/needs-container
+        say 'The host system cannot run this build by itself:' "$c_yellow"
+        printf '%s\n' "$problems" | sed 's/^/  /'
+        say "launch.sh starts the game in this container ('${box:-sfa-build}') with distrobox enter." "$c_yellow"
+    fi
+fi
 echo
 echo 'To play, run ./play.sh, or start the game with the project folder as the working folder,'
 echo 'where it keeps saves/ and settings.txt:'
