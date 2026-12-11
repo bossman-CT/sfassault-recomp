@@ -311,6 +311,27 @@ above, "Mission 2 on foot"). Player 1's position is logged every frame.
   a lost life. The 60 run's pilot does the same at about 2680 s. After that, the open-loop
   replays part.
 
+#### Frames a second at 120
+
+Method: the missions 6–10 recording (`20261203-214217`, 74 min), replayed at 120 by virtual
+time. The replay runs hidden and unpaced (`--fast`), at internal scale 5 and 16:9. The frame
+log's host time gives the frames a second the PC reaches. The PC has a Ryzen 7 9800X3D and
+an RTX 4090. The table gives frames a second over each second of virtual time.
+
+| Scenes | Draw distance | Median | 5th percentile | Lowest | Seconds below 120 |
+|---|---|---|---|---|---|
+| 30 fps scenes at 4× (3121 s) | 2× | 178 | 137 | 84 | 21 (0.7%) |
+| 30 fps scenes at 4× (3121 s) | 8× | 155 | 102 | 74 | 291 (9%) |
+| Flight at 2× (298 s) | 2× | 410 | 301 | 270 | 0 |
+| Flight at 2× (298 s) | 8× | 428 | 317 | 295 | 0 |
+
+- At draw distance 2×, 120 holds except for short dips. The dips are at about 934, 1238
+  and 2040 s of the recording.
+- At 8×, 120 does not hold in many scenes. The lowest values are 74–80, at 120–540 s,
+  1260–1320 s and 2820–3120 s.
+- This agrees with the user's live play: 120 holds at 2× but not at 8×.
+- An unpaced, hidden replay has no wait for the display. Live play can be a little slower.
+
 ## Not covered yet
 
 - **Menus and briefing at 120.** They run at the original rate instead. At 120 the menus'
