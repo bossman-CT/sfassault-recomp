@@ -67,6 +67,7 @@ Everything the recompiler needs to know about the game's executable.
       then builds (#34)
 - [x] A release ZIP whose launcher fetches the tools itself, so players install nothing by
       hand (#34)
+- [x] `Play.bat` offers to install a newer release, after a yes (#110)
 
 ## Milestone 4: Enhancement menu and core options
 

@@ -212,7 +212,8 @@ function Find-NewestRelease {
     $file = Join-Path $updDir 'releases.json'
     if (-not (Get-WebFile $repoApi $file $true)) { return $null }
     try {
-        $list = @([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8) | ConvertFrom-Json)
+        # Windows PowerShell 5.1 returns a JSON array as one object: foreach reads its items.
+        $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8))
     } catch { return $null } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
     $best = $null; $bestVersion = $null
     foreach ($r in $list) {
