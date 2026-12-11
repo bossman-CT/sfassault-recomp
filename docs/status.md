@@ -89,7 +89,7 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       `docs/dev/draw-distance.md`)
 - [x] System font: the console's own font, from the player's own IPL dump in `saves\IPL.bin`,
       with the substitute font as the fallback (#106, Graphics > Text > System font)
-- [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible
+- [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible. FSR 1 is in (#13 phase 1)
 - [ ] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming,
       rumble, several controllers for versus
 - [ ] Audio: separate music, effects and voice volume
