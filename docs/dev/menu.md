@@ -20,7 +20,7 @@ yet), and this project adds nothing of its own so far.
 | Input capture on every port (the overlay is `input_ports`' filter): the game reads pads at rest; buttons held at close are kept from it until released | done |
 | Last frame shown again under the menu while the game is paused | done (kept by the overlay, not the renderer) |
 | `AffectsGuest` settings latched per frame and logged as `setting` lines (input log v5), applied by replays | done, but no setting uses it yet |
-| Pages: Game (Resume, Reset, Quit; menu settings), Graphics (fullscreen, internal resolution, aspect ratio), Audio (master volume), Developer (show developer options), Help | done |
+| Pages: Game (Resume, Reset, Quit; menu settings), Graphics (fullscreen, internal resolution, aspect ratio, upscaling), Audio (master volume), Developer (show developer options), Help | done |
 | Test switches `GCN_MENU_OPEN` and `GCN_MENU_SHOT` (gcn-recomp `docs/diagnostics.md`) | done |
 | Hotkeys, presets, search, menu opacity, mouse-cursor hiding, a font for 4K | planned |
 | `run_on_guest` (a menu button that writes guest memory, logged for replays) | planned |
@@ -506,7 +506,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Aspect ratio | Output aspect (4:3, 16:9, 16:10, 21:9, window), replacing the fixed 4:3 letterbox | up | M4 #11 |
 | Aspect ratio | Widescreen projection; HUD placement (centered 4:3, stretched, at the edges); culling margin | here | M4 #11 |
 | Frame rate | Target rate (native, 60, 120, 144, unlimited) through `recomp/steps.txt` and `step_set_scale`. Done: 60 / 120 (`graphics.frame_rate`, docs/dev/frame-rate.md) | up (mechanism), here (which modes allow what) | M4 #12 |
-| Upscaling | FSR, then DLSS where motion vectors allow; sharpness | up | M4 #13 |
+| Upscaling | Off or FSR 1 (`graphics.upscaling`), FSR sharpness (`graphics.fsr_sharpness`), render resolution below the window with Match window (`graphics.fsr_render`). Done: FSR 1 (gcn-recomp `docs/graphics.md`, "Upscaling"). DLSS and temporal upscaling where motion vectors allow: not yet | up | M4 #13 |
 | Statistics overlay | FPS, frame time (shortcut to the same toggles in Developer) | up | M5 |
 
 ### Controls
