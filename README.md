@@ -63,8 +63,9 @@ project folder prevents this.
 
 **Where things live**, all in the project folder: your memory card (the game's saves) in
 `saves\memcard_a.raw`, what you change in the menu in `settings.txt`, your controls in
-`controls.txt` if you make one ([Controls](#controls)), and a recording of every run's
-input in `saves\inputs\`.
+`controls.txt` if you make one ([Controls](#controls)), a recording of every run's
+input in `saves\inputs\`, and your own IPL dump in `saves\IPL.bin` if you have one
+([System font](#system-font)).
 
 **Add it to Steam:** in Steam, **Games > Add a Non-Steam Game to My Library > Browse**,
 pick `build\sfassault.exe`, and add it. Then right-click it, **Properties**, and set
@@ -88,6 +89,7 @@ problems, and the [issues](../../issues) for what's being worked on.
 - Draw distance from Original up to 8x (2x by default), so distant fleets and scenery no longer
   pop in late. The game's timing stays exactly the console's at every value.
 - An in-game options menu. Every enhancement keeps an exact Original setting.
+- The console's own system font, from your own IPL dump ([System font](#system-font))
 - Keyboard and up to four game controllers through SDL, one per port, with remapping, a
   PlayStation-style face-button layout and gyro aiming ([Controls](#controls))
 
@@ -193,6 +195,20 @@ per port, or for one kind of controller:
 called. With DS4Windows running, the game can see your DS4 twice (the DS4 and the Xbox pad
 DS4Windows makes), on two ports. Close DS4Windows, or have it hide the DS4. With DS4Windows
 closed, the game reads the DS4 directly, gyro included.
+
+## System font
+
+Most of the game's menu and dialogue text uses a font that the GameCube keeps in its IPL
+(BIOS) ROM. This project cannot include that font, so it uses a free substitute (Droid
+Sans), which looks narrower. To use the real font:
+
+1. Dump the IPL from your own GameCube.
+2. Copy the dump to `saves\IPL.bin` in the project folder.
+3. Start the game. **Graphics > Text** in the menu (F1) shows which font is in use.
+
+The game uses the dump only if it is a known good dump. If not, it uses the substitute
+and the menu says why. To use the substitute with a dump present, set **System font** to
+**Substitute**. Never share your dump or the font in it.
 
 ## Testing and feedback
 

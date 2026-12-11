@@ -13,6 +13,14 @@ rom/*
 *.dol
 *.rel
 disc/
+# The player's own IPL (BIOS) dump, which gives the game the console's system font (#106).
+# Neither the dump nor a font taken from it may be committed.
+IPL.bin
+ipl.bin
+*.ipl
+gc-ntsc-*.bin
+gc-pal-*.bin
+gc-mpal-*.bin
 
 # Generated / local
 # Any build directory holds the recompiled game code in gen/, which is derived from the
