@@ -199,7 +199,10 @@ if ($cachedDir) {
     Set-Content -Path "build\$probe" -Value ''
     if (-not (Test-Path -LiteralPath "$cachedDir/$probe")) {
         Say 'The project folder moved since the last build. Building again for its new place.' 'Cyan'
-        foreach ($old in 'CMakeCache.txt', 'CMakeFiles', '_deps', 'build.ninja') {
+        # _deps\*-subbuild is CMake's download of the OpenXR SDK. It keeps the downloaded
+        # file, so a build after a move needs no internet connection.
+        foreach ($old in 'CMakeCache.txt', 'CMakeFiles', 'build.ninja',
+                         '_deps\*-subbuild\CMakeCache.txt', '_deps\*-subbuild\CMakeFiles') {
             if (Test-Path "build\$old") { Remove-Item -Recurse -Force "build\$old" }
         }
     }
