@@ -1,0 +1,69 @@
+name: Linux
+
+# Compile everything for Linux that does not need the disc: the runtime, the renderer, the
+# menu, this project's src/ and the shader_keys tool, with clang and with gcc. The game
+# itself is recompiled from the player's main.dol at configure time, and CI has no disc
+# and must never have one. So CI stops before that step: tools/build.sh --no-disc
+# configures without an image, and gcn-recomp then makes only these targets.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.compiler }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang, gcc]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install the packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            cmake ninja-build clang g++ pkg-config libsdl2-dev libgl-dev python3 shellcheck
+      - name: No disc image here
+        run: |
+          # Belt and braces: rom/ is in .gitignore. Fail if a disc image ever reaches CI.
+          if find . -path ./.git -prune -o -type f \( -iname '*.iso' -o -iname '*.gcm' -o -iname '*.ciso' \
+               -o -iname '*.rvz' -o -iname '*.dol' -o -iname '*.rel' \) -print | grep .; then
+            echo "::error::A disc image or a file from a disc is in the checkout."
+            exit 1
+          fi
+      - name: Check the scripts
+        run: |
+          sh -n tools/build.sh play.sh build.sh
+          shellcheck -S warning tools/build.sh play.sh build.sh
+          python3 -m py_compile gcn-recomp/recomp/*.py tools/*.py
+      - name: The missing-package message
+        run: |
+          # With a tool hidden, tools/build.sh must fail and print the install command.
+          mkdir -p "$RUNNER_TEMP/nobin"
+          for t in sh dirname basename cat sed head tr find sort cut uname id; do
+            ln -sf "$(command -v $t)" "$RUNNER_TEMP/nobin/$t"
+          done
+          if PATH="$RUNNER_TEMP/nobin" tools/build.sh --check-only > out.txt 2>&1; then
+            cat out.txt; echo "::error::tools/build.sh passed with no tools"; exit 1
+          fi
+          cat out.txt
+          grep -q 'sudo apt install' out.txt
+      - name: Compile (tools/build.sh --no-disc)
+        run: tools/build.sh --no-disc ${{ matrix.compiler == 'gcc' && '--gcc' || '' }}
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Linux, ${{ matrix.compiler }}"
+            echo
+            echo "Compiled: the gcn-recomp runtime and renderer, the menu, src/ and shader_keys."
+            echo "Not built: the game. It is recompiled from the player's own main.dol, and CI has no disc."
+          } >> "$GITHUB_STEP_SUMMARY"

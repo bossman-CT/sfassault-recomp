@@ -51,7 +51,8 @@ add_custom_target(sfassault_stamp
   COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${_stamp_dir}/build_stamp.h
           -P ${CMAKE_SOURCE_DIR}/tools/build_stamp.cmake
   VERBATIM)
-foreach(_target sfassault sfassault_bench)
+# runtime_check compiles src/ too: without a disc (a CI runner), that is all there is.
+foreach(_target sfassault sfassault_bench runtime_check)
   if(TARGET ${_target})
     add_dependencies(${_target} sfassault_stamp)
     target_include_directories(${_target} PRIVATE ${_stamp_dir})
