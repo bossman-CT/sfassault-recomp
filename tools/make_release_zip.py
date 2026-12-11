@@ -16,6 +16,7 @@ import io
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -45,8 +46,11 @@ def add_archive(z, tar_bytes, prefix):
 
 
 def _time(ts):
-    import time
-    return time.gmtime(max(ts, 315532800))[:6]  # ZIP dates start in 1980
+    # A ZIP date has no time zone: Explorer and tar.exe read it as local time. A file
+    # dated in the future makes CMake configure again on every build, until ninja stops
+    # with "manifest 'build.ninja' still dirty". So use the commit time minus one day,
+    # which is in the past in every time zone.
+    return time.gmtime(max(ts - 86400, 315532800))[:6]  # ZIP dates start in 1980
 
 
 def main():
@@ -67,6 +71,7 @@ def main():
         sys.exit(f"gcn-recomp has no commit {sub}: run 'git submodule update --init' first")
     # git archive applies .gitattributes, so .bat and .ps1 files get CRLF line endings.
     main_tar = git("archive", "--format=tar", commit)
+    commit_time = int(git("log", "-1", "--format=%ct", commit).decode())
     version = git("describe", "--tags", "--always", "--abbrev=7", commit).decode().strip()
 
     out = Path(args.out)
@@ -77,7 +82,7 @@ def main():
         files += add_archive(z, sub_tar, "gcn-recomp/")
         # Which source this is, for bug reports: there is no .git folder in the ZIP.
         stamp = f"sfassault-recomp {version} ({commit})\ngcn-recomp {sub}\n"
-        info = zipfile.ZipInfo(f"{TOP}/VERSION.txt", date_time=_time(0))
+        info = zipfile.ZipInfo(f"{TOP}/VERSION.txt", date_time=_time(commit_time))
         info.compress_type = zipfile.ZIP_DEFLATED
         z.writestr(info, stamp)
         files.append("VERSION.txt")
