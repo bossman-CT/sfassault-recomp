@@ -64,7 +64,7 @@ Say ''
 function Test-Disc([string]$path) {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'), '-DiscOnly')
     if ($path) { $a += @('-Iso', $path) }
-    & powershell.exe @a
+    & powershell.exe @a | Out-Host  # its output is for the player, not the return value
     return $LASTEXITCODE -eq 0
 }
 

@@ -24,6 +24,7 @@ Play.bat (tools\play.ps1) uses -Iso and -DiscOnly. It puts its own tools first o
 
 Running it again after an update rebuilds only what changed.
 #>
+# PowerShell names ignore case: $Iso is the parameter, $image the disc image found.
 param([switch]$CheckOnly, [switch]$DiscOnly, [string]$Iso)
 # 'Continue', not 'Stop': cmake, ninja and the recompiler write progress to stderr.
 $ErrorActionPreference = 'Continue'
@@ -136,7 +137,7 @@ function Read-Header([IO.FileInfo]$f) {
     } finally { $s.Close() }
 }
 
-$iso = $null
+$image = $null
 $problems = @()
 foreach ($f in $images) {
     $h = Read-Header $f
@@ -146,7 +147,7 @@ foreach ($f in $images) {
             if ($f.Extension -eq '.ciso') {
                 # Its own SHA-1 differs from the disc's; the build checks main.dol's instead.
                 Say "Disc: $($f.Name), Star Fox Assault USA (GF7E01) revision 0 (.ciso: the build checks its main.dol)" 'Green'
-                $iso = $f; break
+                $image = $f; break
             }
             # A disc that passed once is not hashed again until it changes.
             $stamp = "$($f.FullName)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
@@ -163,7 +164,7 @@ foreach ($f in $images) {
             }
             if ($sha -eq $supportedSha1) {
                 Say "Disc: $($f.Name), Star Fox Assault USA (GF7E01) revision 0, SHA-1 matches" 'Green'
-                $iso = $f; break
+                $image = $f; break
             }
             $problems += ("$($f.Name): says Star Fox Assault USA revision 0, but its SHA-1 is $sha, not $supportedSha1. " +
                           "The image was changed (trimmed, scrubbed, NKit or patched) or the dump is bad. Dump the disc again with CleanRip.")
@@ -172,9 +173,9 @@ foreach ($f in $images) {
         '^GF7J' { $problems += "$($f.Name): the Japanese version ($($h.Id)). Only the USA version (GF7E01) is supported so far; Japan is planned."; break }
         default { $problems += "$($f.Name): not Star Fox Assault (disc ID '$($h.Id)'). This port needs Star Fox Assault, USA (GF7E01)." }
     }
-    if ($iso) { break }
+    if ($image) { break }
 }
-if (-not $iso) {
+if (-not $image) {
     $where = if ($Iso) { 'Wrong disc image' } else { 'No supported disc image in rom\' }
     Fail ("${where}:`n  " + ($problems -join "`n  "))
 }
@@ -189,7 +190,7 @@ $start = Get-Date
 $cache = Join-Path $root 'build\CMakeCache.txt'
 $configured = Test-Path (Join-Path $root 'build\build.ninja')
 $cachedIso = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GAME_ISO:FILEPATH=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
-$isoCmake = $iso.FullName -replace '\\', '/'
+$isoCmake = $image.FullName -replace '\\', '/'
 if (-not $configured -or $cachedIso -ne $isoCmake) {
     Say 'Configuring (the first time, this also unpacks the game code from your disc)...' 'Cyan'
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DPython3_EXECUTABLE=$py"
