@@ -39,6 +39,8 @@ do not install anything by hand.
 4. **Keep the disc image where it is.** The game reads it each time it starts. To select a
    different disc image, run `.\tools\play.ps1 -ChangeDisc` in PowerShell.
 
+Everything stays in this folder: to remove the game, delete the folder.
+
 **F1** or **Esc** (or a controller's Back/View button) opens the menu: graphics, controls,
 and quitting. **F11** toggles fullscreen.
 

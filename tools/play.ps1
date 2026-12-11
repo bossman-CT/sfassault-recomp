@@ -11,7 +11,8 @@ player builds it on their own PC from their own disc image. This script does all
   2. It downloads the build tools into tools\toolchain\: LLVM-MinGW, CMake, Ninja and
      Python. Each download has a pinned version and SHA-256. Nothing is installed, and
      PATH and the registry do not change. No administrator rights are necessary.
-  3. It builds with tools\build.ps1, the same build as build.bat.
+  3. It builds with tools\build.ps1, the same build as build.bat. Everything the build
+     writes stays in the project folder (-Portable).
   4. It starts the game.
 
 Run it again at any time. It skips the steps that are already done. When the game is
@@ -182,10 +183,19 @@ Say ''
 $env:Path = (($bins + $env:Path) -join ';')
 
 # ---- 3. Build ----
-$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'))
+$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'), '-Portable')
 if ($disc) { $a += @('-Iso', $disc) }
+# The compiler writes temporary files to TEMP, and gcn-recomp makes a folder in
+# LOCALAPPDATA. Point both into the project folder while it builds.
+$temp = Join-Path $toolDir 'temp'
+[void](New-Item -ItemType Directory -Force $temp)
+$saved = $env:TEMP, $env:TMP, $env:LOCALAPPDATA
+$env:TEMP = $env:TMP = $env:LOCALAPPDATA = $temp
 & powershell.exe @a
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$code = $LASTEXITCODE
+$env:TEMP, $env:TMP, $env:LOCALAPPDATA = $saved
+Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
+if ($code -ne 0) { exit $code }
 
 # ---- 4. Play ----
 $exe = Join-Path $root 'build\sfassault.exe'
