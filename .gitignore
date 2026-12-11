@@ -32,6 +32,10 @@ saves/
 settings.txt
 settings.txt.tmp
 controls.txt
+# The player's launcher choices (launcher.txt: check_updates = false), and Play.bat's update
+# download and backup while an update installs.
+launcher.txt
+.update/
 analysis/out/
 # Play.bat's downloaded build tools, and the release ZIP from tools/make_release_zip.py.
 tools/toolchain/

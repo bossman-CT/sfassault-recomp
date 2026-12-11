@@ -5,11 +5,21 @@ The ZIP holds only files that git tracks: the source, the scripts and Play.bat. 
 holds game data, recompiled code or a built game. CI runs tools/check_no_game_data.py over
 its contents (.github/workflows/release-zip.yml).
 
-    python tools/make_release_zip.py [--out DIR] [--ref REF]
+    python tools/make_release_zip.py [--out DIR] [--ref REF] [--version NAME]
 
 It writes DIR/sfassault-recomp-<version>.zip (DIR is dist/ by default), with one top
 folder, sfassault-recomp/. REF is the commit to package (HEAD by default). gcn-recomp is
 the commit that REF pins, so the gcn-recomp checkout must have that commit.
+
+The version is the name that "git describe" gives REF, for example v0.1.2. --version sets
+another name. Only tests use it.
+
+Two files in the ZIP are not in git:
+  VERSION.txt  the version and the commits, for bug reports and for the launcher's update
+               check (Play.bat compares it with the newest release);
+  FILES.txt    every other file in the ZIP, one path per line. When Play.bat installs a
+               newer release over this one, it deletes only the files that this list names
+               and that the new release does not have.
 """
 import argparse
 import io
@@ -57,6 +67,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(ROOT / "dist"))
     ap.add_argument("--ref", default="HEAD")
+    ap.add_argument("--version", help="name the ZIP and VERSION.txt with this, not git describe")
     args = ap.parse_args()
 
     commit = git("rev-parse", args.ref).decode().strip()
@@ -72,7 +83,7 @@ def main():
     # git archive applies .gitattributes, so .bat and .ps1 files get CRLF line endings.
     main_tar = git("archive", "--format=tar", commit)
     commit_time = int(git("log", "-1", "--format=%ct", commit).decode())
-    version = git("describe", "--tags", "--always", "--abbrev=7", commit).decode().strip()
+    version = args.version or git("describe", "--tags", "--always", "--abbrev=7", commit).decode().strip()
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -86,6 +97,13 @@ def main():
         info.compress_type = zipfile.ZIP_DEFLATED
         z.writestr(info, stamp)
         files.append("VERSION.txt")
+        # The launcher's update reads this list from the old release, so it must be exact.
+        # It does not list itself.
+        listing = "".join(f"{name}\n" for name in sorted(files))
+        info = zipfile.ZipInfo(f"{TOP}/FILES.txt", date_time=_time(commit_time))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(info, listing)
+        files.append("FILES.txt")
     print(f"{zip_path}: {len(files)} files, {zip_path.stat().st_size // 1024} KiB")
     return 0
 
