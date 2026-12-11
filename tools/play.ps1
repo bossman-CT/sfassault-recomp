@@ -385,8 +385,9 @@ function Undo-Update {
             (Get-Item -LiteralPath $to).LastWriteTime = Get-Date
         }
     }
-    Remove-Item -LiteralPath $updBackup -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $updState -Force -ErrorAction SilentlyContinue
+    # The download goes too. This can remove the folder that holds the running launcher; the
+    # script is already in memory.
+    Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue
     Say 'The old version is back.' 'Yellow'
 }
 
