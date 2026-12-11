@@ -19,13 +19,15 @@ Double-click build.bat in the project folder, or from PowerShell:
   .\tools\build.ps1 -CheckOnly   # check the tools and the disc, build nothing
   .\tools\build.ps1 -Iso D:\sfa.iso             # use this disc image, not rom\
   .\tools\build.ps1 -DiscOnly -Iso D:\sfa.iso   # check only this disc image
+  .\tools\build.ps1 -Portable                   # build SDL2 in tools\toolchain\
 
-Play.bat (tools\play.ps1) uses -Iso and -DiscOnly. It puts its own tools first on PATH.
+Play.bat (tools\play.ps1) uses -Iso, -DiscOnly and -Portable. It puts its own tools first on PATH.
+Without -Portable, all projects share one SDL2 build in %LOCALAPPDATA%\gcn-recomp.
 
 Running it again after an update rebuilds only what changed.
 #>
 # PowerShell names ignore case: $Iso is the parameter, $image the disc image found.
-param([switch]$CheckOnly, [switch]$DiscOnly, [string]$Iso)
+param([switch]$CheckOnly, [switch]$DiscOnly, [string]$Iso, [switch]$Portable)
 # 'Continue', not 'Stop': cmake, ninja and the recompiler write progress to stderr.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot -Parent
@@ -188,13 +190,43 @@ if ($CheckOnly) { Say ''; Say 'Everything is ready to build. Run build.bat (or .
 Say ''
 $start = Get-Date
 $cache = Join-Path $root 'build\CMakeCache.txt'
+# The build folder holds full paths. After the project folder moves or is renamed (or in a
+# copy of it), CMake rejects them, so remove what holds them and configure again. A file made
+# here tells whether the cached folder is this one, however the two paths are written.
+$cachedDir = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^CMAKE_CACHEFILE_DIR:INTERNAL=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
+if ($cachedDir) {
+    $probe = "here-$PID.tmp"
+    Set-Content -Path "build\$probe" -Value ''
+    if (-not (Test-Path -LiteralPath "$cachedDir/$probe")) {
+        Say 'The project folder moved since the last build. Building again for its new place.' 'Cyan'
+        # _deps\*-subbuild is CMake's download of the OpenXR SDK. It keeps the downloaded
+        # file, so a build after a move needs no internet connection.
+        foreach ($old in 'CMakeCache.txt', 'CMakeFiles', 'build.ninja',
+                         '_deps\*-subbuild\CMakeCache.txt', '_deps\*-subbuild\CMakeFiles') {
+            if (Test-Path "build\$old") { Remove-Item -Recurse -Force "build\$old" }
+        }
+    }
+    Remove-Item "build\$probe"
+}
 $configured = Test-Path (Join-Path $root 'build\build.ninja')
 $cachedIso = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GAME_ISO:FILEPATH=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
 $isoCmake = $image.FullName -replace '\\', '/'
-if (-not $configured -or $cachedIso -ne $isoCmake) {
+$sdlArgs = @()
+$moveSdl = $false
+if ($Portable) {
+    # gcn-recomp builds SDL2 in %LOCALAPPDATA%\gcn-recomp. Build it in tools\toolchain\. The
+    # folder name is short, because Windows limits the length of a path.
+    $sdlVersion = [regex]::Match((Get-Content -Raw gcn-recomp\CMakeLists.txt), 'set\(_ver ([\d.]+)\)').Groups[1].Value
+    $sdl = (Join-Path $root "tools\toolchain\sdl2-$sdlVersion-$(& $cc -dumpversion)") -replace '\\', '/'
+    $cachedSdl = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GCN_SDL2_PREFIX:PATH=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
+    # Also configure again when the build folder uses another SDL2, or this one is gone.
+    $moveSdl = $cachedSdl -ne $sdl -or -not (Test-Path "$sdl/built")
+    $sdlArgs = @('-USDL2_DIR', "-DGCN_SDL2_PREFIX=$sdl")  # SDL2_DIR remembers the old one
+}
+if (-not $configured -or $cachedIso -ne $isoCmake -or $moveSdl) {
     Say 'Configuring (the first time, this also unpacks the game code from your disc)...' 'Cyan'
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DPython3_EXECUTABLE=$py"
-    if ($LASTEXITCODE -ne 0) { Fail 'Configuring failed (the messages above say why). Nothing was changed outside the build folder.' }
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DPython3_EXECUTABLE=$py" @sdlArgs
+    if ($LASTEXITCODE -ne 0) { Fail 'Configuring failed (the messages above say why).' }
 }
 Say 'Building (the first build recompiles the whole game and takes a while; later ones are quick)...' 'Cyan'
 ninja -C build
