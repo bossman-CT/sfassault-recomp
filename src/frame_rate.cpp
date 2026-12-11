@@ -1,16 +1,18 @@
 ﻿// 120 fps (issues #12, #59): Graphics > Display > Frame rate, 60 (the original) by default.
-// At 120 everything in a mission runs at twice its original rate: flight at 120, on foot
-// and cutscenes (30 in the original) at 60. The front end's menus, loading screen and
-// briefing keep the original rate (in_menus, below).
+// At 120 everything in a mission runs at 120 frames a second: flight (60 in the original)
+// at twice its rate, on foot and cutscenes (30 in the original) at four times theirs,
+// switching as the game switches (want_mult, below). The front end's menus, loading screen
+// and briefing keep the original rate (in_menus, below).
 //
 // The game paces itself on the retrace. Its main loop keeps a frame budget: a frame adds
 // 1/fps of a second, its retrace callback pays 1/60 s back every retrace, and the loop
 // waits on retraces until the budget is paid, so it runs at 60 or 30 fps. Run on a VI that
-// retraces twice a field (vi_set_rate), with the game told it runs at twice its frames per
-// second (the fps variable, below) and each retrace paying half as much (the retrace
-// callback, below), it runs at 120 or 60. The step scale (step_set_scale) is then 0.5, and
-// any site in recomp/steps.txt is halved. The CPU is made twice as fast too
-// (clock_set_cpu_scale), so a frame's work takes the same share of its shorter frame.
+// retraces N times a field (vi_set_rate), with the game told it runs at N times its frames
+// per second (the fps variable, below) and each retrace paying 1/N as much (the retrace
+// callback, below), it runs N times as fast, at the game's own speed. The step scale
+// (step_set_scale) is then 1/N, and any site in recomp/steps.txt is scaled by it. The CPU
+// is made N times as fast too (clock_set_cpu_scale), so a frame's work takes the same
+// share of its shorter frame.
 //
 // The game keeps its frames per second in one variable (sda-30252, 0x80385AF4: 60 in
 // flight, 30 on foot and in some cutscenes) and converts by it wherever time meets frames:
@@ -28,7 +30,11 @@
 // the same moments at 120. SFASSAULT_FPS_AT=<seconds> holds it off until that much virtual
 // time has passed, so a replay gets through the menus first. SFASSAULT_FRAMELOG=<file>
 // writes each presented frame's number and virtual time (in time-base ticks), so that
-// frames of a 60 and a 120 fps replay can be paired by the moment they show.
+// frames of a 60 and a 120 fps replay can be paired by the moment they show, and
+// SFASSAULT_FRAMELOG_PEEK adds guest memory to each line (write_peeks, below).
+// SFASSAULT_FPS_MULT=2 or 4 holds that multiple of the game's rate wherever 120 applies,
+// instead of following the game's rate: 2 is how 120 ran before the game's 30 fps scenes
+// went to 4.
 //
 // See docs/dev/frame-rate.md for what is covered and what is not.
 #include "runtime.h"
@@ -43,14 +49,50 @@ namespace {
 
 auto& s_rate = settings::choice("graphics.frame_rate", "Graphics/Display", "Frame rate", {"60", "120"}, 0)
                    .help("60 is the original: flight at 60 frames a second, on foot and cutscenes at 30. 120 "
-                         "doubles that at the game's own speed: flight at 120, on foot and cutscenes at 60. "
-                         "The title, menus and briefings keep their original rate either way.")
+                         "runs all of a mission at 120 at the game's own speed: flight, on foot and cutscenes "
+                         "alike. The title, menus and briefings keep their original rate either way.")
                    .flags(settings::AffectsGuest);
 
 bool g_forced;         // SFASSAULT_FPS=120
 uint64_t g_forced_at;  // SFASSAULT_FPS_AT, in time-base ticks
+int g_forced_mult;     // SFASSAULT_FPS_MULT: 2 or 4 whatever the game's rate, 0 to follow it
 FILE* g_frame_log;
-bool g_double;         // running at 120 now
+int g_mult = 1;        // how many times the game's own rate it runs at now: 1, 2 or 4
+
+// SFASSAULT_FRAMELOG_PEEK=<hex>[:<bytes>],... adds guest memory to each line of the frame
+// log, as hex words: an address with a * in front is a pointer, and the bytes are read
+// from where it points (*802A2B60:200 is the first player's pilot object). For telling
+// apart, at two frame rates, what moves by time and what by frame.
+struct Peek {
+    uint32_t addr, bytes;
+    bool deref;
+};
+Peek g_peeks[8];
+int g_npeeks;
+void parse_peeks(const char* s) {
+    while (*s && g_npeeks < 8) {
+        Peek& p = g_peeks[g_npeeks];
+        p.deref = *s == '*';
+        if (p.deref) s++;
+        char* end;
+        p.addr = (uint32_t)strtoul(s, &end, 16);
+        p.bytes = 4;
+        if (*end == ':') p.bytes = (uint32_t)strtoul(end + 1, &end, 16);
+        if (end == s) break;
+        g_npeeks++;
+        s = end;
+        while (*s == ',') s++;
+    }
+}
+void write_peeks(FILE* f) {
+    for (int i = 0; i < g_npeeks; i++) {
+        uint32_t a = g_peeks[i].addr, v = 0;
+        if (g_peeks[i].deref && !vm_peek32(a, &a)) a = 0;
+        fputs(" |", f);
+        for (uint32_t o = 0; o < g_peeks[i].bytes; o += 4)
+            fprintf(f, " %08x", a && vm_peek32(a + o, &v) ? v : 0u);
+    }
+}
 
 }  // namespace
 
@@ -100,13 +142,27 @@ extern "C" uint32_t sfassault_retrace_ticks(void) { return (uint32_t)(1092.0 / v
 
 namespace {
 
-void set_double(bool on) {
-    g_double = on;
-    vi_set_rate(on ? 2.0 : 1.0);
-    clock_set_cpu_scale(on ? 2.0 : 1.0);
-    step_set_scale(on ? 0.5 : 1.0);
+void set_mult(int m) {
+    g_mult = m;
+    vi_set_rate(m);
+    clock_set_cpu_scale(m);
+    step_set_scale(1.0 / m);
     fps_rewrite();
-    fprintf(stderr, "[sfassault] frame rate %d\n", on ? 120 : 60);
+    if (m == 1) fprintf(stderr, "[sfassault] frame rate: the game's own\n");
+    else fprintf(stderr, "[sfassault] frame rate: %d times the game's %u\n", m, g_fps_game);
+}
+
+// How many times the game's own rate to run at: 1 at the 60 setting and in the front end,
+// else whatever brings the game's rate to 120. The game runs at 60 in flight and at 30 on
+// foot, in cutscenes and wherever its scene is heavy, and it switches by storing its fps
+// variable (sfassault_fps_store), so this follows it within a level: flight at 2, on foot
+// at 4. Taken at the frame boundary from the game's own state and the setting, which the
+// input log holds, so a replay switches at the same frames.
+bool in_menus();
+int want_mult(bool on) {
+    if (!on || in_menus()) return 1;
+    if (g_forced_mult) return g_forced_mult;
+    return g_fps_known && g_fps_game <= 30 ? 4 : 2;
 }
 
 // Says when the game's frames per second or its retraces per frame (r13-0x6780, read by
@@ -165,12 +221,14 @@ void on_frame(uint32_t frame) {
     first = false;
     fps_check();
     const bool on = g_forced ? now_ticks() >= g_forced_at : s_rate.get() == 1;
-    const bool want = on && !in_menus();
-    if (want != g_double) set_double(want);
+    const int want = want_mult(on);
+    if (want != g_mult) set_mult(want);
     log_rates();
     step_frame();
     if (g_frame_log) {
-        fprintf(g_frame_log, "%u %llu\n", frame, (unsigned long long)now_ticks());
+        fprintf(g_frame_log, "%u %llu", frame, (unsigned long long)now_ticks());
+        write_peeks(g_frame_log);
+        fputc('\n', g_frame_log);
         fflush(g_frame_log);  // a replay is usually ended by killing it
     }
 }
@@ -180,7 +238,9 @@ struct FrameRate {
         const char* e = getenv("SFASSAULT_FPS");
         g_forced = e && atoi(e) == 120;
         if (const char* at = getenv("SFASSAULT_FPS_AT")) g_forced_at = (uint64_t)(atof(at) * TB_FREQ);
+        if (const char* m = getenv("SFASSAULT_FPS_MULT")) g_forced_mult = atoi(m) == 2 || atoi(m) == 4 ? atoi(m) : 0;
         if (const char* path = getenv("SFASSAULT_FRAMELOG")) g_frame_log = fopen(path, "w");
+        if (const char* p = getenv("SFASSAULT_FRAMELOG_PEEK")) parse_peeks(p);
         settings::on_guest_frame(on_frame);
     }
 } s_frame_rate;
