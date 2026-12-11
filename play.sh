@@ -23,7 +23,7 @@ set -u
 root=$(cd "$(dirname "$0")" && pwd -P)
 cd "$root" || exit 1
 
-iso= change=0 launch=1 build_args=
+iso='' change=0 launch=1 build_args=''
 while [ $# -gt 0 ]; do
     case $1 in
         --iso) [ $# -ge 2 ] || { echo "--iso needs a path" >&2; exit 2; }; iso=$2; shift ;;
@@ -41,7 +41,7 @@ done
 if [ -t 1 ]; then
     c_green=$(printf '\033[32m') c_red=$(printf '\033[31m') c_white=$(printf '\033[1m') c_off=$(printf '\033[0m')
 else
-    c_green= c_red= c_white= c_off=
+    c_green='' c_red='' c_white='' c_off=''
 fi
 say() { printf '%s%s%s\n' "${2:-}" "$1" "${2:+$c_off}"; }
 fail() { echo; say "$1" "$c_red"; exit 1; }
@@ -62,12 +62,12 @@ select_disc() {
         IFS= read -r path || return 1
         # A path dragged into a terminal can come with quotes and a ~.
         path=${path#\'} path=${path%\'} path=${path#\"} path=${path%\"}
-        case $path in "~/"*) path=$HOME/${path#"~/"} ;; esac
+        case $path in \~/*) path=$HOME/${path#??} ;; esac
         printf '%s\n' "$path"
     fi
 }
 
-remembered=
+remembered=''
 [ -f "$disc_file" ] && remembered=$(head -n 1 "$disc_file")
 in_rom=$(find "$root/rom" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.gcm' -o -iname '*.ciso' \) 2>/dev/null | head -n 1)
 

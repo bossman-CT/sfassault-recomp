@@ -45,6 +45,7 @@ jobs:
           shellcheck -S warning tools/build.sh play.sh build.sh
           python3 -m py_compile gcn-recomp/recomp/*.py tools/*.py
       - name: The missing-package message
+        if: success() || failure()  # also after a failed script check, to see every problem
         run: |
           # With a tool hidden, tools/build.sh must fail and print the install command.
           mkdir -p "$RUNNER_TEMP/nobin"
@@ -57,6 +58,7 @@ jobs:
           cat out.txt
           grep -q 'sudo apt install' out.txt
       - name: Compile (tools/build.sh --no-disc)
+        if: success() || failure()  # also after a failed script check, to see every problem
         run: tools/build.sh --no-disc ${{ matrix.compiler == 'gcc' && '--gcc' || '' }}
       - name: Summary
         if: always()

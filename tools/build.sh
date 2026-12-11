@@ -29,7 +29,7 @@ supported_sha1=065341b8575adea00fd0a75e389f135d32840423
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root" || exit 1
 
-check_only=0 disc_only=0 no_disc=0 iso= compiler=clang
+check_only=0 disc_only=0 no_disc=0 iso='' compiler=clang
 while [ $# -gt 0 ]; do
     case $1 in
         --check-only) check_only=1 ;;
@@ -50,7 +50,7 @@ if [ -t 1 ]; then
     c_cyan=$(printf '\033[36m') c_green=$(printf '\033[32m') c_yellow=$(printf '\033[33m')
     c_red=$(printf '\033[31m') c_white=$(printf '\033[1m') c_off=$(printf '\033[0m')
 else
-    c_cyan= c_green= c_yellow= c_red= c_white= c_off=
+    c_cyan='' c_green='' c_yellow='' c_red='' c_white='' c_off=''
 fi
 say() { printf '%s%s%s\n' "${2:-}" "$1" "${2:+$c_off}"; }
 fail() { echo; say "$1" "$c_red"; exit 1; }
@@ -62,13 +62,13 @@ echo
 # ---- 1. Tools ----
 # The package manager, from /etc/os-release. ID_LIKE names the family of a derivative
 # (Linux Mint is "ubuntu debian", SteamOS is "arch").
-distro= distro_like= distro_name=Linux
+distro='' distro_like='' distro_name=Linux
 if [ -r /etc/os-release ]; then
     distro=$(. /etc/os-release; echo "${ID:-}")
     distro_like=$(. /etc/os-release; echo "${ID_LIKE:-}")
     distro_name=$(. /etc/os-release; echo "${PRETTY_NAME:-Linux}")
 fi
-family=
+family=''
 for id in $distro $distro_like; do
     case $id in
         debian|ubuntu) family=apt ;;
@@ -115,11 +115,11 @@ install_command() {
     esac
 }
 
-missing= missing_what=
+missing='' missing_what=''
 need() { missing="$missing $(pkg "$1")"; missing_what="$missing_what
   - $2"; }
 
-cc= cxx= py=
+cc='' cxx='' py=''
 if [ $disc_only -eq 0 ]; then
     if ! have cmake; then
         need cmake 'CMake 3.20 or newer'
@@ -190,7 +190,7 @@ if [ $disc_only -eq 0 ]; then
 fi
 
 ninja=ninja
-have ninja || ninja=ninja-build
+if ! have ninja; then ninja=ninja-build; fi
 
 # ---- No disc: compile what CI can compile ----
 if [ $no_disc -eq 1 ]; then
@@ -217,7 +217,7 @@ else
 fi
 
 lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
-image= problems= other=
+image='' problems='' other=''
 # The disc header: the game's ID (6 letters) and its revision (the byte after the disc
 # number). A .ciso keeps the disc's blocks after a 32 KB header of its own.
 old_ifs=$IFS
@@ -310,8 +310,8 @@ if [ -f $cache ]; then
         rm -rf build/CMakeCache.txt build/CMakeFiles build/build.ninja
     fi
 fi
-cached_iso=
-cached_cxx=
+cached_iso=''
+cached_cxx=''
 if [ -f $cache ]; then
     cached_iso=$(sed -n 's/^GAME_ISO:FILEPATH=//p' $cache | head -n 1)
     cached_cxx=$(sed -n 's/^CMAKE_CXX_COMPILER:[A-Z]*=//p' $cache | head -n 1)
