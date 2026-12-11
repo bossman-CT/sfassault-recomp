@@ -32,7 +32,9 @@ do not install anything by hand.
      changes no settings and needs no administrator rights;
    - builds the game, then starts it.
 
-   The first time takes BUILD_TIME. After that, `Play.bat` starts the game in a few seconds.
+   The first time took 2 minutes on an 8-core Ryzen 7 9800X3D with a fast connection.
+   Expect more time on a slower PC. The project folder then uses about 1.7 GB. After that,
+   `Play.bat` starts the game in a few seconds.
 
 4. **Keep the disc image where it is.** The game reads it each time it starts. To select a
    different disc image, run `.\tools\play.ps1 -ChangeDisc` in PowerShell.
