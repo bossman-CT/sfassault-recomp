@@ -202,7 +202,7 @@ if [ $no_disc -eq 1 ]; then
             "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DPython3_EXECUTABLE=$py" \
             -DGAME_ISO= || fail 'Configuring failed (the messages above say why).'
     fi
-    $ninja -C build-check runtime_check shader_keys || fail 'The compile failed. The messages above say why.'
+    $ninja -C build-check runtime_check gcn_imgui shader_keys || fail 'The compile failed. The messages above say why.'
     echo
     say 'Compiled: the runtime, the renderer, the menu and src/. The game itself needs a disc.' "$c_green"
     exit 0

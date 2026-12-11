@@ -70,11 +70,13 @@ jobs:
           find build-check/CMakeFiles/runtime_check.dir -name '*.o' | sort > objs.txt
           $cxx -o "$RUNNER_TEMP/link-test" @objs.txt build-check/libgcn_imgui.a \
               $(pkg-config --libs sdl2) -lGL -pthread -ldl \
-              -Wl,--no-demangle -Wl,--error-limit=0 2> link.txt || true
+              -Wl,--no-demangle 2> link.txt && echo 'Linked with no undefined symbols.' || true
           sed -n "s/.*undefined reference to \`\(.*\)'.*/\1/p" link.txt | sort -u > undefined.txt
           grep -v "undefined reference" link.txt | grep -v "^/usr/bin/ld: .*: in function" | head -50 || true
           echo "$(wc -l < undefined.txt) undefined symbols:"
           cat undefined.txt
+          # A failed link must at least have undefined references; anything else is a real error.
+          if grep -q "error" link.txt && [ ! -s undefined.txt ]; then cat link.txt; exit 1; fi
       - name: Summary
         if: always()
         run: |
