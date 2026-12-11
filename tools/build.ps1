@@ -190,6 +190,21 @@ if ($CheckOnly) { Say ''; Say 'Everything is ready to build. Run build.bat (or .
 Say ''
 $start = Get-Date
 $cache = Join-Path $root 'build\CMakeCache.txt'
+# The build folder holds full paths. After the project folder moves or is renamed (or in a
+# copy of it), CMake rejects them, so remove what holds them and configure again. A file made
+# here tells whether the cached folder is this one, however the two paths are written.
+$cachedDir = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^CMAKE_CACHEFILE_DIR:INTERNAL=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
+if ($cachedDir) {
+    $probe = "here-$PID.tmp"
+    Set-Content -Path "build\$probe" -Value ''
+    if (-not (Test-Path -LiteralPath "$cachedDir/$probe")) {
+        Say 'The project folder moved since the last build. Building again for its new place.' 'Cyan'
+        foreach ($old in 'CMakeCache.txt', 'CMakeFiles', '_deps', 'build.ninja') {
+            if (Test-Path "build\$old") { Remove-Item -Recurse -Force "build\$old" }
+        }
+    }
+    Remove-Item "build\$probe"
+}
 $configured = Test-Path (Join-Path $root 'build\build.ninja')
 $cachedIso = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GAME_ISO:FILEPATH=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
 $isoCmake = $image.FullName -replace '\\', '/'
