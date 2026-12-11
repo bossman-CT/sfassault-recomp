@@ -44,6 +44,8 @@
 
 #include <cstdlib>
 #include <cstdio>
+#include <cfloat>
+#include <cmath>
 
 namespace {
 
@@ -139,6 +141,50 @@ extern "C" void sfassault_retrace(void) {
 }
 extern "C" uint32_t sfassault_retrace_whole(void) { return g_retrace_whole ? 1u : 0u; }
 extern "C" uint32_t sfassault_retrace_ticks(void) { return (uint32_t)(1092.0 / vi_rate() + 0.5); }
+
+// The squared time step (recomp/patches.txt, "Easing by the squared time step"). The game
+// keeps velocities in units per frame and steps them by the square of its time step
+// (sda-30240, 1 at 30 fps): right for a constant force, which it is in most places. But
+// some of its easing and damping take a share K*dt^2 of a gap each frame too, and at m
+// times the rate that share falls to 1/m^2 of the game's, where the same pull per second
+// needs 1 - (1 - share)^(1/m). These sites multiply by K with dt^2 in hand: this returns
+// what to multiply by instead, so that the share comes out right. At the game's own rate it
+// is K itself, so the game's arithmetic is unchanged to the bit.
+extern "C" double sfassault_ease_k(double k, double dt2) {
+    if (g_mult == 1 || !(dt2 > 0.0)) return k;
+    const double m = g_mult;
+    const double share = k * dt2 * m * m;  // the game's own share at its own rate
+    if (!(share > 0.0)) return k;
+    if (share >= 1.0) return 1.0 / dt2;
+    return (1.0 - pow(1.0 - share, 1.0 / m)) / dt2;
+}
+
+// A kick the game gives once, in one frame, as if it were a force: the jump's take-off adds
+// K*dt^2 on top of its launch speed. As a force it would act for the frame, which at m
+// times the rate is 1/m as long, and the jump came out lower. A kick should give the same
+// speed whatever the frame's length: dt^2 times m. The game's own dt^2 at its own rate.
+extern "C" double sfassault_kick_dt2(double dt2) { return g_mult == 1 ? dt2 : dt2 * g_mult; }
+
+// The patched instructions are single-precision multiplies, f[d] = f[a] * f[b]; these do
+// them with the factor above, rounding as the recompiler does (RND_S), so the patch lines
+// name only register numbers. ease: f[d] = ease_k(f[k], f[t]) * f[o]. kick: f[d] = f[a] *
+// kick_dt2(f[t]).
+namespace {
+void set_single(CPU* c, int d, double x) {
+    float f = (float)x;
+    if (fabsf(f) < FLT_MIN && (c->fpscr & 0x4u)) f = copysignf(0.0f, f);  // FPSCR[NI]
+    c->f[d].d = f;
+    c->ps1[d] = f;
+    c->fprf_v = f;
+    c->fprf_pending = 2;
+}
+}  // namespace
+extern "C" void sfassault_ease_mul(CPU* c, int d, int k, int t, int o) {
+    set_single(c, d, sfassault_ease_k(c->f[k].d, c->f[t].d) * c->f[o].d);
+}
+extern "C" void sfassault_kick_mul(CPU* c, int d, int a, int t) {
+    set_single(c, d, c->f[a].d * sfassault_kick_dt2(c->f[t].d));
+}
 
 namespace {
 
