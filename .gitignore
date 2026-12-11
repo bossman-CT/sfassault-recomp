@@ -25,6 +25,9 @@ settings.txt
 settings.txt.tmp
 controls.txt
 analysis/out/
+# Play.bat's downloaded build tools, and the release ZIP from tools/make_release_zip.py.
+tools/toolchain/
+dist/
 analysis/all.s
 tools/dtk
 tools/dtk.exe

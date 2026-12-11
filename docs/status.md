@@ -5,9 +5,9 @@ reached the credits on 2026-12-04, with the final-mission crash fixed (#89). The
 compiles 7,650 recompiled functions from `main.dol` and 21 of the 23 modules (`m7` and `m009`
 wait on #22). Widescreen, 60 or 120 fps (real game updates, no interpolation), any internal
 resolution, a draw-distance slider, an in-game menu (F1), controllers 1-4 with remapping and
-gyro, and a build-from-your-own-disc script are in. Next: widescreen edge culling (#94), 120
-fps in the game's 30 fps scenes (#12), a player-friendly release (#34), Linux and macOS, and
-versus mode.
+gyro, and a build-from-your-own-disc script are in. A release ZIP with `Play.bat` gets the
+build tools itself (#34). Next: widescreen edge culling (#94), 120 fps in the game's 30 fps
+scenes (#12), Linux and macOS, and versus mode.
 
 ## Reference disc
 
@@ -65,7 +65,7 @@ Everything the recompiler needs to know about the game's executable.
 - [ ] Builds and runs on Linux and macOS
 - [x] Build from your own disc with one script: `build.bat` checks the tools and the disc,
       then builds (#34)
-- [ ] A release ZIP whose launcher fetches the tools itself, so players install nothing by
+- [x] A release ZIP whose launcher fetches the tools itself, so players install nothing by
       hand (#34)
 
 ## Milestone 4: Enhancement menu and core options

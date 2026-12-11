@@ -17,10 +17,15 @@ Double-click build.bat in the project folder, or from PowerShell:
 
   .\tools\build.ps1              # check everything, then build
   .\tools\build.ps1 -CheckOnly   # check the tools and the disc, build nothing
+  .\tools\build.ps1 -Iso D:\sfa.iso             # use this disc image, not rom\
+  .\tools\build.ps1 -DiscOnly -Iso D:\sfa.iso   # check only this disc image
+
+Play.bat (tools\play.ps1) uses -Iso and -DiscOnly. It puts its own tools first on PATH.
 
 Running it again after an update rebuilds only what changed.
 #>
-param([switch]$CheckOnly)
+# PowerShell names ignore case: $Iso is the parameter, $image the disc image found.
+param([switch]$CheckOnly, [switch]$DiscOnly, [string]$Iso)
 # 'Continue', not 'Stop': cmake, ninja and the recompiler write progress to stderr.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot -Parent
@@ -41,13 +46,13 @@ $env:Path = @($env:Path,
     [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'
 
 $missing = @()
+$cc = $null; $cxx = $null; $py = $null
 function Find-Tool([string]$name) { (Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
 function Need([string]$what, [string]$winget, [string]$url) {
     $script:missing += [pscustomobject]@{ What = $what; Winget = $winget; Url = $url }
 }
 
-if (-not (Find-Tool git)) { Need 'Git' 'winget install --id Git.Git -e' 'https://git-scm.com/download/win' }
-
+if (-not $DiscOnly) {
 $cmake = Find-Tool cmake
 if (-not $cmake) { Need 'CMake 3.20 or newer' 'winget install --id Kitware.CMake -e' 'https://cmake.org/download/' }
 else {
@@ -72,12 +77,14 @@ if (-not $cc -or -not $cxx) {
 $py = Find-Tool python
 $pyOk = $false
 if ($py) { $pyOk = (& $py -c 'import sys; print(sys.version_info[0])' 2>$null) -eq '3' }
+# Give CMake the real interpreter, not the shortcut or a different Python it finds itself.
+if ($pyOk) { $py = (& $py -c 'import sys; print(sys.executable)' 2>$null) }
 if (-not $pyOk) { Need 'Python 3' 'winget install --id Python.Python.3.13 -e' 'https://www.python.org/downloads/ (tick "Add python.exe to PATH")' }
 
-# The recompiler and runtime are a submodule (gcn-recomp).
-$submodules = $true
+# The recompiler and runtime are a submodule (gcn-recomp). Git is needed only to get it: the
+# release ZIP already contains it.
 if (-not (Test-Path gcn-recomp\CMakeLists.txt)) {
-    $submodules = $false
+    if (-not (Find-Tool git)) { Need 'Git' 'winget install --id Git.Git -e' 'https://git-scm.com/download/win' }
     if (Test-Path .git) {
         Need 'the gcn-recomp submodule' 'git submodule update --init --recursive' 'or clone with: git clone --recursive https://github.com/bossman-CT/sfassault-recomp.git'
     } else {
@@ -94,16 +101,24 @@ if ($missing) {
     }
     Fail 'Install what is missing (the commands above go in PowerShell or Terminal), then run build.bat again.'
 }
-Say "Tools: OK (cmake, ninja, $(Split-Path $cc -Leaf), python, git)" 'Green'
+Say "Tools: OK (cmake, ninja, $(Split-Path $cc -Leaf), python)" 'Green'
+}
 
 # ---- 2. The disc ----
 $romDir = Join-Path $root 'rom'
-$other = @(Get-ChildItem $romDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.rvz', '.gcz', '.wia', '.nkit', '.wbfs' -or $_.Name -like '*.nkit.iso' })
-$images = @(Get-ChildItem $romDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.iso', '.ciso' -and $_.Name -notlike '*.nkit.iso' })
+$candidates = if ($Iso) {
+    if (-not (Test-Path -LiteralPath $Iso -PathType Leaf)) { Fail "Disc image not found: $Iso" }
+    @(Get-Item -LiteralPath $Iso)
+} else { @(Get-ChildItem $romDir -File -ErrorAction SilentlyContinue) }
+$other = @($candidates | Where-Object { $_.Extension -in '.rvz', '.gcz', '.wia', '.nkit', '.wbfs' -or $_.Name -like '*.nkit.iso' })
+$images = @($candidates | Where-Object { $_.Extension -in '.iso', '.ciso', '.gcm' -and $_.Name -notlike '*.nkit.iso' })
 if (-not $images) {
+    if ($Iso -and -not $other) {
+        Fail "$($candidates[0].Name) is not a disc image. Pick the .iso file of your Star Fox Assault disc."
+    }
     if ($other) {
-        Fail ("Found $($other[0].Name) in rom\, but the build needs a plain .iso (or .ciso).`n" +
-              "Convert it in Dolphin: right-click the game, Convert File..., format ISO. Put the .iso in rom\.")
+        Fail ("$($other[0].Name) is compressed or trimmed. The build needs a plain .iso (or .ciso).`n" +
+              "Convert it in Dolphin: right-click the game, Convert File..., format ISO. Then use the .iso.")
     }
     Fail ("No disc image in rom\.`n" +
           "Dump your own Star Fox Assault disc (USA) with CleanRip and put the .iso in`n  $romDir`n" +
@@ -122,7 +137,7 @@ function Read-Header([IO.FileInfo]$f) {
     } finally { $s.Close() }
 }
 
-$iso = $null
+$image = $null
 $problems = @()
 foreach ($f in $images) {
     $h = Read-Header $f
@@ -132,13 +147,24 @@ foreach ($f in $images) {
             if ($f.Extension -eq '.ciso') {
                 # Its own SHA-1 differs from the disc's; the build checks main.dol's instead.
                 Say "Disc: $($f.Name), Star Fox Assault USA (GF7E01) revision 0 (.ciso: the build checks its main.dol)" 'Green'
-                $iso = $f; break
+                $image = $f; break
             }
-            Say "Checking $($f.Name) (a few seconds)..."
-            $sha = (Get-FileHash -Algorithm SHA1 $f.FullName).Hash.ToLower()
+            # A disc that passed once is not hashed again until it changes.
+            $stamp = "$($f.FullName)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
+            $verified = Join-Path $root 'build\disc-verified.txt'
+            if ((Test-Path $verified) -and (Get-Content $verified -TotalCount 1) -eq $stamp) {
+                $sha = $supportedSha1
+            } else {
+                Say "Checking $($f.Name) (a few seconds)..."
+                $sha = (Get-FileHash -Algorithm SHA1 -LiteralPath $f.FullName).Hash.ToLower()
+                if ($sha -eq $supportedSha1) {
+                    [void](New-Item -ItemType Directory -Force (Split-Path $verified))
+                    Set-Content -Path $verified -Value $stamp -Encoding UTF8
+                }
+            }
             if ($sha -eq $supportedSha1) {
                 Say "Disc: $($f.Name), Star Fox Assault USA (GF7E01) revision 0, SHA-1 matches" 'Green'
-                $iso = $f; break
+                $image = $f; break
             }
             $problems += ("$($f.Name): says Star Fox Assault USA revision 0, but its SHA-1 is $sha, not $supportedSha1. " +
                           "The image was changed (trimmed, scrubbed, NKit or patched) or the dump is bad. Dump the disc again with CleanRip.")
@@ -147,11 +173,15 @@ foreach ($f in $images) {
         '^GF7J' { $problems += "$($f.Name): the Japanese version ($($h.Id)). Only the USA version (GF7E01) is supported so far; Japan is planned."; break }
         default { $problems += "$($f.Name): not Star Fox Assault (disc ID '$($h.Id)'). This port needs Star Fox Assault, USA (GF7E01)." }
     }
-    if ($iso) { break }
+    if ($image) { break }
 }
-if (-not $iso) { Fail ("No supported disc image in rom\:`n  " + ($problems -join "`n  ")) }
+if (-not $image) {
+    $where = if ($Iso) { 'Wrong disc image' } else { 'No supported disc image in rom\' }
+    Fail ("${where}:`n  " + ($problems -join "`n  "))
+}
 if ($problems) { $problems | ForEach-Object { Say "  (skipped $_)" 'DarkYellow' } }
 
+if ($DiscOnly) { exit 0 }
 if ($CheckOnly) { Say ''; Say 'Everything is ready to build. Run build.bat (or .\tools\build.ps1) without -CheckOnly.' 'Green'; exit 0 }
 
 # ---- 3. Build ----
@@ -160,10 +190,10 @@ $start = Get-Date
 $cache = Join-Path $root 'build\CMakeCache.txt'
 $configured = Test-Path (Join-Path $root 'build\build.ninja')
 $cachedIso = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GAME_ISO:FILEPATH=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
-$isoCmake = $iso.FullName -replace '\\', '/'
+$isoCmake = $image.FullName -replace '\\', '/'
 if (-not $configured -or $cachedIso -ne $isoCmake) {
     Say 'Configuring (the first time, this also unpacks the game code from your disc)...' 'Cyan'
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake"
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DPython3_EXECUTABLE=$py"
     if ($LASTEXITCODE -ne 0) { Fail 'Configuring failed (the messages above say why). Nothing was changed outside the build folder.' }
 }
 Say 'Building (the first build recompiles the whole game and takes a while; later ones are quick)...' 'Cyan'

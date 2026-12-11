@@ -11,48 +11,55 @@ the game's PowerPC code to C with [gcn-recomp](https://github.com/ethannicholas/
 
 ## Quick start (Windows)
 
-The built game can't be shared, because it's made from the disc's code. So everyone builds
-it on their own PC from their own disc. That takes one script. The first build took a
-minute on an 8-core Ryzen 7 9800X3D; expect several minutes on a slower PC, plus a few more
-the very first time while it builds SDL2 (once per PC).
+You cannot share the built game, because it contains the game's recompiled code. So each
+player builds it on their own PC from their own disc. `Play.bat` does all of the work. You
+do not install anything by hand.
 
-1. **Install the tools** (once), in PowerShell or Terminal:
+1. **Download the ZIP.** Get the latest `sfassault-recomp-<version>.zip` from
+   [Releases](https://github.com/bossman-CT/sfassault-recomp/releases). Extract it to a
+   folder, for example `C:\Games`. The new `sfassault-recomp` folder is the project folder.
+   The ZIP contains only source code and scripts. It contains no game code or data.
 
-   ```powershell
-   winget install Git.Git Kitware.CMake Ninja-build.Ninja MartinStorsjo.LLVM-MinGW.UCRT Python.Python.3.13
-   ```
+2. **Dump your disc.** Dump **your own** *Star Fox Assault* disc (USA, `GF7E01`) to an
+   `.iso` file ([how](#getting-your-game-files)).
 
-2. **Get the source.** Open a new PowerShell window where you want the game (for example
-   `cd C:\Games`) and run the line below. It makes a `sfassault-recomp` folder there: the
-   project folder. Don't use GitHub's ZIP download, which leaves out the recompiler (a
-   submodule).
+3. **Double-click `Play.bat`** in the project folder. If Windows shows a security warning,
+   select **Run** (or **More info**, then **Run anyway**). The first time, `Play.bat`:
+   - asks for your disc image, then checks it: revision 0, SHA-1
+     `065341b8575adea00fd0a75e389f135d32840423`;
+   - downloads the build tools (about 245 MB) into `tools\toolchain\`: LLVM-MinGW, CMake,
+     Ninja and Python, at pinned versions with SHA-256 checks. It installs nothing,
+     changes no settings and needs no administrator rights;
+   - builds the game, then starts it.
 
-   ```powershell
-   git clone --recursive https://github.com/bossman-CT/sfassault-recomp.git
-   ```
+   The first time took 2 minutes on an 8-core Ryzen 7 9800X3D with a fast connection.
+   Expect more time on a slower PC. The project folder then uses about 1.7 GB. After that,
+   `Play.bat` starts the game in a few seconds.
 
-3. **Add your disc.** Dump **your own** *Star Fox Assault* (USA, `GF7E01`) and put the
-   `.iso` in the `rom\` folder ([how](#getting-your-game-files)). The build checks that it's
-   the supported version: revision 0, SHA-1 `065341b8575adea00fd0a75e389f135d32840423`.
+4. **Keep the disc image where it is.** The game reads it each time it starts. To select a
+   different disc image, run `.\tools\play.ps1 -ChangeDisc` in PowerShell.
 
-4. **Build.** Double-click **`build.bat`** in the project folder (or run
-   `.\tools\build.ps1`). It checks the tools and the disc first and says exactly what's
-   missing, then builds. After an update (`git pull --recurse-submodules`), run it again;
-   it only rebuilds what changed.
+**F1** or **Esc** (or a controller's Back/View button) opens the menu: graphics, controls,
+and quitting. **F11** toggles fullscreen.
 
-5. **Play.** Start `build\sfassault.exe` with the project folder as the working folder:
+**Update:** extract the new ZIP into the same folder and replace the files. Your saves,
+settings and tools stay. Then run `Play.bat`. It rebuilds only what changed.
 
-   ```powershell
-   cd C:\Games\sfassault-recomp
-   .\build\sfassault.exe
-   ```
+**From Git, for developers:** clone with
+`git clone --recursive https://github.com/bossman-CT/sfassault-recomp.git`. Then run
+`Play.bat`, or install the tools yourself and run `build.bat` ([Building](#building)).
 
-   Double-clicking `sfassault.exe` inside `build\` also starts it, but keeps its saves and
-   settings in `build\` instead. A Steam shortcut (below) or a Windows shortcut with
-   **Start in** set to the project folder avoids that.
+**Start the game without `Play.bat`:** start `build\sfassault.exe` with the project folder
+as the working folder:
 
-   **F1** or **Esc** (or a controller's Back/View button) opens the menu: graphics,
-   controls, and quitting. **F11** toggles fullscreen.
+```powershell
+cd C:\Games\sfassault-recomp
+.\build\sfassault.exe
+```
+
+If you double-click `sfassault.exe` in `build\`, the game keeps its saves and settings in
+`build\`. A Steam shortcut (below) or a Windows shortcut with **Start in** set to the
+project folder prevents this.
 
 **Where things live**, all in the project folder: your memory card (the game's saves) in
 `saves\memcard_a.raw`, what you change in the menu in `settings.txt`, your controls in
@@ -120,11 +127,12 @@ an in-game menu:
    download images: that's piracy, and those dumps are often modified.
 2. If your dump is `.rvz`, `.gcz` or `.wia`, convert it to `.iso` in Dolphin
    (right-click the game, **Convert File...**, format **ISO**).
-3. Put it in [`rom/`](rom/README.md), for example `rom/game.iso`.
+3. `Play.bat` asks for the file. With `build.bat`, put it in [`rom/`](rom/README.md), for
+   example `rom/game.iso`.
 
 ## Building
 
-Playing on Windows? The [Quick start](#quick-start-windows)'s `build.bat` does all of
+Playing on Windows? The [Quick start](#quick-start-windows)'s `Play.bat` does all of
 this. The details, for other platforms and for development:
 
 Requirements: CMake 3.20+, Ninja, Python 3, Git, and clang with C++20 support. SDL2 is
@@ -137,7 +145,7 @@ winget install Kitware.CMake Ninja-build.Ninja MartinStorsjo.LLVM-MinGW.UCRT Pyt
 ```
 
 Known to build with CMake 4.4.4, Ninja 1.13.2, LLVM-MinGW 20261020 (clang 23.1.4, UCRT)
-and Python 3.13.15.
+and Python 3.13.15. `Play.bat` downloads these versions (`tools/play.ps1`).
 
 ```sh
 git clone --recursive https://github.com/bossman-CT/sfassault-recomp.git
