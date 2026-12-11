@@ -1,14 +1,19 @@
 # 120 fps (issues #12, #59)
 
 Status: **at the 120 setting, missions run at 120 frames a second at the game's own
-speed: flight at twice its 60 (mission 1 checked), on foot and cutscenes at four times
-their 30 (VS mode on foot checked against the original, #12).** It is off by default, and
-with it off the game is unchanged (the regression check reports SAME). Three sets of
-patches do the work. The game's frames-per-second variable holds N times the game's value
-(N = 2 or 4), so everything that converts time to frames by it follows. The game's retrace
-callback, which paces it, counts a retrace at N times 60 Hz as 1/N of a field. And the
-pilot's movement, which the game steps by the square of its time step, is corrected so it
-moves as the original does (see "On foot at 2× and 4×"). The front end's
+speed.** Flight runs at twice its 60 (mission 1 checked). On foot and cutscenes run at four
+times their 30 (VS mode on foot checked against the original, #12). The setting is off by
+default. When it is off, the game is unchanged: the regression check reports SAME. Three
+sets of patches do the work:
+
+- The game's frames-per-second variable holds N times the game's value (N = 2 or 4).
+  Everything that converts time to frames by this variable follows it.
+- The game's retrace callback paces the game. It counts a retrace at N times 60 Hz as 1/N
+  of a field.
+- The game steps the pilot's movement by the square of its time step. Patches correct this
+  movement to match the original (see "On foot at 2× and 4×").
+
+The front end's
 menus, loading screen and briefing keep the original rate, since they count frames these
 don't reach. This page records what was found, the evidence, and what is left.
 
@@ -38,17 +43,17 @@ At 120, `src/frame_rate.cpp` picks a multiple N from the game's own frames-per-s
 variable: 2 while the game runs at 60, 4 while it runs at 30, and 1 while the front end's
 menus or briefing are loaded. It makes the VI retrace N times a field (`vi_set_rate(N)`),
 makes the CPU N times as fast (`clock_set_cpu_scale(N)`), and sets the step scale to 1/N.
-It decides at each frame boundary, from the guest's own module list (the SDK's at
-`0x800030C8`) and from where the game stores its fps variable, so a replay switches at the
-same frames. These environment variables are for testing:
+It decides at each frame boundary. It uses the guest's own module list (the SDK's at
+`0x800030C8`) and the store to the game's fps variable. Thus a replay switches at the same
+frames. These environment variables are for testing:
 
 - `SFASSAULT_FPS=120` forces the 120 setting, and replays by virtual time
   (`input_replay_by_time`), so a route recorded at 60 lands its inputs at the same moments.
 - `SFASSAULT_FPS_AT=<seconds>`, with it, holds off until that much virtual time has passed.
 - `SFASSAULT_FRAMELOG=<file>` writes each presented frame's number and virtual time.
-- `SFASSAULT_FRAMELOG_PEEK=<addr>:<bytes>[,...]` adds guest memory to each line of it, in
-  hex words; `*<addr>` reads the address at `<addr>` first (for example `*802A2B60:400`,
-  player 1's pilot object).
+- `SFASSAULT_FRAMELOG_PEEK=<addr>:<bytes>[,...]` adds guest memory, in hex words, to each
+  line of the frame log. `*<addr>` first reads the address that `<addr>` holds. For
+  example, `*802A2B60:400` gives player 1's pilot object.
 - `SFASSAULT_FPS_MULT=2` (or 4) holds the multiple at that value, outside the menus.
 
 The game's log (stderr) says when its frames per second or its pacers' retrace count
@@ -221,28 +226,29 @@ pilot's object (`*802A2B60` and `*802A2BA8`, 1 KB each) is logged every frame wi
   velocity kept in units per frame, the square is right for a constant force (gravity, a
   jump). It is wrong for damping and easing, which should follow the time step itself, or
   better the exact share above.
-- **The jump, stepped finely, is not the original's either.** The game moves the height by
-  the vertical speed (`+0x14C`) and then adds gravity and thrust to the speed, once a frame.
-  At 30 that coarse step is part of how high a jump goes. Stepped at 60 or 120 with the
-  forces scaled right, the jump rose 2.06 units at 2× and 1.77 at 4× against 2.66 at 60
-  (the take-off's kick, given once, also shrank with the frame). Scaling the kick back up
-  overshot: 3.19 at 2× and 3.47 at 4×.
+- **A jump with finer steps is also different from the original.** Once a frame, the game
+  moves the height by the vertical speed (`+0x14C`). Then it adds gravity and thrust to the
+  speed. At 30, this coarse step is part of the jump's height.
+  - With finer steps and correctly scaled forces, the jump rose 2.06 units at 2× and 1.77
+    at 4×. At 60 it rises 2.66.
+  - The take-off's kick occurs once, and it also became smaller with the frame.
+  - With the kick scaled back up, the jump rose too high: 3.19 at 2× and 3.47 at 4×.
 
 #### The fix
 
 Every site was read and sorted into one of three kinds (`recomp/patches.txt`, the last two
 headings; helpers in `src/frame_rate.cpp`):
 
-- **Easing and damping: corrected.** At N times the game's rate, a share c of the gap per
-  original frame becomes 1 − (1 − c)^(1/N) per frame, so after N frames the same share is
-  gone as in one original frame (`sfassault_ease_mul`). At the original rate the helper
-  returns the game's own value.
-- **The pilot's vertical forces: stepped as the original steps them.** The vertical speed
-  changes only on every Nth frame counted from the take-off, by a whole original frame's
-  gravity, thrust, lift and drag. The height still moves by the speed every frame, so
-  motion is smooth, and every Nth frame lands on the original's 30 fps trajectory
-  (`sfassault_vstep`). The take-off's kick is given whole and starts the count
-  (`sfassault_kick_mul`).
+- **Easing and damping: corrected.** Each step removes a share c of the gap per original
+  frame. At N times the game's rate, the share per frame becomes 1 − (1 − c)^(1/N). After N
+  frames, the same share is gone as after one original frame (`sfassault_ease_mul`). At the
+  original rate, the helper returns the game's own value.
+- **The pilot's vertical forces: stepped as the original steps them** (`sfassault_vstep`).
+  - The vertical speed changes only on every Nth frame, counted from the take-off.
+  - Each change adds a full original frame of gravity, thrust, lift and drag.
+  - The height moves by the speed every frame, so the motion is smooth.
+  - Every Nth frame lands on the original's 30 fps trajectory.
+  - The take-off gives its full kick and starts the count (`sfassault_kick_mul`).
 - **Other constant forces: kept** as the square of the time step.
 
 | Site (function) | What it is | Kind |
@@ -266,9 +272,9 @@ the fps variable.
 
 #### Results
 
-The same closed test, replayed at 60, 2× and 4× (heights in units, times in seconds of
-virtual time; a jump's air time runs from the last frame on the ground to the first frame
-back on it):
+The same closed test, replayed at 60, 2× and 4×. Heights are in units. Times are in
+seconds of virtual time. A jump's air time starts at the last frame on the ground. It ends
+at the first frame back on the ground.
 
 | | 60 (original) | 2× | 4× |
 |---|---|---|---|
@@ -279,8 +285,8 @@ back on it):
 
 - **Jumps** follow the original's trajectory: at the original's frame boundaries the
   height is the same to within 0.024 units, and each jump lands inside the same original
-  frame. At 60 a landing shows only at the next 30 fps frame; at 2× and 4× it shows at the
-  next finer frame, up to 17 ms (2×) or 25 ms (4×) sooner, which is the whole difference in
+  frame. At 60, a landing shows only at the next 30 fps frame. At 2× and 4×, it shows at the next
+  finer frame: up to 17 ms (2×) or 25 ms (4×) sooner. This causes all of the difference in
   air time.
 - **Walking** speeds up as at 60: furthest apart at the start of a walk, about one original
   frame of movement (0.47 units), then in step. The turn, the aim and firing were already
@@ -308,12 +314,13 @@ back on it):
 - **Cutscenes in missions** run at 120 (four times their 30) with the time step told 120; their
   speed and voice sync are not checked. The flight-to-Fortuna cutscene at 300 s was not
   reached in step.
-- **Hits and damage at 120.** In both missions the 120 run scored fewer hits than the 60
-  run, and on foot it lost more health and lives, while staying in step with the 60 run's
-  progress. The closed test (above, "On foot at 2× and 4×") found the cause in movement:
-  the pilot sped up and slowed down more slowly at 120, and its jumps were lower. Both are
-  fixed. Hits and damage themselves were not reached in that test; a replay of a mission at
-  60 against 120 would show whether any drift is left.
+- **Hits and damage at 120.** In both missions, the 120 run scored fewer hits than the 60
+  run. On foot, it also lost more health and lives. Its progress stayed in step with the 60
+  run.
+  - The closed test (above, "On foot at 2× and 4×") found the cause in movement. At 120, the
+    pilot changed speed more slowly, and its jumps were lower. The fix corrects both.
+  - That test did not reach hits and damage. A replay of a mission at 60 against 120 can
+    show any remaining drift.
 - **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster,
   and the Arwing in mission 2.
 - **Sound.** It is driven by time and should be unaffected, but no 120 fps run has been
