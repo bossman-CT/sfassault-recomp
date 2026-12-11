@@ -34,6 +34,15 @@ else stays centred at its own proportions. In missions:
 - the comm box crosses the centre's half, so it stays centred, and the portrait inside it stays
   with it. In the cutscenes' wider comm box the portrait lies wholly in the left outer half,
   but it lies on the box, so it stays with it too (see the pause menu, next);
+- the dialogue box of the in-engine cutscenes (missions 6 to 10) stays in one piece. The game
+  draws it as a row of tiles, each a draw of its own, all at y 342 to 430: a left cap (x 24
+  to 184), 8-pixel strips (184 to 520) and a right cap (520 to 616). No tile lies under the
+  others, so none is a panel. The strips from x 480 and the right cap lie wholly in the right
+  outer half, and the rule by position moved them out to the wide frame's right edge, with a
+  gap after the rest of the box (issue #100). The textures of the strip and the right cap are
+  on the list of centred textures (see the markers, below), so the whole box stays centred.
+  The left cap is not on the list: it crosses the split, and the portrait lies on it. A listed
+  draw is never a panel, so listing the left cap would move the portrait out;
 - the pause menu stays whole. In mission 2, on foot, the game draws its panel at the left
   of the 4:3 frame (x 16 to 184), with the map to its right; in mission 1's Arwing stages
   it is in the middle, with no map. The panel crosses the split, so it stays centred. The
