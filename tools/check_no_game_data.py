@@ -55,6 +55,9 @@ ALLOWED_PATHS = {"src/shader_keys.bin", "rom/README.md",
                  "gcn-recomp/fonts/font_western.bin", "gcn-recomp/fonts/font_japanese.bin"}
 # Where game data lives on a developer's machine; nothing from these may be committed.
 BANNED_DIRS = ("rom/", "saves/", "build/", "build-", "orig/", "analysis/out/")
+# Source code may be named after a memory card (gcn-recomp/runtime/hw/memcard.cpp); the
+# other content checks still apply to it.
+SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".py", ".md"}
 # The magic word at offset 0x1C of every GameCube disc image.
 GC_DISC_MAGIC = bytes.fromhex("C2339F3D")
 MAX_BINARY_BYTES = 512 * 1024
@@ -95,7 +98,7 @@ def problems(path):
         found.append(f"{p.suffix} is compiled output, and a build of the game contains its code")
     if ext in RESTRICTED_EXTENSIONS and norm not in ALLOWED_PATHS:
         found.append(f"{p.suffix} files are allowed only at listed paths (ALLOWED_PATHS)")
-    if "memcard" in name:
+    if "memcard" in name and ext not in SOURCE_EXTENSIONS:
         found.append("looks like a memory card file")
     if name.startswith("frame_") and ext in (".png", ".jpg", ".webp", ".bmp"):
         found.append("looks like a frame dump")
