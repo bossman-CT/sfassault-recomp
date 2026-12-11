@@ -162,13 +162,27 @@ Then, on Windows:
 .\build.ps1
 ```
 
-On Linux or macOS:
+On Linux (new, and not yet tested with a disc on a real Linux PC: please report how it
+goes in [#98](https://github.com/bossman-CT/sfassault-recomp/issues/98)):
 
 ```sh
-./build.sh
+./play.sh      # check the disc, build, then start the game
+./build.sh     # only check and build (tools/build.sh --help lists the options)
 ```
 
-The game is `build/sfassault.exe` (`build/sfassault` elsewhere). It finds the disc image
+The Linux scripts use your system's packages and download nothing. If a package is
+missing, they print the command that installs it, for example on Ubuntu or Debian:
+
+```sh
+sudo apt install cmake ninja-build clang pkg-config libsdl2-dev libgl-dev python3
+```
+
+On Fedora, `sudo dnf install cmake ninja-build clang pkgconf-pkg-config SDL2-devel
+mesa-libGL-devel python3`. On Arch, `sudo pacman -S --needed cmake ninja clang pkgconf
+sdl2 mesa python`. Add `--gcc` to build with gcc in place of clang. On SteamOS, the
+system folders are read-only: build in a distrobox container. macOS is not supported yet.
+
+The game is `build/sfassault.exe` (`build/sfassault` on Linux). It finds the disc image
 it was built from, so it needs no arguments. `--scale=N` sets the internal resolution
 multiplier (`2.25` works too), `--scale=window` draws at the window's resolution and follows
 it, `--aspect=16:9` turns on widescreen, and `--fullscreen` starts in fullscreen. The menu's
