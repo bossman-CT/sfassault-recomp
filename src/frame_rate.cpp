@@ -182,8 +182,60 @@ void set_single(CPU* c, int d, double x) {
 extern "C" void sfassault_ease_mul(CPU* c, int d, int k, int t, int o) {
     set_single(c, d, sfassault_ease_k(c->f[k].d, c->f[t].d) * c->f[o].d);
 }
-extern "C" void sfassault_kick_mul(CPU* c, int d, int a, int t) {
+// The pilot's height, stepped as the original steps it. The game integrates a jump or a fall
+// once a frame: forces change the vertical speed (+0x14C) by K*dt^2, then the height takes
+// the new speed. Stepped N times as often, the same forces give a smoother curve than the
+// original's coarse 30 fps one, and it rose higher: 3.19 units at 2x against 2.66. So at N
+// times the rate the vertical speed changes only on every Nth frame from the take-off, by
+// what the original's whole frame gives it (forces N times their dt^2 share, the vertical
+// drag its share at the game's own rate), and the height moves by a 1/N share of that speed
+// every frame. Each Nth frame then lands on the original's own values, and the frames in
+// between lie on the straight line the original moves along. g_frame counts game frames;
+// each pilot's count restarts at its take-off (sfassault_kick_mul), or when it comes back to
+// these sites after a frame away from them (a fall). At the game's own rate every frame is
+// one of the original's, and the sites compute what the game computes.
+namespace {
+uint32_t g_frame;  // game frames, counted at the frame boundary
+struct Phase {
+    uint32_t obj, origin, last;
+};
+Phase g_phase[8];
+Phase& phase_of(uint32_t obj) {
+    Phase* free = nullptr;
+    for (Phase& p : g_phase) {
+        if (p.obj == obj) return p;
+        if (!free && (!p.obj || g_frame - p.last > 600)) free = &p;
+    }
+    if (!free) free = &g_phase[obj / 16 % 8];
+    *free = {obj, g_frame, g_frame};
+    return *free;
+}
+bool on_boundary(uint32_t obj) {
+    if (g_mult == 1) return true;
+    Phase& p = phase_of(obj);
+    if (g_frame - p.last > 1) p.origin = g_frame;  // airborne again after time away
+    p.last = g_frame;
+    return (g_frame - p.origin) % (uint32_t)g_mult == 0;
+}
+}  // namespace
+
+extern "C" void sfassault_kick_mul(CPU* c, int d, int a, int t, int obj) {
+    Phase& p = phase_of(c->r[obj]);
+    p.origin = p.last = g_frame;
     set_single(c, d, c->f[a].d * sfassault_kick_dt2(c->f[t].d));
+}
+
+// f[d] = f[v] + sign * f[a] * f[b] * N^power on the original's frames, f[v] unchanged on the
+// others. One of f[a] and f[b] is dt^2. A force is power 1: the original frame's change of
+// speed, in 1/N-size units. The vertical drag (the speed times its share) is power 2: the
+// share at the game's own rate. N^power is 1 at the game's own rate, the game's own fma.
+extern "C" void sfassault_vstep(CPU* c, int d, int a, int b, int v, int sign, int power, int obj) {
+    if (!on_boundary(c->r[obj])) {
+        set_single(c, d, c->f[v].d);
+        return;
+    }
+    const double n = power == 2 ? (double)g_mult * g_mult : (double)g_mult;
+    set_single(c, d, fma(sign * c->f[a].d, c->f[b].d * n, c->f[v].d));
 }
 
 namespace {
@@ -271,6 +323,7 @@ void on_frame(uint32_t frame) {
     if (want != g_mult) set_mult(want);
     log_rates();
     step_frame();
+    g_frame++;
     if (g_frame_log) {
         fprintf(g_frame_log, "%u %llu", frame, (unsigned long long)now_ticks());
         write_peeks(g_frame_log);
