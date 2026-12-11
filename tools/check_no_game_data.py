@@ -3,6 +3,8 @@
 
 Checks every file git tracks (or the paths given on the command line) for:
 - disc images and files extracted from the disc, by extension and by the disc header;
+- a console IPL (BIOS) dump, by name, size and the fonts in it, and Yay0-compressed data
+  such as a font taken from one;
 - memory-card and save files, which hold game assets such as the save icon;
 - frame dumps, and images, audio and video, which would be game imagery or sound;
 - compiled binaries and archives, since a build of the game contains its code;
@@ -32,6 +34,8 @@ BANNED_EXTENSIONS = {
     # memory-card and save files, and Dolphin save states and movies
     ".raw", ".gci", ".gcs", ".sav", ".dtm",
     ".s01", ".s02", ".s03", ".s04", ".s05", ".s06", ".s07", ".s08", ".s09", ".s10",
+    # console ROM dumps (the IPL)
+    ".ipl", ".rom",
 }
 # A built game holds its recompiled code, so no compiled output may be committed.
 BUILD_EXTENSIONS = {
@@ -60,6 +64,13 @@ BANNED_DIRS = ("rom/", "saves/", "build/", "build-", "orig/", "analysis/out/")
 SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".py", ".md"}
 # The magic word at offset 0x1C of every GameCube disc image.
 GC_DISC_MAGIC = bytes.fromhex("C2339F3D")
+# The console's IPL ROM: the player's own dump gives the game its system fonts (#106), and
+# neither the dump nor a font from it may be committed. The usual names of a dump; its size
+# (2 MiB); and the two Yay0 fonts it holds at fixed offsets.
+IPL_NAME = re.compile(r"^(?:ipl|bios|gc-(?:ntsc|pal|mpal)-\d+)(?:[-_.][^.]*)?\.(?:bin|rom|ipl)$")
+IPL_SIZE = 2 * 1024 * 1024
+IPL_FONT_OFFSETS = (0x1AFF00, 0x1FCF00)
+YAY0 = b"Yay0"
 MAX_BINARY_BYTES = 512 * 1024
 # Recompiled code reads the guest's registers as c->r[n] and c->f[n] thousands of times per
 # file; hand-written code almost never does.
@@ -98,6 +109,8 @@ def problems(path):
         found.append(f"{p.suffix} is compiled output, and a build of the game contains its code")
     if ext in RESTRICTED_EXTENSIONS and norm not in ALLOWED_PATHS:
         found.append(f"{p.suffix} files are allowed only at listed paths (ALLOWED_PATHS)")
+    if IPL_NAME.match(name):
+        found.append("is named like an IPL (BIOS) dump")
     if "memcard" in name and ext not in SOURCE_EXTENSIONS:
         found.append("looks like a memory card file")
     if name.startswith("frame_") and ext in (".png", ".jpg", ".webp", ".bmp"):
@@ -107,6 +120,10 @@ def problems(path):
     data = p.read_bytes()
     if data[0x1C:0x20] == GC_DISC_MAGIC:
         found.append("has a GameCube disc header")
+    if len(data) >= IPL_SIZE and any(data[o:o + 4] == YAY0 for o in IPL_FONT_OFFSETS):
+        found.append("holds fonts at the IPL ROM's font offsets: an IPL (BIOS) dump")
+    if data[:4] == YAY0 and norm not in ALLOWED_PATHS:
+        found.append("is Yay0-compressed data, such as a font from an IPL dump")
     if is_binary(data):
         if len(data) > MAX_BINARY_BYTES and norm not in ALLOWED_PATHS:
             found.append(f"binary file of {len(data) // 1024} KiB (limit {MAX_BINARY_BYTES // 1024} KiB)")

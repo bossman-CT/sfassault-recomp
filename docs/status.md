@@ -87,6 +87,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       120 is in progress. Unlocked and other refresh rates are still to do.
 - [x] Draw distance: Original, then 2x to 8x, with the game's timing unchanged (#76,
       `docs/dev/draw-distance.md`)
+- [x] System font: the console's own font, from the player's own IPL dump in `saves\IPL.bin`,
+      with the substitute font as the fallback (#106, Graphics > Text > System font)
 - [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible
 - [ ] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming,
       rumble, several controllers for versus
@@ -117,7 +119,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 ## Known problems
 
 - Modules `m7` and `m009` aren't built, because they share module ID 11 with `m8` (#22).
-- System-font text has almost no space between words (#25).
+- System-font text has almost no space between words with the substitute font (#25). The
+  console's font, from an IPL dump (#106), is not tested yet.
 - In widescreen, some objects at the far left and right edges are missing, because the game
   culls them to the 4:3 view (#94, fix in progress).
 - At 120 fps, on-foot movement starts a little slowly and the game's 30 fps scenes run at 60
