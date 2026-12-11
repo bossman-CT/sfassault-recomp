@@ -113,3 +113,27 @@
 80068C7C { void sfassault_share_enter(CPU*, void (*)(CPU*), int); sfassault_share_enter(c, fn_80068C7C, 1); } { uint32_t ea = (c->r[1] + (uint32_t)-80); ST32(ea, c->r[1]); c->r[1] = ea; }
 80068F28 { void sfassault_share_done(CPU*); c->lr = c->r[0]; sfassault_share_done(c); }
 80070C70 { void sfassault_share_done(CPU*); c->f[1].u = c->f[5].u; sfassault_share_done(c); }
+# Widescreen culling (issue #94, src/wide_cull.cpp). The game draws a model's joints only where
+# their bounding spheres lie inside its 4:3 view: fn_80180D0C builds the view's four side planes
+# (0x802FA0F0) from the projection fn_80180218 or fn_801803D0 just stored (0x802FA230), and
+# the model drawing (fn_80162108) tests each sphere against them, and against the near and far
+# planes, in fn_801626CC, fn_80162F4C, fn_80163878, fn_80164184, fn_80164B70, fn_80166950
+# and fn_801672D8. At 16:9 a joint lying only in the strips widescreen adds is never drawn.
+# The game's planes and its test stay as they are, so its own pass and its timing are the
+# console's; a joint that fails only its left or right plane and lies within the wide frame's
+# marks the object for the second pass (src/second_pass.cpp), which draws just those joints.
+# Where fn_80180D0C loads the projection's x scale, the wide frame's side planes are worked
+# out alongside (the off-centre term and the z term it loaded just before are in f5 and f4);
+# the value it loads is the game's own.
+80180D6C { extern void sfa_cull_planes(double, double, double, double, double, double); double v = LDF32(c->r[3]); c->f[6].d = v; c->ps1[6] = v; sfa_cull_planes(v, c->f[5].d, c->f[4].d, LDF32(c->r[2] + (uint32_t)-15696), LDF32(c->r[2] + (uint32_t)-15692), LDF32(c->r[2] + (uint32_t)-15688)); }
+# fn_80180F0C builds the planes of an orthographic view instead: no wide planes for it.
+80180F4C { extern void sfa_cull_planes_ortho(void); sfa_cull_planes_ortho(); { uint32_t ea = (c->r[2] + (uint32_t)-15692); double v = LDF32(ea); c->f[5].d = v; c->ps1[5] = v; } }
+# Each test's verdict (r0: 1 culled, 0 drawn) where its paths meet, with the register holding
+# the sphere (centre at +0, radius at +12).
+801629C0 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[26]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_801626CC
+80163250 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[30]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80162F4C
+80163B80 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[30]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80163878
+80164488 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[29]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80164184
+80164E54 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[23]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80164B70
+80166C48 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[31]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80166950
+801675B4 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[24]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_801672D8

@@ -67,24 +67,27 @@ only the game's own.
 
 ## Adding a second user
 
-A feature uses four calls:
+A feature uses these calls:
 
-- `second_pass::mark()`: from a hook inside an object's draw callback in the game's own pass,
-  draw this object again in the second pass. Marking twice draws once; outside a callback it
-  does nothing. Its decision must not write guest state.
+- `second_pass::mark(feature)`: from a hook inside an object's draw callback in the game's own
+  pass, draw this object again in the second pass, for that feature (a bit of
+  `second_pass::Feature`: `kDrawDistance`, `kWideCull`). Marking twice draws once, for every
+  feature that marked it; outside a callback it does nothing. Its decision must not write guest
+  state.
+- `second_pass::marks()`: in the second pass, the features that marked the object being drawn,
+  so a feature's hook can tell an object only it asked for from one another feature asked for.
 - `second_pass::running()`: the second pass is drawing. The feature's hooks answer for the parts
   the game's own pass left out (draw them) and for the parts it already drew (leave them out:
   they would be drawn twice).
 - `second_pass::current_object()`: the object whose callback is running, in either pass.
 - `second_pass::room_for_more()`: whether more may be drawn this frame.
 
-For #94: a hook on the cull test (the side planes from `fn_80180D0C`, read by the model-draw cull
-functions) that, in the game's own pass, sees a joint pass the widescreen planes but fail the
-4:3 ones, calls `mark()`. In the second pass the same hook answers "passes the wide planes and
-fails the 4:3 ones", so only what the 4:3 view culled is drawn. When draw distance also marks the
-object, it is still drawn once; each feature's hook leaves out what the other's would draw only if
-both are on, which needs a combined test there (a part drawn by neither the game nor the other
-feature).
+Widescreen culling (#94, `src/wide_cull.cpp`) is the second user. Its hook sits where each
+joint's sphere test meets its verdict. In the game's own pass it marks the object when a joint
+fails only the 4:3 side planes and lies within the wide frame. In the second pass it draws
+exactly those joints for an object only it marked, and the whole object, to the wide frame's
+edges, for one draw distance marked (`marks()`), since the game drew that one not at all or
+faded.
 
 ## Checking it
 
