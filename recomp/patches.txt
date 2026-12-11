@@ -137,3 +137,70 @@
 80164E54 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[23]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80164B70
 80166C48 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[31]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_80166950
 801675B4 { extern uint32_t sfa_cull_joint(uint32_t, uint32_t); c->r[0] = sfa_cull_joint(c->r[0], c->r[24]); c->cr[0] = CMPU(c->r[0], 0x0u); }  # fn_801672D8
+
+# Easing by the squared time step (issue #12). The game steps velocities kept in units per
+# frame by the square of its time step (sda-30240, 1 at 30 fps), right for its constant forces
+# (gravity, thrust). These sites ease or damp by a share K*dt^2 of a gap each frame instead,
+# which at N times the rate came out at 1/N^2 of the game's share: on foot sped up and slowed
+# down late at 120. Each multiplies by K with dt^2 in a register, and multiplies by
+# sfassault_ease_k(K, dt^2) instead (sfassault_ease_mul does the multiply) (src/frame_rate.cpp): K itself at the game's own rate, so
+# 60 is unchanged, and at N times it the share that pulls as far per second. The sites kept
+# as they are, and why, are in docs/dev/frame-rate.md.
+8007AF60 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 1, 1, 3, 3); }  # fn_8007AE78: angle damping share
+8007AF88 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 4, 3, 2); }  # fn_8007AE78: angle easing
+8007AFBC { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 4, 3, 2); }  # fn_8007AE78: angle easing
+8007AFF0 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 4, 3, 2); }  # fn_8007AE78: angle easing
+8007B214 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 5, 3, 6, 6); }  # fn_8007B1D0: velocity damping share (+0x160..+0x168)
+8007B2B4 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 1, 3, 5, 5); }  # fn_8007B1D0: angle damping share
+8007B2DC { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 4, 5, 2); }  # fn_8007B1D0: angle easing
+8007B310 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 4, 5, 2); }  # fn_8007B1D0: angle easing
+8007B344 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 4, 5, 2); }  # fn_8007B1D0: angle easing
+8007B928 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 1, 1, 4, 4); }  # fn_8007B510: angle damping share
+8007B968 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007B510: angle easing
+8007B99C { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007B510: angle easing
+8007B9D0 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007B510: angle easing
+8007C030 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 1, 1, 4, 4); }  # fn_8007BBC0: angle damping share
+8007C058 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007BBC0: angle easing
+8007C08C { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007BBC0: angle easing
+8007C0C0 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007BBC0: angle easing
+8007C418 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 1, 1, 4, 4); }  # fn_8007C2C8: angle damping share
+8007C458 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007C2C8: angle easing
+8007C48C { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007C2C8: angle easing
+8007C4C0 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 5, 4, 3); }  # fn_8007C2C8: angle easing
+8007CDD8 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 3, 0, 0); }  # fn_8007CDC4: walking velocity easing toward the stick (+0x160..+0x168)
+8007CE40 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 2, 0, 0); }  # fn_8007CDC4: walking velocity damping
+8007CE84 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 3, 3, 0, 0); }  # fn_8007CDC4: speed easing toward the velocity (+0x148)
+8007FBBC { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 2, 0, 22, 22); }  # fn_8007F82C: angle damping (+0xE2)
+80089494 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 0, 0, 30, 1); }  # fn_80089388: velocity drag
+800894A8 { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 0, 0, 30, 1); }  # fn_80089388: velocity drag
+800894BC { void sfassault_ease_mul(CPU*, int, int, int, int); sfassault_ease_mul(c, 0, 0, 30, 1); }  # fn_80089388: velocity drag
+# The jump's take-off (fn_8007C7A4) sets the vertical speed to a launch speed times dt plus a
+# kick times dt^2, given once. Scaled as a force, the kick shrank with the frame, and the jump
+# rose 2.06 units at 2x and 1.77 at 4x against 2.66 at 60. sfassault_kick_mul gives it the whole
+# original frame's kick and starts the pilot's vertical steps (below) at the take-off.
+8007CA8C { void sfassault_kick_mul(CPU*, int, int, int, int); sfassault_kick_mul(c, 3, 3, 30, 31); }  # fn_8007C7A4: the jump's take-off kick
+
+# The pilot's height, stepped as the original steps it (issue #12). At N times the game's rate
+# the vertical speed (+0x14C) changes only on every Nth frame from the take-off, by the whole
+# original frame's forces, and the height moves by it every frame, so every Nth frame lands
+# on the original's 30 fps trajectory (sfassault_vstep, src/frame_rate.cpp). Stepped every
+# frame instead, the finer steps made a jump 20% higher than the original's at 2x.
+# sfassault_vstep(c, d, a, b, v, sign, power, object register): f[d] = f[v] + sign*f[a]*f[b].
+8007AEF8 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 2, 1, 31, 0, 1, 1, 31); }  # fn_8007AE78: gravity
+8007B260 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 6, 1, 1, 1, 7); }  # fn_8007B1D0: gravity
+8007B700 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, -1, 1, 31); }  # fn_8007B510: gravity
+8007B724 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 4, 2, 1, 1, 1, 31); }  # fn_8007B510: thrust from the stick
+8007B738 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, 1, 1, 31); }  # fn_8007B510: lift
+8007B8A0 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 28, 1, 1, 1, 31); }  # fn_8007B510: gravity
+8007BE18 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, -1, 1, 31); }  # fn_8007BBC0: gravity
+8007BE3C { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 4, 2, 1, 1, 1, 31); }  # fn_8007BBC0: thrust from the stick
+8007BE50 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, 1, 1, 31); }  # fn_8007BBC0: lift
+8007BFC0 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 2, 1, 31, 0, 1, 1, 31); }  # fn_8007BBC0: gravity
+8007C314 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 0, 1, 30, 0, 1, 1, 31); }  # fn_8007C2C8: gravity
+8007C334 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 0, 0, 30, 1, -1, 2, 31); }  # fn_8007C2C8: vertical drag, its share once an original frame
+8007CAE8 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 0, 2, 30, 0, -1, 1, 31); }  # fn_8007C7A4: jump held, lift
+8007CAF4 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 0, 1, 30, 0, 1, 1, 31); }  # fn_8007C7A4: jump held, thrust
+8007CB90 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, -1, 1, 31); }  # fn_8007C7A4: gravity
+8007CBB4 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 4, 2, 1, 1, 1, 31); }  # fn_8007C7A4: thrust from the stick
+8007CBC8 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, 1, 1, 31); }  # fn_8007C7A4: lift
+8007CD2C { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 0, 1, 30, 0, 1, 1, 31); }  # fn_8007C7A4: gravity

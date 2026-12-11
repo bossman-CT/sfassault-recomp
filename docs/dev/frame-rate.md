@@ -1,20 +1,28 @@
 # 120 fps (issues #12, #59)
 
-Status: **at the 120 setting, missions run at twice their original frame rate at the
-game's own speed: flight at 120 (mission 1 checked), on foot at 60 (mission 2 checked).**
-It is off by default, and with it off the game is unchanged (the regression check reports
-SAME). Two sets of patches do the work. The game's frames-per-second variable holds twice
-the game's value, so everything that converts time to frames by it follows. The game's
-retrace callback, which paces it, counts a 120 Hz retrace as half a field. The front end's
+Status: **at the 120 setting, missions run at 120 frames a second at the game's own
+speed.** Flight runs at twice its 60 (mission 1 checked). On foot and cutscenes run at four
+times their 30 (VS mode on foot checked against the original, #12). The setting is off by
+default. When it is off, the game is unchanged: the regression check reports SAME. Three
+sets of patches do the work:
+
+- The game's frames-per-second variable holds N times the game's value (N = 2 or 4).
+  Everything that converts time to frames by this variable follows it.
+- The game's retrace callback paces the game. It counts a retrace at N times 60 Hz as 1/N
+  of a field.
+- The game steps the pilot's movement by the square of its time step. Patches correct this
+  movement to match the original (see "On foot at 2× and 4×").
+
+The front end's
 menus, loading screen and briefing keep the original rate, since they count frames these
 don't reach. This page records what was found, the evidence, and what is left.
 
 | Scene | Original | At 120 |
 |---|---|---|
 | Flight (mission 1) | 60 | 120 |
-| On foot (mission 2) | 30 | 60 |
-| Cutscenes in missions | 30 | 60 |
-| Boot logos | 30 | 60 |
+| On foot (mission 2, VS mode) | 30 | 120 |
+| Cutscenes in missions | 30 | 120 |
+| Boot logos | 30 | 120 |
 | Title and menus (`m2.rel`, module 6) | 60 | 60 |
 | Loading screen and briefing (`m5.rel`, module 9) | 30 | 30 |
 
@@ -31,16 +39,23 @@ change while the game runs. The change takes effect at the next frame boundary a
 logged in the input log like any setting the guest sees, so a replay switches where its
 recording did and stays exact.
 
-At 120, `src/frame_rate.cpp` does three things, except while the front end's menus or
-briefing are loaded: it makes the VI retrace twice a field (`vi_set_rate(2)`), makes the CPU
-twice as fast (`clock_set_cpu_scale(2)`), and sets the step scale to 0.5. It decides at each
-frame boundary from the guest's own module list (the SDK's at `0x800030C8`), so a replay
-switches at the same frames. These environment variables are for testing:
+At 120, `src/frame_rate.cpp` picks a multiple N from the game's own frames-per-second
+variable: 2 while the game runs at 60, 4 while it runs at 30, and 1 while the front end's
+menus or briefing are loaded. It makes the VI retrace N times a field (`vi_set_rate(N)`),
+makes the CPU N times as fast (`clock_set_cpu_scale(N)`), and sets the step scale to 1/N.
+It decides at each frame boundary. It uses the guest's own module list (the SDK's at
+`0x800030C8`) and the store to the game's fps variable. Thus a replay switches at the same
+frames. These environment variables are for testing:
 
 - `SFASSAULT_FPS=120` forces the 120 setting, and replays by virtual time
   (`input_replay_by_time`), so a route recorded at 60 lands its inputs at the same moments.
 - `SFASSAULT_FPS_AT=<seconds>`, with it, holds off until that much virtual time has passed.
-- `SFASSAULT_FRAMELOG=<file>` writes each presented frame's number and virtual time.
+- `SFASSAULT_FRAMELOG=<file>` writes a line for each presented frame. The line holds the frame
+  number, the virtual time, the multiple N, and the host time in microseconds.
+- `SFASSAULT_FRAMELOG_PEEK=<addr>:<bytes>[,...]` adds guest memory, in hex words, to each
+  line of the frame log. `*<addr>` first reads the address that `<addr>` holds. For
+  example, `*802A2B60:400` gives player 1's pilot object.
+- `SFASSAULT_FPS_MULT=2` (or 4) holds the multiple at that value, outside the menus.
 
 The game's log (stderr) says when its frames per second or its pacers' retrace count
 change: `[sfassault] game fps 30 (shown 60), 0 retraces a frame`.
@@ -185,6 +200,138 @@ The `fortuna` comparison above, repeated (`fortuna5`, the v6 route, by virtual t
 Frame dumps stay under `build/` and the scratch folders; they are game imagery, not for
 the repository.
 
+### On foot at 2× and 4× (#12)
+
+Method: VS mode on Katina, two players on foot (the match runs at 30). A scripted run at
+60 reaches the match. Then fixed inputs are added to its log by virtual time: turns, walks
+and fire for each player. It is replayed at 60 (`GCN_REPLAY_BY_TIME=1`) and at 120
+(`SFASSAULT_FPS=120`, `SFASSAULT_FPS_AT=140`, with `SFASSAULT_FPS_MULT=2` for 2×). Each
+pilot's object (`*802A2B60` and `*802A2BA8`, 1 KB each) is logged every frame with
+`SFASSAULT_FRAMELOG_PEEK`, and the frames are compared by virtual time.
+
+- **The same at 2×:** a turn with the C-stick (90° a second), the aim, firing (muzzle
+  flashes at the same moments), and the walking speed once reached (14 units a second, or
+  0.467 a frame at 30 and 0.233 at 60). A movement counter in the pilot (`+0x34C`) counts
+  at the same rate per second at both rates.
+- **Not the same: speeding up.** From a standstill the pilot reaches full speed in about
+  0.15 s at 60, 0.35 s at 2× and 0.7 s at 4×. A 3 s walk ends 1.1 units behind at 2× and
+  2.3 behind at 4×, until a wall stops both. P2 walking through a door parts the same way.
+- **The cause:** the pilot's movement filters, in `fn_8007CDC4` (on foot, walking): its
+  velocity (`+0x160`) eases toward the stick's target, is damped, and its speed (`+0x148`)
+  eases toward that. Each step takes a share of the gap per frame. The share is a constant
+  times the square of the time step (sda-30240, 1 at 30 fps). So at 2× the share is a
+  quarter of the original's (0.8 becomes 0.2) and at 4× a sixteenth. To match the original
+  over time it would have to be 1 − (1 − 0.8)^½ = 0.55 at 2×, and 0.33 at 4×.
+- **25 sites square that time step**, most of them in the pilot's movement code
+  (`0x8007AE94`–`0x8007F89C`) and the rest between `0x800893B4` and `0x8009E3B8`. For a
+  velocity kept in units per frame, the square is right for a constant force (gravity, a
+  jump). It is wrong for damping and easing, which should follow the time step itself, or
+  better the exact share above.
+- **A jump with finer steps is also different from the original.** Once a frame, the game
+  moves the height by the vertical speed (`+0x14C`). Then it adds gravity and thrust to the
+  speed. At 30, this coarse step is part of the jump's height.
+  - With finer steps and correctly scaled forces, the jump rose 2.06 units at 2× and 1.77
+    at 4×. At 60 it rises 2.66.
+  - The take-off's kick occurs once, and it also became smaller with the frame.
+  - With the kick scaled back up, the jump rose too high: 3.19 at 2× and 3.47 at 4×.
+
+#### The fix
+
+Every site was read and sorted into one of three kinds (`recomp/patches.txt`, the last two
+headings; helpers in `src/frame_rate.cpp`):
+
+- **Easing and damping: corrected.** Each step removes a share c of the gap per original
+  frame. At N times the game's rate, the share per frame becomes 1 − (1 − c)^(1/N). After N
+  frames, the same share is gone as after one original frame (`sfassault_ease_mul`). At the
+  original rate, the helper returns the game's own value.
+- **The pilot's vertical forces: stepped as the original steps them** (`sfassault_vstep`).
+  - The vertical speed changes only on every Nth frame, counted from the take-off.
+  - Each change adds a full original frame of gravity, thrust, lift and drag.
+  - The height moves by the speed every frame, so the motion is smooth.
+  - Every Nth frame lands on the original's 30 fps trajectory.
+  - The take-off gives its full kick and starts the count (`sfassault_kick_mul`).
+- **Other constant forces: kept** as the square of the time step.
+
+| Site (function) | What it is | Kind |
+|---|---|---|
+| `fn_8007AE78` | pilot turning: angle damping and easing; gravity | ease: corrected; gravity: stepped |
+| `fn_8007B1D0` | pilot turning: angle damping and easing; gravity | ease: corrected; gravity: stepped |
+| `fn_8007B510` | in the air: gravity, thrust from the stick, lift; angle easing; a direction vector | forces: stepped; ease: corrected; vector: kept |
+| `fn_8007BBC0` | in the air: gravity, thrust from the stick, lift; angle easing | forces: stepped; ease: corrected |
+| `fn_8007C2C8` | falling: gravity and vertical drag; angle easing | stepped (drag by its share N²); ease: corrected |
+| `fn_8007C7A4` | the jump: take-off kick, lift and thrust while held, gravity, thrust from the stick | kick: given whole; forces: stepped |
+| `fn_8007CDC4` | walking: velocity eases toward the stick, is damped; speed eases toward it | corrected |
+| `fn_8007DCC8` | a force on the pilot (`0x8007E504`) | kept |
+| `fn_8007F82C` | angle damping (`+0xE2`) at `0x8007FBBC`; two uses at `0x8007FA48` and `0x8007FAB4` | damping: corrected; the two others: unclear, kept |
+| `fn_80089388` | a velocity's drag | corrected |
+| `fn_80096474` | stores the squared step for gravity elsewhere (`0x80096660`, `0x80096804`) | kept |
+| `fn_80098D60` | thrust | kept |
+| `fn_8009BC40`, `fn_8009D228`, `fn_8009DD90`, `fn_8009E378` | forces on other objects | kept |
+
+`recomp/steps.txt` has no scaled sites that matter here: at 0.25 the step scale only feeds
+the fps variable.
+
+#### Results
+
+The same closed test, replayed at 60, 2× and 4×. Heights are in units. Times are in
+seconds of virtual time. A jump's air time starts at the last frame on the ground. It ends
+at the first frame back on the ground.
+
+| | 60 (original) | 2× | 4× |
+|---|---|---|---|
+| Short jump (held 0.1 s): apex, air time | 2.664, 0.634 | 2.665, 0.617 | 2.665, 0.617 |
+| Medium jump (0.4 s) | 3.278, 0.701 | 3.278, 0.701 | 3.278, 0.692 |
+| Full jump (1.5 s) | 3.277, 0.701 | 3.277, 0.701 | 3.276, 0.692 |
+| Walk from a standstill: furthest from 60 | | 0.38 | 0.55 |
+
+- **Jumps** follow the original's trajectory: at the original's frame boundaries the
+  height is the same to within 0.024 units, and each jump lands inside the same original
+  frame. At 60, a landing shows only at the next 30 fps frame. At 2× and 4×, it shows at the next
+  finer frame: up to 17 ms (2×) or 25 ms (4×) sooner. This causes all of the difference in
+  air time.
+- **Walking** speeds up as at 60: furthest apart at the start of a walk, about one original
+  frame of movement (0.47 units), then in step. The turn, the aim and firing were already
+  the same.
+- **The dash** (L) runs in step to within 0.17 units, until it meets a wall corner. Sliding
+  along that corner, the finer steps end up to 0.95 units further along. Collision is
+  checked every frame, so it can part by a fraction of the original's step.
+- **Hits and damage** were not reached in this test: a door separates the two players.
+- The regression check at the original rate reports SAME (`fortuna`, `title-short`).
+
+#### Mission 2 at 4×
+
+Method: the mission 2 recording from #59, replayed by virtual time at 60 and at 120 (as
+above, "Mission 2 on foot"). Player 1's position is logged every frame.
+
+- At 120, the mission runs at 4×: 119.9 frames a second of virtual time, from the mission
+  start (232 s) to the end of the recording (2889 s). At 60 it runs at 30.
+- The runs stay in step until about 2320 s. Movement starts at about 1870 s. Until 2320 s,
+  player 1 is within about 5 units of the 60 run at the same moments.
+- At about 2340 s, the 120 run's pilot goes back to near the mission start. This looks like
+  a lost life. The 60 run's pilot does the same at about 2680 s. After that, the open-loop
+  replays part.
+
+#### Frames a second at 120
+
+Method: the missions 6–10 recording (`20261203-214217`, 74 min), replayed at 120 by virtual
+time. The replay runs hidden and unpaced (`--fast`), at internal scale 5 and 16:9. The frame
+log's host time gives the frames a second the PC reaches. The PC has a Ryzen 7 9800X3D and
+an RTX 4090. The table gives frames a second over each second of virtual time.
+
+| Scenes | Draw distance | Median | 5th percentile | Lowest | Seconds below 120 |
+|---|---|---|---|---|---|
+| 30 fps scenes at 4× (3121 s) | 2× | 178 | 137 | 84 | 21 (0.7%) |
+| 30 fps scenes at 4× (3121 s) | 8× | 155 | 102 | 74 | 291 (9%) |
+| Flight at 2× (298 s) | 2× | 410 | 301 | 270 | 0 |
+| Flight at 2× (298 s) | 8× | 428 | 317 | 295 | 0 |
+
+- At draw distance 2×, 120 holds except for short dips. The dips are at about 934, 1238
+  and 2040 s of the recording.
+- At 8×, 120 does not hold in many scenes. The lowest values are 74–80, at 120–540 s,
+  1260–1320 s and 2820–3120 s.
+- This agrees with the user's live play: 120 holds at 2× but not at 8×.
+- An unpaced, hidden replay has no wait for the display. Live play can be a little slower.
+
 ## Not covered yet
 
 - **Menus and briefing at 120.** They run at the original rate instead. At 120 the menus'
@@ -199,15 +346,16 @@ the repository.
 - **Other front-end screens** (VS mode, Options, Bonus) are assumed to live in the same
   module; not checked.
 - **The pause menu in a mission** runs at 120; its two entries have not been tried there.
-- **Cutscenes in missions** run at 60 (twice their 30) with the time step told 60; their
+- **Cutscenes in missions** run at 120 (four times their 30) with the time step told 120; their
   speed and voice sync are not checked. The flight-to-Fortuna cutscene at 300 s was not
   reached in step.
-- **Hits and damage at 120.** In both missions the 120 run scores fewer hits than the 60
-  run. On foot it also loses more health and lives. Either way the run stays in step with
-  the 60 run's progress. This may be the drift of an open-loop replay, or something that
-  still steps per frame: aiming, firing, or damage taken per frame of contact. Not yet told
-  apart. A closed test would be a fixed route (standing in one enemy's fire, or firing at
-  one target) compared at both rates.
+- **Hits and damage at 120.** In both missions, the 120 run scored fewer hits than the 60
+  run. On foot, it also lost more health and lives. Its progress stayed in step with the 60
+  run.
+  - The closed test (above, "On foot at 2× and 4×") found the cause in movement. At 120, the
+    pilot changed speed more slowly, and its jumps were lower. The fix corrects both.
+  - That test did not reach hits and damage. A replay of a mission at 60 against 120 can
+    show any remaining drift.
 - **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster,
   and the Arwing in mission 2.
 - **Sound.** It is driven by time and should be unaffected, but no 120 fps run has been
