@@ -185,6 +185,40 @@ The `fortuna` comparison above, repeated (`fortuna5`, the v6 route, by virtual t
 Frame dumps stay under `build/` and the scratch folders; they are game imagery, not for
 the repository.
 
+### On foot at 2× and 4× (#12)
+
+Method: VS mode on Katina, two players on foot (the match runs at 30). A scripted run at
+60 reaches the match. Then fixed inputs are added to its log by virtual time: turns, walks
+and fire for each player. It is replayed at 60 (`GCN_REPLAY_BY_TIME=1`) and at 120
+(`SFASSAULT_FPS=120`, `SFASSAULT_FPS_AT=140`, with `SFASSAULT_FPS_MULT=2` for 2×). Each
+pilot's object (`*802A2B60` and `*802A2BA8`, 1 KB each) is logged every frame with
+`SFASSAULT_FRAMELOG_PEEK`, and the frames are compared by virtual time.
+
+- **The same at 2×:** a turn with the C-stick (90° a second), the aim, firing (muzzle
+  flashes at the same moments), and the walking speed once reached (14 units a second, or
+  0.467 a frame at 30 and 0.233 at 60). A movement counter in the pilot (`+0x34C`) counts
+  at the same rate per second at both rates.
+- **Not the same: speeding up.** From a standstill the pilot reaches full speed in about
+  0.15 s at 60, 0.35 s at 2× and 0.7 s at 4×. A 3 s walk ends 1.1 units behind at 2× and
+  2.3 behind at 4×, until a wall stops both. P2 walking through a door parts the same way.
+- **The cause:** the pilot's movement filters, in `fn_8007CDC4` (on foot, walking): its
+  velocity (`+0x160`) eases toward the stick's target, is damped, and its speed (`+0x148`)
+  eases toward that. Each step takes a share of the gap per frame. The share is a constant
+  times the square of the time step (sda-30240, 1 at 30 fps). So at 2× the share is a
+  quarter of the original's (0.8 becomes 0.2) and at 4× a sixteenth. To match the original
+  over time it would have to be 1 − (1 − 0.8)^½ = 0.55 at 2×, and 0.33 at 4×.
+- **25 sites square that time step**, most of them in the pilot's movement code
+  (`0x8007AE94`–`0x8007F89C`) and the rest between `0x800893B4` and `0x8009E3B8`. For a
+  velocity kept in units per frame, the square is right for a constant force (gravity, a
+  jump). It is wrong for damping and easing, which should follow the time step itself, or
+  better the exact share above. Each site needs reading to tell which kind it is.
+
+Frame rate 120 now runs the game's 30 fps scenes at 4× (`want_mult` in
+`src/frame_rate.cpp`): step scale 0.25, four retraces a field, CPU scale 4, the fps
+variable showing 120. Flight stays at 2×. Until the squared time steps are fixed, on foot
+at 4× moves visibly late from a standstill. `SFASSAULT_FPS_MULT=2` gives 2× back for
+testing.
+
 ## Not covered yet
 
 - **Menus and briefing at 120.** They run at the original rate instead. At 120 the menus'
@@ -203,11 +237,11 @@ the repository.
   speed and voice sync are not checked. The flight-to-Fortuna cutscene at 300 s was not
   reached in step.
 - **Hits and damage at 120.** In both missions the 120 run scores fewer hits than the 60
-  run. On foot it also loses more health and lives. Either way the run stays in step with
-  the 60 run's progress. This may be the drift of an open-loop replay, or something that
-  still steps per frame: aiming, firing, or damage taken per frame of contact. Not yet told
-  apart. A closed test would be a fixed route (standing in one enemy's fire, or firing at
-  one target) compared at both rates.
+  run, and on foot it loses more health and lives, while staying in step with the 60 run's
+  progress. A closed test (below, "On foot at 2× and 4×") found one cause: on foot the
+  pilot speeds up and slows down more slowly at 120. Each start then leaves it about a
+  unit behind, and an open-loop replay drifts from there. Hits and damage themselves were
+  not reached in that test.
 - **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster,
   and the Arwing in mission 2.
 - **Sound.** It is driven by time and should be unaffected, but no 120 fps run has been
