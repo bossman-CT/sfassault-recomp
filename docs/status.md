@@ -1,12 +1,13 @@
 # Status and roadmap
 
-**Current state: mission 1 can be finished, and mission 2 plays, at 60 fps.** Milestone 0
-is done apart from the frame-rate measurements. The Windows build compiles 7,650 recompiled
-functions from `main.dol` and 21 of the 23 modules (`m7` and `m009` wait on #22). The game
-initializes the SDK, links its modules with `OSLink`, saves to the emulated memory card, and
-plays mission 1 from the briefing through the boss (fixed in #42: the FPU's non-IEEE mode)
-into mission 2, played with a DS4 through DS4Windows. An in-game menu (F1), widescreen and
-players 2–4 are in. Later missions and versus mode are next to test.
+**Current state: the whole game is playable on Windows, start to finish.** A full playthrough
+reached the credits on 2026-12-04, with the final-mission crash fixed (#89). The Windows build
+compiles 7,650 recompiled functions from `main.dol` and 21 of the 23 modules (`m7` and `m009`
+wait on #22). Widescreen, 60 or 120 fps (real game updates, no interpolation), any internal
+resolution, a draw-distance slider, an in-game menu (F1), controllers 1-4 with remapping and
+gyro, and a build-from-your-own-disc script are in. Next: widescreen edge culling (#94), 120
+fps in the game's 30 fps scenes (#12), a player-friendly release (#34), Linux and macOS, and
+versus mode.
 
 ## Reference disc
 
@@ -34,19 +35,18 @@ Everything the recompiler needs to know about the game's executable.
 - [x] Identify the SDK functions for `recomp/hle.txt` and `recomp/special_calls.txt`
 - [x] Find the scheduler's idle loop for `recomp/idle.txt`
 - [x] Check whether the disc ships any symbol or map files that would name functions
-- [ ] Confirm the game's native frame rate, per mode (menus, flight, on foot, multiplayer):
-      menus and flight 60, on foot and cutscenes 30 (`docs/dev/frame-rate.md`); multiplayer
-      not yet
+- [x] Confirm the game's native frame rate, per mode: menus and flight 60, on foot,
+      cutscenes, the open-area missions' Arwing and versus on foot 30 (`docs/dev/frame-rate.md`, #7)
 
 ## Milestone 1: Boots
 
 - [x] Configure and build on Windows with clang (LLVM-MinGW)
-- [ ] Reach the Nintendo and Namco logos
+- [x] Reach the Nintendo and Namco logos
 - [x] Reach the title screen
-- [ ] Reach the main menu
+- [x] Reach the main menu
 - [x] Create a save on the emulated memory card
-- [ ] Load that save after a restart
-- [ ] Audio plays: music and sound effects
+- [x] Load that save after a restart
+- [x] Audio plays: music and sound effects
 - [x] Keyboard input works through SDL
 - [x] Controller input works through SDL (DS4 via DS4Windows)
 
@@ -54,12 +54,12 @@ Everything the recompiler needs to know about the game's executable.
 
 - [x] Mission 1's briefing and mission load and play
 - [x] Finish mission 1, start to end, including cutscenes (played through the boss into mission 2 on the #42 fix)
-- [ ] No crashes or hangs over a full run
+- [x] No crashes or hangs over a full run (a full playthrough on 2026-12-04, after the fix for #89)
 - [ ] Compare against Dolphin and record any visual differences
 
 ## Milestone 3: Full game
 
-- [ ] Every story mission completable
+- [x] Every story mission completable (full playthrough, 2026-12-04)
 - [ ] Versus multiplayer, including 4-player split screen
 - [ ] Unlockables work: medals, versus content and bonus extras
 - [ ] Builds and runs on Linux and macOS
@@ -82,7 +82,11 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       menu)
 - [x] Widescreen: projection, HUD placement and culling (`--aspect=16:9`, or Graphics >
       Aspect ratio in the menu; see `docs/dev/widescreen.md`)
-- [ ] High and unlocked frame rates, from the game's per-frame steps (`recomp/steps.txt`)
+- [ ] High and unlocked frame rates (#12): 120 fps is in, with real game updates (Graphics >
+      Display > Frame rate). The game's 30 fps scenes run at 60 there for now; bringing them to
+      120 is in progress. Unlocked and other refresh rates are still to do.
+- [x] Draw distance: Original, then 2x to 8x, with the game's timing unchanged (#76,
+      `docs/dev/draw-distance.md`)
 - [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible
 - [ ] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming,
       rumble, several controllers for versus
@@ -114,6 +118,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 
 - Modules `m7` and `m009` aren't built, because they share module ID 11 with `m8` (#22).
 - System-font text has almost no space between words (#25).
-- On Fortuna, enemies and obstacles fade in late, and the central tower appears late (#28): the
-  original game's draw distance. Graphics > Rendering > Draw distance draws further (up to
-  8x; #76).
+- In widescreen, some objects at the far left and right edges are missing, because the game
+  culls them to the 4:3 view (#94, fix in progress).
+- At 120 fps, on-foot movement starts a little slowly and the game's 30 fps scenes run at 60
+  (#12, fix in progress).
+- Replays of a recording that plays on from a route aren't exact (#52).
