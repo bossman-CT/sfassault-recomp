@@ -44,8 +44,28 @@ Everything stays in this folder: to remove the game, delete the folder.
 **F1** or **Esc** (or a controller's Back/View button) opens the menu: graphics, controls,
 and quitting. **F11** toggles fullscreen.
 
-**Update:** extract the new ZIP into the same folder and replace the files. Your saves,
-settings and tools stay. Then run `Play.bat`. It rebuilds only what changed.
+**Update:** `Play.bat` checks GitHub for a newer release each time you start it. If there
+is one, it shows the version and the first lines of the release notes, then asks
+`Install v0.1.x now? [Y/n]`. It does nothing without a yes. After a yes, it downloads the
+release ZIP, checks its SHA-256, installs it in the same folder, rebuilds the game and
+starts it. The rebuild reuses `build\` and the tools, so it takes about a minute.
+- Your saves, `settings.txt`, `controls.txt`, the disc path (`rom\`), the downloaded tools
+  and `build\` do not change.
+- A file that the old release had and the new one does not have is deleted. Your own files
+  are not.
+- The install keeps a backup of every file that it replaces until the build passes. If the
+  build fails, the old version comes back, builds again and starts.
+- No internet, a wrong checksum or a failed download: the update stops with a message, and
+  the old version starts.
+- The check sends one plain request to the GitHub API, like a browser does. It sends no
+  settings, no system information and no game data.
+- `Play.bat -Update` installs a newer release without the question.
+  `Play.bat -NoUpdateCheck` skips the check once. To turn the check off, make a file
+  `launcher.txt` in the project folder with this line: `check_updates = false`.
+- A folder from Git (`git clone`) never updates itself. `Play.bat` only says that a newer
+  release exists. Use `git pull` there.
+- Releases before v0.1.3 do not have the update check. Update once by hand: extract the new
+  ZIP into the same folder and replace the files. Your saves, settings and tools stay.
 
 **From Git, for developers:** clone with
 `git clone --recursive https://github.com/bossman-CT/sfassault-recomp.git`. Then run

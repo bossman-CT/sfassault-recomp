@@ -15,6 +15,9 @@ player builds it on their own PC from their own disc image. This script does all
      writes stays in the project folder (-Portable).
   4. It starts the game.
 
+Before all of this, it checks GitHub for a newer release, and installs it when you say
+yes (see "Updates" below).
+
 Run it again at any time. It skips the steps that are already done. When the game is
 built, it starts the game in a few seconds.
 
@@ -24,15 +27,56 @@ Double-click Play.bat in the project folder, or from PowerShell:
   .\tools\play.ps1 -Iso D:\sfa.iso    # use this disc image
   .\tools\play.ps1 -ChangeDisc        # pick the disc image again
   .\tools\play.ps1 -NoLaunch          # get the tools and build, but do not start the game
+  .\tools\play.ps1 -Update            # install a newer release without the question
+  .\tools\play.ps1 -NoUpdateCheck     # do not look for a newer release this time
+
+.NOTES
+Updates. One request goes to the GitHub API, without a token and without any data from your
+PC, to ask for the newest release. If it is newer than VERSION.txt in this folder, the
+script shows the release notes and asks "Install <version> now? [Y/n]". It does nothing
+without a yes. After a yes it:
+
+  1. downloads sfassault-recomp-<version>.zip from this project's GitHub release, and
+     checks its SHA-256 against the digest that the API gives. If they differ, it deletes
+     the file and stops;
+  2. extracts it into .update\ and starts the new launcher from there, so the running
+     script never changes under itself;
+  3. the new launcher gets the build tools and checks the disc, then copies the new files
+     over the old ones. It keeps a backup of every file that it replaces or deletes. It
+     deletes only files that the old release's FILES.txt lists and that the new release
+     does not have. It never touches saves\, settings.txt, controls.txt, launcher.txt,
+     rom\, tools\toolchain\ and build\;
+  4. builds the game. If the build fails, it restores the backup, builds the old version
+     again and starts that. If the build passes, it deletes the backup.
+
+If anything fails, the old version still starts. No internet: the check stops after 5
+seconds without a message. A Git checkout, or a folder without VERSION.txt, never updates
+itself: the script only says that a newer release exists.
+
+To turn the check off, run with -NoUpdateCheck, or put this line in launcher.txt:
+
+  check_updates = false
+
+Test hooks (for developers): the environment variable SFASSAULT_UPDATE_API replaces the
+URL of the releases list, and then the download may come from any host.
+SFASSAULT_PLAY_ARGS holds extra command-line arguments for the game.
 #>
-param([string]$Iso, [switch]$ChangeDisc, [switch]$NoLaunch)
+param([string]$Iso, [switch]$ChangeDisc, [switch]$NoLaunch, [switch]$Update, [switch]$NoUpdateCheck,
+      [string]$InstallUpdate)  # -InstallUpdate: only for the launcher's own use
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is very slow with its progress bar.
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
+# build.ps1 is in tools\. $PSScriptRoot is .update\ while an update is installing.
+$toolsPath = Join-Path $root 'tools'
 
+$script:pendingUpdate = $false  # True from the moment the new files are in place until the build passes.
 function Say([string]$text, [string]$color = 'Gray') { Write-Host $text -ForegroundColor $color }
-function Fail([string]$text) { Say ''; Say $text 'Red'; exit 1 }
+function Fail([string]$text) {
+    Say ''; Say $text 'Red'
+    if ($script:pendingUpdate) { Undo-Update }
+    exit 1
+}
 
 # The tools, pinned. Each SHA-256 comes from the official release page: the GitHub release
 # asset digests for LLVM-MinGW and Ninja, cmake-4.4.4-SHA-256.txt for CMake, and
@@ -61,9 +105,372 @@ $discFile = Join-Path $root 'rom\disc-path.txt'
 Say 'SF Assault Recomp' 'Cyan'
 Say ''
 
+# ---- 0. Updates ----
+# Windows' own tar.exe (Windows 10 1803 and later) extracts a ZIP much faster than
+# Expand-Archive. Git's tar.exe can't read ZIP files, so use the full path.
+$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+$curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$repoApi = 'https://api.github.com/repos/bossman-CT/sfassault-recomp/releases?per_page=20'
+$repoDownload = 'https://github.com/bossman-CT/sfassault-recomp/releases/download/'
+$testMode = [bool]$env:SFASSAULT_UPDATE_API  # test hook: see .NOTES
+if ($testMode) { $repoApi = $env:SFASSAULT_UPDATE_API }
+$updDir = Join-Path $root '.update'
+$updState = Join-Path $updDir 'state.txt'      # 'installing' or 'installed', while a backup exists
+$updBackup = Join-Path $updDir 'backup'        # backup\files\<path>: the old files; backup\added.txt: new files
+$updAdded = Join-Path $updBackup 'added.txt'
+$updProblem = $false
+
+# The update never writes or deletes these, even if the new ZIP has them.
+$protectedDirs = @('saves/', 'rom/', 'build/', 'tools/toolchain/', '.update/', '.git/')
+$protectedFiles = @('settings.txt', 'settings.txt.tmp', 'controls.txt', 'launcher.txt')
+function Test-Protected([string]$rel) {
+    $r = $rel.Replace('\', '/').TrimStart('/')
+    if ($r -match '(^|/)\.\.(/|$)' -or $r.Contains(':')) { return $true }  # not a path inside this folder
+    foreach ($p in $protectedDirs) { if ($r.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    foreach ($f in $protectedFiles) { if ($r -ieq $f) { return $true } }
+    return $false
+}
+
+function Get-FullPath([string]$rel) { Join-Path $root $rel.Replace('/', '\') }
+
+# Remove the folders that a deleted or undone file leaves empty, up to the project folder.
+function Remove-EmptyParents([string]$rel) {
+    $parent = $rel.Replace('\', '/')
+    while ($parent.Contains('/')) {
+        $parent = $parent.Substring(0, $parent.LastIndexOf('/'))
+        if (Test-Protected "$parent/") { return }
+        $dir = Get-FullPath $parent
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        if (Get-ChildItem -LiteralPath $dir -Force | Select-Object -First 1) { return }
+        Remove-Item -LiteralPath $dir -Force
+    }
+}
+
+function Read-LauncherConfig {
+    $cfg = @{}
+    $f = Join-Path $root 'launcher.txt'
+    if (Test-Path -LiteralPath $f) {
+        foreach ($line in Get-Content -LiteralPath $f) {
+            if ($line -match '^\s*([A-Za-z_]+)\s*=\s*([^#;]*?)\s*([#;].*)?$') { $cfg[$Matches[1].ToLower()] = $Matches[2].ToLower() }
+        }
+    }
+    return $cfg
+}
+
+# 'v0.1.2' gives 0.1.2. A build after a release has a longer name, 'v0.1.2-3-gabc1234':
+# it counts as 0.1.2. Any other name gives $null.
+function ConvertTo-ReleaseVersion([string]$name, [bool]$exact) {
+    $pattern = if ($exact) { '^v(\d+)\.(\d+)\.(\d+)$' } else { '^v(\d+)\.(\d+)\.(\d+)(-\d+-g[0-9a-f]+)?$' }
+    if ($name -match $pattern) { return [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+    return $null
+}
+
+# The version of this folder: VERSION.txt from the release ZIP, or for a Git checkout the
+# newest tag that the checkout has.
+function Get-LocalVersionName([bool]$checkout) {
+    $f = Join-Path $root 'VERSION.txt'
+    if (-not $checkout) {
+        if (Test-Path -LiteralPath $f) {
+            $line = Get-Content -LiteralPath $f -TotalCount 1
+            if ($line -match '^sfassault-recomp\s+(\S+)') { return $Matches[1] }
+        }
+        return $null
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $null }
+    try {
+        $tag = (& git -C $root describe --tags --abbrev=0 2>$null | Select-Object -First 1)
+        if ($LASTEXITCODE -eq 0) { return $tag }
+    } catch { }
+    return $null
+}
+
+# Get a web page or a file. It never throws: the result says whether it worked.
+function Get-WebFile([string]$url, [string]$file, [bool]$quick) {
+    try {
+        if (Test-Path $curl) {
+            $a = @('-fL', '--connect-timeout', '5')
+            if (-not $testMode) { $a += @('--proto', '=https', '--proto-redir', '=https') }
+            if ($quick) { $a += @('-s', '--max-time', '5') } else { $a += @('--retry', '2', '--speed-limit', '1000', '--speed-time', '30', '--progress-bar') }
+            & $curl @a -o $file $url | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "curl exit code $LASTEXITCODE" }
+        } else {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file -TimeoutSec $(if ($quick) { 5 } else { 600 })
+        }
+        return $true
+    } catch {
+        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+# The newest release, as the API returns it, or $null. All releases can be pre-releases, so
+# this reads the list: /releases/latest never returns a pre-release.
+function Find-NewestRelease {
+    [void](New-Item -ItemType Directory -Force $updDir)
+    $file = Join-Path $updDir 'releases.json'
+    if (-not (Get-WebFile $repoApi $file $true)) { return $null }
+    try {
+        # Windows PowerShell 5.1 returns a JSON array as one object: foreach reads its items.
+        $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8))
+    } catch { return $null } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+    $best = $null; $bestVersion = $null
+    foreach ($r in $list) {
+        if ($r.draft) { continue }
+        $v = ConvertTo-ReleaseVersion ([string]$r.tag_name) $true
+        if ($v -and (-not $bestVersion -or $v -gt $bestVersion)) { $best = $r; $bestVersion = $v }
+    }
+    return $best
+}
+
+# The first lines of the release notes, without the markdown.
+function Show-ReleaseNotes([string]$body) {
+    $shown = 0
+    foreach ($line in ($body -split "`r?`n")) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith('>') -or $t.StartsWith('#') -or $t.StartsWith('---') -or $t.StartsWith('|')) { continue }
+        $t = ($t -replace '[`*]', '') -replace '[^\x20-\x7E]', ''
+        if ($t.Length -gt 100) { $t = $t.Substring(0, 97) + '...' }
+        Say "    $t"
+        if (++$shown -ge 6) { break }
+    }
+}
+
+function Stop-Update([string]$why) {
+    $script:updProblem = $true
+    Say ''
+    Say "The update stopped: $why" 'Yellow'
+    Say 'Nothing changed. The game starts as it is.' 'Yellow'
+    Say ''
+}
+
+# Download, check and extract a release into .update\new. Return the folder with the new
+# files, or $null (after it says why).
+function Get-ReleasePackage($rel) {
+    $tag = [string]$rel.tag_name
+    $name = "sfassault-recomp-$tag.zip"
+    $asset = @($rel.assets) | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    if (-not $asset) { Stop-Update "release $tag has no file named $name."; return $null }
+    $digest = [string]$asset.digest
+    if ($digest -match '^sha256:([0-9a-fA-F]{64})$') { $sha = $Matches[1] }
+    else { Stop-Update "release $tag has no SHA-256 digest, so the file cannot be checked."; return $null }
+    $url = [string]$asset.browser_download_url
+    if (-not $testMode -and $url -ne "$repoDownload$tag/$name") { Stop-Update "the download address is not on this project's GitHub release page."; return $null }
+
+    if (Test-Path -LiteralPath $updDir) { Remove-Item -LiteralPath $updDir -Recurse -Force }
+    [void](New-Item -ItemType Directory -Force $updDir)
+    $zip = Join-Path $updDir $name
+    Say "Downloading $name..."
+    if (-not (Get-WebFile $url "$zip.part" $false)) {
+        Stop-Update "the download failed. Check your internet connection."; return $null
+    }
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath "$zip.part").Hash
+    if ($got -ne $sha) {
+        Remove-Item -LiteralPath "$zip.part" -ErrorAction SilentlyContinue
+        Stop-Update ("the downloaded file is not the expected file.`n" +
+                     "  SHA-256 expected: $($sha.ToLower())`n  SHA-256 received: $($got.ToLower())`n" +
+                     'The file was deleted. If this happens again, please report it in an issue.')
+        return $null
+    }
+    Move-Item -Force "$zip.part" $zip
+    Say 'The file is correct (SHA-256). Extracting...'
+    $new = Join-Path $updDir 'new'
+    [void](New-Item -ItemType Directory -Force $new)
+    if (Test-Path $tar) {
+        & $tar -xf $zip -C $new | Out-Host
+        if ($LASTEXITCODE -ne 0) { Stop-Update 'the file did not extract.'; return $null }
+    } else {
+        try { Expand-Archive -LiteralPath $zip -DestinationPath $new } catch { Stop-Update 'the file did not extract.'; return $null }
+    }
+    Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue
+    $tree = Join-Path $new 'sfassault-recomp'
+    $launcher = Join-Path $tree 'tools\play.ps1'
+    if (-not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath (Join-Path $tree 'VERSION.txt'))) {
+        Stop-Update 'the file does not look like a release of this game.'; return $null
+    }
+    if (-not (Select-String -LiteralPath $launcher -Pattern 'InstallUpdate' -SimpleMatch -Quiet)) {
+        Stop-Update 'the new launcher cannot install updates.'; return $null
+    }
+    return $tree
+}
+
+# Copy a file that the update replaces or deletes into the backup.
+function Save-ToBackup([string]$rel) {
+    $from = Get-FullPath $rel
+    if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { return }
+    $to = Join-Path (Join-Path $updBackup 'files') $rel.Replace('/', '\')
+    [void](New-Item -ItemType Directory -Force (Split-Path $to -Parent))
+    Copy-Item -LiteralPath $from -Destination $to -Force
+}
+
+function Test-SameFile([string]$a, [string]$b) {
+    if ((Get-Item -LiteralPath $a).Length -ne (Get-Item -LiteralPath $b).Length) { return $false }
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $a).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $b).Hash
+}
+
+# Put the new files in place. The backup keeps every file that this replaces or deletes.
+# New and changed files get the time of now, so the build sees them as changed.
+function Install-Update([string]$src) {
+    $src = (Resolve-Path -LiteralPath $src).Path.TrimEnd('\')
+    [void](New-Item -ItemType Directory -Force (Join-Path $updBackup 'files'))
+    Set-Content -LiteralPath $updState -Value 'installing' -Encoding ASCII
+    $script:pendingUpdate = $true
+    Set-Content -LiteralPath $updAdded -Value '' -Encoding ASCII
+
+    $newFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($src.Length + 1).Replace('\', '/') })
+    $newSet = @{}; foreach ($f in $newFiles) { $newSet[$f.ToLower()] = $true }
+
+    # Delete only the files that the old release shipped and the new one does not. An old
+    # release without FILES.txt: delete nothing.
+    $oldList = Join-Path $root 'FILES.txt'
+    $deleted = 0
+    if (Test-Path -LiteralPath $oldList) {
+        foreach ($f in (Get-Content -LiteralPath $oldList)) {
+            $f = $f.Trim()
+            if (-not $f -or $newSet.ContainsKey($f.ToLower()) -or (Test-Protected $f)) { continue }
+            if (Test-Path -LiteralPath (Get-FullPath $f) -PathType Leaf) {
+                Save-ToBackup $f
+                Remove-Item -LiteralPath (Get-FullPath $f) -Force
+                Remove-EmptyParents $f
+                $deleted++
+            }
+        }
+    }
+
+    # VERSION.txt and FILES.txt last: they say which version this folder is.
+    $order = @($newFiles | Where-Object { $_ -ne 'VERSION.txt' -and $_ -ne 'FILES.txt' }) + @($newFiles | Where-Object { $_ -eq 'FILES.txt' -or $_ -eq 'VERSION.txt' })
+    $copied = 0
+    foreach ($f in $order) {
+        if (Test-Protected $f) { continue }
+        $from = Join-Path $src $f.Replace('/', '\')
+        $to = Get-FullPath $f
+        if (Test-Path -LiteralPath $to -PathType Leaf) {
+            if (Test-SameFile $from $to) { continue }
+            Save-ToBackup $f
+        } else {
+            Add-Content -LiteralPath $updAdded -Value $f -Encoding UTF8
+        }
+        [void](New-Item -ItemType Directory -Force (Split-Path $to -Parent))
+        Copy-Item -LiteralPath $from -Destination $to -Force
+        (Get-Item -LiteralPath $to).LastWriteTime = Get-Date
+        $copied++
+    }
+    Set-Content -LiteralPath $updState -Value 'installed' -Encoding ASCII
+    Say "Installed the new files: $copied copied, $deleted deleted. The backup stays until the build passes." 'Green'
+}
+
+# Put the old files back and remove the new ones. Restored files get the time of now,
+# because the build's output no longer matches them.
+function Undo-Update {
+    $script:pendingUpdate = $false
+    if (-not (Test-Path -LiteralPath $updBackup)) { return }
+    Say 'Restoring the old version...' 'Yellow'
+    if (Test-Path -LiteralPath $updAdded) {
+        foreach ($f in (Get-Content -LiteralPath $updAdded)) {
+            if (-not $f.Trim() -or (Test-Protected $f)) { continue }
+            $p = Get-FullPath $f
+            if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force; Remove-EmptyParents $f }
+        }
+    }
+    $files = Join-Path $updBackup 'files'
+    if (Test-Path -LiteralPath $files) {
+        $base = (Resolve-Path -LiteralPath $files).Path.TrimEnd('\')
+        foreach ($b in (Get-ChildItem -LiteralPath $files -Recurse -File -Force)) {
+            $rel = $b.FullName.Substring($base.Length + 1).Replace('\', '/')
+            if (Test-Protected $rel) { continue }
+            $to = Get-FullPath $rel
+            [void](New-Item -ItemType Directory -Force (Split-Path $to -Parent))
+            Copy-Item -LiteralPath $b.FullName -Destination $to -Force
+            (Get-Item -LiteralPath $to).LastWriteTime = Get-Date
+        }
+    }
+    # The download goes too. This can remove the folder that holds the running launcher; the
+    # script is already in memory.
+    Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue
+    Say 'The old version is back.' 'Yellow'
+}
+
+# An earlier update that did not finish (the window was closed, or the PC stopped).
+$resumeUpdate = $false
+if (-not $InstallUpdate -and (Test-Path -LiteralPath $updState)) {
+    if ((Get-Content -LiteralPath $updState -TotalCount 1).Trim() -eq 'installed') {
+        # All files are in place and the build did not pass yet: build now. If it fails, undo.
+        Say 'An earlier update did not finish. Building it now.' 'Yellow'
+        $script:pendingUpdate = $true; $resumeUpdate = $true
+    } else {
+        Say 'An earlier update stopped while it copied files.' 'Yellow'
+        Undo-Update
+    }
+} elseif (-not $InstallUpdate -and (Test-Path -LiteralPath $updDir)) {
+    Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue  # a download that stopped
+}
+
+$config = Read-LauncherConfig
+$checkUpdates = -not $NoUpdateCheck -and ($Update -or @('false', 'no', 'off', '0') -notcontains $config['check_updates'])
+if ($InstallUpdate -or $resumeUpdate) { $checkUpdates = $false }
+if ($checkUpdates) {
+    $checkout = (Test-Path -LiteralPath (Join-Path $root '.git')) -or -not (Test-Path -LiteralPath (Join-Path $root 'VERSION.txt'))
+    $localName = Get-LocalVersionName $checkout
+    $local = if ($localName) { ConvertTo-ReleaseVersion $localName $false }
+    if ($testMode) { Say "Update test mode: $repoApi" 'DarkYellow' }
+    $rel = Find-NewestRelease
+    if (-not (Test-Path -LiteralPath $updState) -and (Test-Path -LiteralPath $updDir)) { Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if (-not $rel) {
+        if ($Update) { Say 'Could not check for a newer release (no connection to GitHub). The game starts as it is.' 'Yellow'; Say '' }
+    } elseif (-not $local) {
+        if ($Update) { Say 'Could not tell which version this folder is, so it cannot check for a newer release.' 'Yellow'; Say '' }
+    } else {
+        $remote = ConvertTo-ReleaseVersion ([string]$rel.tag_name) $true
+        $tag = [string]$rel.tag_name
+        if ($remote -le $local) {
+            if ($Update) { Say "You have the newest release ($localName)." 'Green'; Say '' }
+        } elseif ($checkout) {
+            Say "A newer release exists: $tag. This folder is a Git checkout, so Play.bat does not update it." 'Yellow'
+            Say 'Run "git pull" and update the submodules, or download the release ZIP.' 'Yellow'
+            Say ''
+        } else {
+            Say "A new release is available." 'Yellow'
+            Say "  You have:  $localName"
+            Say "  New:       $tag"
+            if ($rel.body) { Say '  What is new:'; Show-ReleaseNotes ([string]$rel.body) }
+            Say ''
+            $yes = $Update
+            if ($Update) {
+                Say "Installing $tag (-Update)."
+            } else {
+                Write-Host "Install $tag now? [Y/n] " -NoNewline -ForegroundColor White
+                $answer = [Console]::In.ReadLine()  # $null at the end of the input: that is no
+                $yes = ($null -ne $answer) -and ($answer.Trim() -match '^(y|yes)?$')
+                if (-not $yes) {
+                    Say 'Not now. The game starts as it is.'
+                    Say 'To stop this question, run Play.bat -NoUpdateCheck, or put "check_updates = false" in launcher.txt.' 'DarkGray'
+                    Say ''
+                }
+            }
+            if ($yes) {
+                $tree = Get-ReleasePackage $rel
+                if ($tree) {
+                    # The new launcher runs from a copy, so this script does not change while it runs.
+                    $next = Join-Path $updDir 'play-new.ps1'
+                    Copy-Item -LiteralPath (Join-Path $tree 'tools\play.ps1') -Destination $next -Force
+                    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $next, '-InstallUpdate', $tree)
+                    if ($Iso) { $a += @('-Iso', $Iso) }
+                    if ($ChangeDisc) { $a += '-ChangeDisc' }
+                    if ($NoLaunch) { $a += '-NoLaunch' }
+                    & powershell.exe @a
+                    exit $LASTEXITCODE
+                }
+                if (Test-Path -LiteralPath $updDir) { Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+    }
+    if ($updProblem) { Start-Sleep -Seconds 5 }  # a double-clicked window closes when the game starts
+}
+
 # ---- 1. The disc ----
 function Test-Disc([string]$path) {
-    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'), '-DiscOnly')
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $toolsPath 'build.ps1'), '-DiscOnly')
     if ($path) { $a += @('-Iso', $path) }
     & powershell.exe @a | Out-Host  # its output is for the player, not the return value
     return $LASTEXITCODE -eq 0
@@ -106,12 +513,6 @@ if ($disc -and $disc -ne $remembered) {
 }
 
 # ---- 2. The tools ----
-# Windows' own tar.exe (Windows 10 1803 and later) extracts a ZIP much faster than
-# Expand-Archive. Git's tar.exe can't read ZIP files, so use the full path.
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-$curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
 function Get-Download($t, [string]$file) {
     if (Test-Path $curl) {
         & $curl -fL --retry 3 --progress-bar -o $file $t.Url | Out-Host
@@ -182,24 +583,62 @@ Say ''
 # Only this process and the build it starts see these tools.
 $env:Path = (($bins + $env:Path) -join ';')
 
-# ---- 3. Build ----
-$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'), '-Portable')
-if ($disc) { $a += @('-Iso', $disc) }
-# The compiler writes temporary files to TEMP, and gcn-recomp makes a folder in
-# LOCALAPPDATA. Point both into the project folder while it builds.
-$temp = Join-Path $toolDir 'temp'
-[void](New-Item -ItemType Directory -Force $temp)
-$saved = $env:TEMP, $env:TMP, $env:LOCALAPPDATA
-$env:TEMP = $env:TMP = $env:LOCALAPPDATA = $temp
-& powershell.exe @a
-$code = $LASTEXITCODE
-$env:TEMP, $env:TMP, $env:LOCALAPPDATA = $saved
-Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
-if ($code -ne 0) { exit $code }
+# ---- 3. Install the update ----
+# Here, after the tools and the disc are ready: a failure before this point changes nothing.
+if ($InstallUpdate) {
+    Say 'Installing the update...'
+    try { Install-Update $InstallUpdate }
+    catch { Fail "The update could not copy its files: $($_.Exception.Message)" }
+}
 
-# ---- 4. Play ----
+# ---- 4. Build ----
+function Invoke-Build {
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $toolsPath 'build.ps1'), '-Portable')
+    if ($disc) { $a += @('-Iso', $disc) }
+    # The compiler writes temporary files to TEMP, and gcn-recomp makes a folder in
+    # LOCALAPPDATA. Point both into the project folder while it builds.
+    $temp = Join-Path $toolDir 'temp'
+    [void](New-Item -ItemType Directory -Force $temp)
+    $saved = $env:TEMP, $env:TMP, $env:LOCALAPPDATA
+    $env:TEMP = $env:TMP = $env:LOCALAPPDATA = $temp
+    & powershell.exe @a | Out-Host
+    $code = $LASTEXITCODE
+    $env:TEMP, $env:TMP, $env:LOCALAPPDATA = $saved
+    Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
+    return $code
+}
+
+$code = Invoke-Build
+$updateFailed = $false
+if ($code -ne 0 -and $script:pendingUpdate) {
+    Say ''
+    Say 'The build of the new version failed.' 'Red'
+    Undo-Update
+    Say 'Building the old version again...'
+    $code = Invoke-Build
+    if ($code -ne 0) { Say 'The old version did not build either. Please report this in an issue.' 'Red'; exit $code }
+    $updateFailed = $true
+} elseif ($code -ne 0) { exit $code }
+if ($script:pendingUpdate) {
+    # The build passed: the backup is not necessary now. This also removes the folder
+    # that holds the running launcher; the script is already in memory.
+    $script:pendingUpdate = $false
+    Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue
+    $versionLine = if (Test-Path (Join-Path $root 'VERSION.txt')) { Get-Content (Join-Path $root 'VERSION.txt') -TotalCount 1 }
+    Say ''
+    Say "The update is installed ($versionLine)." 'Green'
+}
+
+# ---- 5. Play ----
 $exe = Join-Path $root 'build\sfassault.exe'
-if ($NoLaunch) { Say ''; Say "Built. To play, run Play.bat, or start $exe in this folder." 'Green'; exit 0 }
+if ($NoLaunch) {
+    Say ''; Say "Built. To play, run Play.bat, or start $exe in this folder." 'Green'
+    if ($updateFailed) { exit 1 }
+    exit 0
+}
 Say ''
-Say 'Starting the game. Next time, run Play.bat again: it starts the game in a few seconds.' 'Green'
-Start-Process -FilePath $exe -WorkingDirectory $root
+if ($updateFailed) { Say 'The update failed. Starting the old version.' 'Yellow' }
+else { Say 'Starting the game. Next time, run Play.bat again: it starts the game in a few seconds.' 'Green' }
+if ($env:SFASSAULT_PLAY_ARGS) { Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList $env:SFASSAULT_PLAY_ARGS }
+else { Start-Process -FilePath $exe -WorkingDirectory $root }
+if ($updateFailed) { exit 1 }

@@ -92,6 +92,32 @@ of their guest memory every 60 frames (`GCN_STATE_HASH`). It reports `SAME`, or 
 where they part and which megabytes of memory differ. Online play depends on this
 ([netplay.md](netplay.md)).
 
+## The launcher's update, without GitHub
+
+`Play.bat` checks GitHub for a newer release and installs it ([README](../../README.md),
+"Quick start"). Do not make a real release to test it. `tools/update_test_server.py` packages
+a commit as four test releases (v0.1.3, v0.1.4, a v0.1.5 that does not build, and a v0.1.6
+with a changed `Play.bat`), writes the matching releases lists and serves them on
+127.0.0.1:
+
+```powershell
+git commit ...                          # the script packages commits, not your working folder
+python tools\update_test_server.py      # keep it running; Ctrl+C stops it
+```
+
+In another window, extract `dist\update-test\srv\sfassault-recomp-v0.1.3.zip` to a new
+folder outside the repository, build it once (`Play.bat -NoUpdateCheck -NoLaunch`), then
+update it with the stand-in:
+
+```powershell
+$env:SFASSAULT_UPDATE_API = 'http://127.0.0.1:8765/releases-new'   # also: -bad -play -same -digest -nodigest -missing
+.\Play.bat
+```
+
+`SFASSAULT_UPDATE_API` makes the launcher read that list and accept a download from any
+address. `SFASSAULT_PLAY_ARGS='--hidden'` with `SDL_AUDIODRIVER=dummy` starts the game
+hidden and silent. The launcher never reads these in a normal run.
+
 ## What stays on your machine
 
 Recordings, routes, baselines and frame dumps hold your inputs, memory card data and images

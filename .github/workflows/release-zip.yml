@@ -33,6 +33,13 @@ jobs:
           find . -type f -printf '%P\0' | sort -z > "$RUNNER_TEMP/files"
           # The checker reads paths relative to the ZIP's top folder, as in the repository.
           xargs -0 -a "$RUNNER_TEMP/files" python "$GITHUB_WORKSPACE/tools/check_no_game_data.py"
+      - name: Check that FILES.txt lists every file
+        # Play.bat's update deletes only the files that the old release's FILES.txt names.
+        run: |
+          cd "$RUNNER_TEMP/unzipped/sfassault-recomp"
+          LC_ALL=C sort FILES.txt > "$RUNNER_TEMP/listed"
+          tr '\0' '\n' < "$RUNNER_TEMP/files" | grep -vx FILES.txt | LC_ALL=C sort > "$RUNNER_TEMP/present"
+          diff "$RUNNER_TEMP/listed" "$RUNNER_TEMP/present"
       - name: List its contents
         run: |
           {
