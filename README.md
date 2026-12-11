@@ -162,13 +162,82 @@ Then, on Windows:
 .\build.ps1
 ```
 
-On Linux or macOS:
+On Linux (new, and not yet tested with a disc on a real Linux PC: please report how it
+goes in [#98](https://github.com/bossman-CT/sfassault-recomp/issues/98)):
 
 ```sh
-./build.sh
+./play.sh      # check the disc, build, then start the game
+./build.sh     # only check and build (tools/build.sh --help lists the options)
 ```
 
-The game is `build/sfassault.exe` (`build/sfassault` elsewhere). It finds the disc image
+The Linux scripts use your system's packages and download nothing. If a package is
+missing, they print the command that installs it, for example on Ubuntu or Debian:
+
+```sh
+sudo apt install cmake ninja-build clang pkg-config libsdl2-dev libgl-dev python3
+```
+
+On Fedora, `sudo dnf install cmake ninja-build clang pkgconf-pkg-config SDL2-devel
+mesa-libGL-devel python3`. On Arch, `sudo pacman -S --needed cmake ninja clang pkgconf
+sdl2 mesa python`. Add `--gcc` to build with gcc in place of clang. On a Steam Deck, see
+[Steam Deck](#steam-deck) below. macOS is not supported yet.
+
+`./launch.sh` starts the built game from any folder: it makes the project folder the
+working folder, where the game keeps `saves/` and `settings.txt`. Add `launch.sh`, not
+`build/sfassault`, to Steam or to a desktop shortcut.
+
+### Steam Deck
+
+SteamOS keeps its system folders read-only, so the build runs in a
+[distrobox](https://distrobox.it/) container with Ubuntu 24.04. SteamOS 3.5 and later
+include distrobox. The container is only for the build: Ubuntu 24.04 is older than SteamOS,
+so the game it builds also runs on SteamOS itself, in Game Mode.
+
+1. Switch to Desktop Mode and open **Konsole**.
+2. Make the build container. This is necessary one time only, and it takes a few minutes:
+
+   ```sh
+   distrobox create --yes --name sfa-build --image docker.io/library/ubuntu:24.04
+   distrobox enter sfa-build -- sudo apt-get update
+   distrobox enter sfa-build -- sudo apt-get install -y cmake ninja-build clang pkg-config libsdl2-dev libgl-dev python3 git binutils
+   ```
+
+3. Get the source into your home folder:
+
+   ```sh
+   cd ~
+   distrobox enter sfa-build -- git clone --recursive https://github.com/bossman-CT/sfassault-recomp.git
+   ```
+
+4. Copy your disc image into `~/sfassault-recomp/rom/`, for example with the Dolphin
+   file manager, or in Konsole. Use the path of your own file:
+
+   ```sh
+   cp "/run/media/deck/YOUR-SD-CARD/Star Fox Assault (USA).iso" ~/sfassault-recomp/rom/
+   ```
+
+5. Build. The first build takes a while:
+
+   ```sh
+   distrobox enter sfa-build -- ~/sfassault-recomp/play.sh --no-launch
+   ```
+
+   At the end, the build checks whether SteamOS has every library the game needs. If it
+   does not, `launch.sh` starts the game in the container. You do not have to do anything.
+
+6. Add the game to Steam: in Steam, **Games > Add a Non-Steam Game to My Library...**,
+   **Browse...**, set the file type to **All Files**, and select
+   `/home/deck/sfassault-recomp/launch.sh`. Do not select a Proton version for it.
+7. Switch to Game Mode and start it from your library. The Deck's controls work as a
+   controller. The View button (left of the screen) opens the menu.
+
+To update, get the new source and do step 5 again:
+
+```sh
+distrobox enter sfa-build -- git -C ~/sfassault-recomp pull --recurse-submodules
+```
+
+The game is `build/sfassault.exe` (`build/sfassault` on Linux). It finds the disc image
 it was built from, so it needs no arguments. `--scale=N` sets the internal resolution
 multiplier (`2.25` works too), `--scale=window` draws at the window's resolution and follows
 it, `--aspect=16:9` turns on widescreen, and `--fullscreen` starts in fullscreen. The menu's

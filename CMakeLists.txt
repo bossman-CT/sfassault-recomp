@@ -51,12 +51,24 @@ add_custom_target(sfassault_stamp
   COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${_stamp_dir}/build_stamp.h
           -P ${CMAKE_SOURCE_DIR}/tools/build_stamp.cmake
   VERBATIM)
-foreach(_target sfassault sfassault_bench)
+# runtime_check compiles src/ too: without a disc (a CI runner), that is all there is.
+foreach(_target sfassault sfassault_bench runtime_check)
   if(TARGET ${_target})
     add_dependencies(${_target} sfassault_stamp)
     target_include_directories(${_target} PRIVATE ${_stamp_dir})
   endif()
 endforeach()
+
+# On Linux, the C++ runtime goes into the executable. A game built in a container (the Steam
+# Deck path in README.md) then needs only the C library, SDL2 and OpenGL from the system it
+# runs on, whatever libstdc++ that system has (tools/host_check.sh checks the rest).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  foreach(_target sfassault sfassault_bench)
+    if(TARGET ${_target})
+      target_link_options(${_target} PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+  endforeach()
+endif()
 
 # LLVM-MinGW's C++ runtime is a pair of DLLs. Put them next to the executables so the game
 # starts from Explorer, not only from a shell with LLVM-MinGW on PATH.

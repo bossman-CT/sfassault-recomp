@@ -62,7 +62,15 @@ Everything the recompiler needs to know about the game's executable.
 - [x] Every story mission completable (full playthrough, 2026-12-04)
 - [ ] Versus multiplayer, including 4-player split screen
 - [ ] Unlockables work: medals, versus content and bonus extras
-- [ ] Builds and runs on Linux and macOS
+- [ ] Builds and runs on Linux and macOS (#98)
+  - [x] Linux: `play.sh` and `tools/build.sh` check the disc and build with the system's
+        clang or gcc, and print the package command for anything missing
+  - [x] Linux: the runtime has no Windows-only code without a POSIX branch
+  - [x] Linux: CI compiles the runtime and `src/` with clang and gcc, and link-checks them
+  - [x] Steam Deck: README steps for a distrobox build, a check that SteamOS can run the
+        result outside the container, and `launch.sh` for Steam's Game Mode
+  - [ ] Linux: built and played from a disc on a real Linux PC and on the Steam Deck
+  - [ ] macOS
 - [x] Build from your own disc with one script: `build.bat` checks the tools and the disc,
       then builds (#34)
 - [x] A release ZIP whose launcher fetches the tools itself, so players install nothing by
