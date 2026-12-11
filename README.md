@@ -198,7 +198,10 @@ closed, the game reads the DS4 directly, gyro included.
 
 Tried it? Tell us how it went:
 
-- **Bugs:** open an [issue](../../issues/new/choose) with the bug report form.
+- **Bugs:** in the game, press F1 and choose **Help > Report a problem**. **Open on GitHub**
+  opens the bug report form in your browser with your build, system and settings filled in.
+  Without a GitHub account, use **Copy system info** and paste it where you ask. You can also
+  open an [issue](../../issues/new/choose) yourself.
 - **Questions, ideas and impressions:** post in [Discussions](../../discussions).
 
 **If the game closes by itself**, it says why in `saves/crash.txt` (one line per crash, with
