@@ -176,7 +176,7 @@ extern "C" void sfassault_share_done(CPU* c) {
     const double own = c->f[1].d;
     if (drawn(own) && own < kFadeFrom) return;   // full strength either way
     if (!drawn(s_pending) || s_pending >= (drawn(own) ? kFadeFrom : 1.0)) return;  // nothing more to draw
-    second_pass::mark();
+    second_pass::mark(second_pass::kDrawDistance);
 }
 
 // The game's reads of the draw distance and its offset (recomp/patches.txt), all in model

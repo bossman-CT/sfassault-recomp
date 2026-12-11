@@ -91,7 +91,9 @@ int s_depth;        // fn_8003CA20's nesting
 struct Far {
     int depth;
     uint32_t object;
+    unsigned features;  // the second_pass::Feature bits that marked it
 };
+unsigned s_marks;  // in the second pass, the features that marked the object being drawn
 Far s_far[4096];
 int s_far_count;
 
@@ -444,6 +446,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         if (!callback || !(mem_r16(object + 6) & 1)) continue;  // as fn_8003CA20 checks
         if (too_big(object)) continue;
         if (!second_pass::room_for_more()) break;
+        s_marks = s_far[i].features;
         p->r[3] = object;
         p->ctr = callback;
         p->lr = 0x8003CA68u;
@@ -613,11 +616,15 @@ extern "C" void sfassault_queue_walk_done() {
 
 // ---- second_pass.h ----
 
-void second_pass::mark() {
+void second_pass::mark(Feature feature) {
     if (s_pass2 || !s_object) return;
-    if (s_far_count && s_far[s_far_count - 1].object == s_object && s_far[s_far_count - 1].depth == s_depth) return;
-    if (s_far_count < (int)(sizeof s_far / sizeof s_far[0])) s_far[s_far_count++] = {s_depth, s_object};
+    if (s_far_count && s_far[s_far_count - 1].object == s_object && s_far[s_far_count - 1].depth == s_depth) {
+        s_far[s_far_count - 1].features |= feature;
+        return;
+    }
+    if (s_far_count < (int)(sizeof s_far / sizeof s_far[0])) s_far[s_far_count++] = {s_depth, s_object, (unsigned)feature};
 }
+unsigned second_pass::marks() { return s_pass2 ? s_marks : 0u; }
 uint32_t second_pass::current_object() { return s_object; }
 bool second_pass::running() { return s_pass2; }
 bool second_pass::room_for_more() {

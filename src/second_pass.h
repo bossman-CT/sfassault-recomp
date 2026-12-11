@@ -16,9 +16,15 @@
 
 namespace second_pass {
 
+// The features that use the pass, one bit each, so that each can tell in the pass which of them
+// asked for the object being drawn.
+enum Feature : unsigned { kDrawDistance = 1, kWideCull = 2 };
 // In the game's own pass, from code under an object's draw callback: draw that object again in
-// the second pass. Marking it twice draws it once. Does nothing outside a callback.
-void mark();
+// the second pass, for `feature`. Marking it twice draws it once, for every feature that marked
+// it. Does nothing outside a callback.
+void mark(Feature feature);
+// In the second pass, the features that marked the object being drawn; 0 outside the pass.
+unsigned marks();
 // The object whose draw callback is running, in either pass; 0 outside one.
 uint32_t current_object();
 // The second pass is drawing: the feature's hooks decide what more is drawn.
