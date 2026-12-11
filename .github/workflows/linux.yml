@@ -60,6 +60,21 @@ jobs:
       - name: Compile (tools/build.sh --no-disc)
         if: success() || failure()  # also after a failed script check, to see every problem
         run: tools/build.sh --no-disc ${{ matrix.compiler == 'gcc' && '--gcc' || '' }}
+      - name: Link check (no game code)
+        if: success() || failure()
+        run: |
+          # runtime_check is compiled, not linked. Link its objects into a test program with
+          # the system libraries. The only undefined symbols must be the ones the recompiled
+          # game code gives, which CI does not have. Each other one is a Linux link problem.
+          cxx=${{ matrix.compiler == 'gcc' && 'g++' || 'clang++' }}
+          find build-check/CMakeFiles/runtime_check.dir -name '*.o' | sort > objs.txt
+          $cxx -o "$RUNNER_TEMP/link-test" @objs.txt build-check/libgcn_imgui.a \
+              $(pkg-config --libs sdl2) -lGL -pthread -ldl \
+              -Wl,--no-demangle -Wl,--error-limit=0 2> link.txt || true
+          sed -n "s/.*undefined reference to \`\(.*\)'.*/\1/p" link.txt | sort -u > undefined.txt
+          grep -v "undefined reference" link.txt | grep -v "^/usr/bin/ld: .*: in function" | head -50 || true
+          echo "$(wc -l < undefined.txt) undefined symbols:"
+          cat undefined.txt
       - name: Summary
         if: always()
         run: |

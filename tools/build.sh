@@ -190,7 +190,7 @@ if [ $disc_only -eq 0 ]; then
 fi
 
 ninja=ninja
-if ! have ninja; then ninja=ninja-build; fi
+if ! have ninja; then ninja='ninja-build'; fi
 
 # ---- No disc: compile what CI can compile ----
 if [ $no_disc -eq 1 ]; then
