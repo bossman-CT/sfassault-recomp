@@ -8,7 +8,7 @@ resolution, a draw-distance slider, an in-game menu (F1), controllers 1-4 with r
 gyro, and a build-from-your-own-disc script are in. A release ZIP with `Play.bat` gets the
 build tools itself (#34). Widescreen edge culling (#94) and 120 fps in the game's 30 fps
 scenes (#12) are in. Local versus runs at 2, 3 and 4 players, in split screen at 4:3 and
-16:9 (#116). Next: Linux and macOS, and the versus checks still open (#116).
+16:9 (#116). Next: Linux and macOS, and the versus checks still open (#122, #123).
 
 ## Reference disc
 
@@ -65,11 +65,11 @@ Everything the recompiler needs to know about the game's executable.
       on foot and in Arwings, at 4:3 and 16:9 and at 60 and 120 fps, with the HUD and the
       pause menu right (#116, scripted input for ports 2-4). 16:9 now widens each player's
       view. Still to check: a match to its end, team battles, the Landmaster, the other
-      rules, and real controllers on ports 2-4 (#116)
+      rules, and real controllers on ports 2-4 (#122)
 - [ ] Unlockables work: medals, versus content and bonus extras. A card with story progress
       shows its medals and badges, the Story, Mission and Survival modes, 12 versus stages
       (a fresh card has 6), 3 rules and 4 characters, and keeps Xevious locked without the
-      silver badges (#116). Still to check: earning a medal or an unlock in play
+      silver badges (#116). Still to check: earning a medal or an unlock in play (#123)
 - [ ] Builds and runs on Linux and macOS
 - [x] Build from your own disc with one script: `build.bat` checks the tools and the disc,
       then builds (#34)
