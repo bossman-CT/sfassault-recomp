@@ -25,7 +25,8 @@ yet), and this project adds nothing of its own so far.
 | Hotkeys, presets, search, menu opacity, mouse-cursor hiding, a font for 4K | planned |
 | `run_on_guest` (a menu button that writes guest memory, logged for replays) | planned |
 | Window mode choice, VSync, frame cap, music and effects volume, statistics | planned (stage 3) |
-| Controls page (#40), quality of life (#41), cheats, this game's own entries in `src/` | planned |
+| Controls > Players and Controls > Remap (#40): [Controls](#controls) | done |
+| Quality of life (#41), cheats, this game's own entries in `src/` | planned |
 | A `GCN_OVERLAY` CMake option | not done: the overlay is always built into the desktop executable |
 
 Notes from building it:
@@ -38,6 +39,42 @@ Notes from building it:
 
 It is based on gcn-recomp at `9e93f1b` (the commit this repository pins) and on Ship of
 Harkinian's menu, which was read for its ideas only: none of its code is used or copied.
+
+## Controls
+
+Issue #40 added two generic pages, in gcn-recomp `runtime/controls_page.cpp`:
+
+- **Controls > Players** lists players 1 to 4 and what drives each. **Identify** shakes a
+  controller. **Move to** swaps the controllers of two players for this session
+  (`input_ports::swap`). A controller that is unplugged and plugged back in returns to the
+  player it moved to. To fix a controller to a player for good, write `device = ...` in
+  `controls.txt`.
+- **Controls > Remap** shows, for one player, what drives each GameCube control: the
+  controller's buttons in one column, the keys and mouse buttons in the other.
+  **Change** waits for the next press of that player's controller (or of a key or a mouse
+  button) and binds it. Esc, the controller's Back, or 8 seconds without a press cancels
+  it. If another control had that button, the two controls swap. **Clear** leaves a
+  control on nothing. **Default** removes the menu's line. **Reset player N** removes all
+  the menu's lines for that player.
+
+The menu's bindings go in `controls.txt`, in a block between a line that starts
+`# ---- menu: begin` and a line that starts `# ---- menu: end`, one `[port N]` section for
+each player. The game rewrites only that block. A menu line replaces the file's other lines
+for the same control and player, in the same family (controller or keyboard). The bindings
+change live input only, so replays need no new records: the input log keeps the pad that
+results. With no `controls.txt`, the keyboard and controller defaults are exactly as before.
+
+On a PlayStation controller (as SDL reports it) the page uses the names on the buttons
+(Cross, Circle, Square, Triangle, L1, R2, Options) and draws the four face-button shapes.
+An Xbox controller gets A, B, LB, RT, View and Menu; other controllers get positional names
+(bottom button, left shoulder).
+
+The capture uses two overlay hooks: `overlay::set_capture` sends every SDL event to the page
+first, and `overlay::set_gamepad_nav` stops the controller from moving around the menu until
+the captured button is let go.
+
+**Controls > Controller** also has **Rumble**, 0 to 100% (default 100%, the strength the
+port always used).
 
 ## Report a problem
 
