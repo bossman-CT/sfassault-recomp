@@ -2,8 +2,7 @@
 
 **Current state: the whole game is playable on Windows, start to finish.** A full playthrough
 reached the credits on 2026-12-04, with the final-mission crash fixed (#89). The Windows build
-compiles 7,650 recompiled functions from `main.dol` and 21 of the 23 modules (`m7` and `m009`
-wait on #22). Widescreen, 60 or 120 fps (real game updates, no interpolation), any internal
+compiles 7,690 recompiled functions from `main.dol` and all 23 modules. Widescreen, 60 or 120 fps (real game updates, no interpolation), any internal
 resolution, a draw-distance slider, an in-game menu (F1), controllers 1-4 with remapping and
 gyro, and a build-from-your-own-disc script are in. A release ZIP with `Play.bat` gets the
 build tools itself (#34). Widescreen edge culling (#94) and 120 fps in the game's 30 fps
@@ -127,7 +126,6 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 
 ## Known problems
 
-- Modules `m7` and `m009` aren't built, because they share module ID 11 with `m8` (#22).
 - System-font text has almost no space between words with the substitute font (#25). The
   console's font, from an IPL dump (#106), is not tested yet.
 - Replays of a recording that plays on from a route aren't exact (#52).

@@ -116,8 +116,7 @@ problems, and the [issues](../../issues) for what's being worked on.
   PlayStation-style face-button layout and gyro aiming ([Controls](#controls))
 
 **Known problems:** in widescreen, some objects at the far left and right edges are missing
-(#94); two modules (`m7`, `m009`) aren't built yet (#22); system-font text has almost no space
-between words (#25).
+(#94); system-font text has almost no space between words (#25).
 
 **Being worked on:** the widescreen edges (#94), a launcher so you don't need to build from
 source (#34), unlocked frame rates (#12), and input-latency measurements (#66).
