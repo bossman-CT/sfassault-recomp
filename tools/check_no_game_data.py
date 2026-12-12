@@ -54,9 +54,11 @@ RESTRICTED_EXTENSIONS = {
 }
 # Original files a maintainer has checked, which may use a restricted extension.
 ALLOWED_PATHS = {"src/shader_keys.bin", "rom/README.md",
-                 # gcn-recomp's replacement system fonts, made from Droid Sans (Apache-2.0,
-                 # gcn-recomp/fonts/font-licenses.txt), not Nintendo's. The release ZIP has them.
-                 "gcn-recomp/fonts/font_western.bin", "gcn-recomp/fonts/font_japanese.bin"}
+                 # gcn-recomp's replacement system fonts, not Nintendo's. The release ZIP has them.
+                 # Made from Droid Sans (Apache-2.0, gcn-recomp/fonts/font-licenses.txt):
+                 "gcn-recomp/fonts/font_western.bin", "gcn-recomp/fonts/font_japanese.bin",
+                 # made from M PLUS Rounded 1c (SIL OFL 1.1, gcn-recomp/fonts/rounded/font-licenses.txt):
+                 "gcn-recomp/fonts/rounded/font_western.bin", "gcn-recomp/fonts/rounded/font_japanese.bin"}
 # Where game data lives on a developer's machine; nothing from these may be committed.
 BANNED_DIRS = ("rom/", "saves/", "build/", "build-", "orig/", "analysis/out/")
 # Source code may be named after a memory card (gcn-recomp/runtime/hw/memcard.cpp); the

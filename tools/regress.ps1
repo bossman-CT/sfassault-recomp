@@ -61,11 +61,12 @@ foreach ($name in $Route) {
     # SFASSAULT_DRAW_DISTANCE yourself to check another value (docs/dev/draw-distance.md).
     $prevDraw = $env:SFASSAULT_DRAW_DISTANCE
     if (-not $prevDraw) { $env:SFASSAULT_DRAW_DISTANCE = '1' }
-    # The system font is held at the substitute, the font the baselines were made with: with
-    # the player's own IPL dump in saves\ the default is the console's font, and every route
-    # would change (#106). -Set graphics.system_font=console comes later and wins.
+    # The system font is held at the Rounded substitute, the font the baselines were made with
+    # and the one a player without an IPL dump sees: with the player's own dump in saves\ the
+    # default is the console's font, and every route would change (#106, #135). -Set
+    # graphics.system_font=console (or droid_sans_substitute) comes later and wins.
     $gameArgs = @("--replay=saves\routes\$name", '--hidden', '--fast', '--no-input-log', "--scale=$Scale",
-                  "--settings=build\regress\$name\settings.txt", '--set=graphics.system_font=substitute',
+                  "--settings=build\regress\$name\settings.txt", '--set=graphics.system_font=rounded_substitute',
                   "--dump-dir=build\regress\$name", "--dump-every=$Every") + @($Set | Where-Object { $_ } | ForEach-Object { "--set=$_" })
     $err = Join-Path $cur 'stderr.txt'
     $start = Get-Date
