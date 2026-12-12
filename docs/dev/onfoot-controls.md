@@ -137,6 +137,95 @@ acceleration (3.36). Mouse, 10 counts an update: within 10% of 0.08 degrees a co
 over. Mouse slower than the game's slowest turn: about 80% of it, the game's smoothing taking
 part of each push.
 
+## Buttons on foot (#141)
+
+**Controls > On foot > Buttons** (`src/onfoot_buttons.cpp`) picks the controller's buttons
+while the player is on foot with the game's Dual Stick controller setting.
+
+### The game's on-foot actions
+
+With Dual Stick, from the game's Controller Details screen (the table above) and checked in
+versus on Katina Outpost with scripted presses:
+
+| Action | GameCube button | Default controller button (positional layout) |
+|---|---|---|
+| Shoot | R | RT / R2 |
+| Change weapon | A | A / Cross |
+| Jump | Y | Y / Triangle |
+| Barrier | B | X / Square (B / Circle with the modern face-button layout) |
+| Scope on and off | X | B / Circle (X / Square with the modern face-button layout) |
+| Enter a vehicle | Z | RB / R1 |
+| Reset view; with the stick, roll | L | LT / L2 |
+| Change maps | D-pad | D-pad |
+| Pause | Start | Start / Options |
+
+LB / L1 does nothing by default. X with a weapon without a scope (Fox's blaster in versus) does
+nothing that shows.
+
+### The Modern layout
+
+| Action | Modern (Xbox / PlayStation) | Why |
+|---|---|---|
+| Shoot | RT / R2 | The right trigger fires in nearly every current shooter. The same as Original. |
+| Aim (scope while held) | LT / L2 | The left trigger aims in current shooters, held, not toggled. |
+| Change weapon | Y / Triangle | The user's request; the top face button changes weapons in many shooters. |
+| Change weapon | RB / R1 | A second button for it, on a shoulder: the thumb can stay on the right stick, which aims. |
+| Jump | A / Cross | The bottom face button jumps in nearly every action game. |
+| Roll, reset view | B / Circle | The right face button dodges or rolls in most third-person games. Push the stick with it to roll. |
+| Enter a vehicle | X / Square | The left face button is "use" or "interact" in many third-person games. |
+| Barrier | LB / L1 | The left shoulder is the ability or gadget button in many shooters, and is free. |
+| Scope on and off | none | Aim does it while held. A player who wants the toggle can put it on a button. |
+
+The D-pad (change maps) and Start (pause) stay as they are, and so do the sticks: the left
+stick moves, the right stick aims (or turns the camera, with Camera = Free).
+
+### How it works
+
+- `controls.onfoot.buttons`: Original (default) or Modern. One choice for each action,
+  `controls.onfoot.button.<action>` (`shoot`, `aim`, `weapon`, `jump`, `roll`, `barrier`,
+  `scope`, `vehicle`): Layout (the default: the layout's buttons), None, or one of the
+  controller's buttons. A button chosen for an action leaves the action the layout put on it.
+  With the Original layout, an action that is moved starts from the game's own buttons, in the
+  port's face-button layout.
+- The mapping goes to the controller through gcn-recomp's `input_ports::set_gamepad_map`, which
+  is asked at every update, before the pad is built. It is in force only while the player is
+  on foot (`game_mode::of_player`) with Dual Stick, and only with Modern or an action moved.
+  While it is in force, `controls.txt`'s and Controls > Remap's lines that bind a controller
+  button or trigger are left out; the keyboard, the sticks and other devices' lines stay.
+- The pause screen has no mode (game_mode.h), so it keeps the usual buttons: A confirms there
+  with either layout.
+- Aim presses X when its button goes down and again when it comes up (two game frames each,
+  with two frames between). The pilot's byte at +0x1FA, which the game's first-person view
+  reads, was looked at as a scope flag and is not one: the pilot's set-up writes it, and a
+  level module steps it from 0 to 4. So Aim goes by the button alone, and if the game closes
+  the scope while Aim is held (a weapon change, say), letting go opens it again.
+- Nothing here writes to the game. The mapping and Aim's presses change only the pad on its
+  way to the game, so the input log records them: replays are exact, and netplay, which
+  exchanges pads, needs nothing. None of the settings is `AffectsGuest` for that reason.
+- With Original and every action at Layout, nothing is in force and the pad is as before.
+
+### Tests
+
+Scripted from the end of the `vs-katina-dual` route (player 1 Dual Stick, on foot), with
+`GCN_INPUT`'s `G<control>` holding the controller's buttons (no controller connected):
+
+- Modern: Y gave the game A, A gave Y, RT gave R (trigger full), B with the stick gave L, LB
+  gave B, X gave Z, RB gave A. LT held for 80 frames gave X when it went down and again when
+  it came up.
+- Original (no settings): Y gave Y, A gave A, RT gave R, LT gave L, B gave X, X gave B, RB
+  gave Z, and LB nothing: the default mapping.
+- Jump moved to RT on top of Modern: RT gave Y and not R, and A gave nothing.
+- The Modern run's recording replayed with all 101 dumped frames the same (every tenth frame,
+  6100 to 7090) and no parting.
+- `tools/regress.ps1` with the default settings: SAME on title-short, fortuna, katina and
+  vs-katina-dual.
+
+A scripted press shorter than one frontend update (one or two submitted frames late in the
+versus run) can come and go between the pad's reads, so a filter that reads `Raw` may miss
+it; a held button does not.
+
+Not tested: a weapon with a scope (none in the versus route), and a real controller.
+
 ## Testing without the story
 
 Every recording so far is mission 1, which is all Arwing. Versus starts on foot: two
