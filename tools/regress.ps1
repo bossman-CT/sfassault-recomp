@@ -7,10 +7,15 @@ Each route (see route.ps1) is replayed hidden, as fast as the PC allows, and eve
 is saved. Replays are exact, so on an unchanged game the frames match the baseline exactly;
 a frame that changes, or a replay that stops before the route's end (a crash), is reported.
 
-  .\tools\regress.ps1                  # all routes
+  .\tools\regress.ps1                  # the default routes: fortuna, title-short, katina
   .\tools\regress.ps1 -Route fortuna   # some routes
+  .\tools\regress.ps1 -All             # every route in saves\routes
   .\tools\regress.ps1 -Update          # accept the current frames as the new baseline
   .\tools\regress.ps1 -Set audio.quality=enhanced   # with a setting changed, against the same baseline
+
+The default routes cover the title screen, mission 1 in flight (fortuna) and mission 2 on
+foot (katina, issue #133: the frame-rate patches in the modules broke it and no route showed
+it). A default route that isn't saved on this PC is reported MISSING: save it with route.ps1.
 
 The first run of a route, or any run with -Update, records its baseline. Baselines live in
 saves\regress\<route>, the latest frames in build\regress\<route>, and side-by-sides of
@@ -19,6 +24,7 @@ them (saves\ and build\ are ignored by git).
 #>
 param(
     [string[]]$Route,
+    [switch]$All,
     [int]$Every = 120,
     [switch]$Update,
     [int]$Scale = 1,
@@ -28,7 +34,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'route-common.ps1')
 Assert-GameBuilt
-if (-not $Route) { $Route = Get-ChildItem $RoutesDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object Name }
+if ($All) { $Route = Get-ChildItem $RoutesDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object Name }
+elseif (-not $Route) { $Route = 'fortuna', 'title-short', 'katina' }
 if (-not $Route) { throw 'no routes to check: save one first with .\tools\route.ps1 save <name>' }
 
 $results = @()
