@@ -148,6 +148,21 @@ real card is never touched.
    stalls the other. Netplay should send the pause to both and show who paused.
 5. **Two instances on one PC (phase 2's setup).** Every instance sees every controller and the
    keyboard. Each needs to be told which local device is its player's.
+6. **Free camera and free aim on foot (#117, a known requirement).** Online play must support
+   them later. Today `src/free_aim.cpp` makes each player's turns on the local PC: from each port's
+   raw right stick, player 1's mouse, the camera speed and invert settings, and the frame time.
+   The guest gets them through `input_pose()` reads (kinds `freecam1` to `freecam4`), not
+   through the pads. Netplay must meet two needs:
+   - **The turns travel with the input.** Each player's turns for a frame must go to the peer
+     with that player's pad input for the same tick. Both guests then read the same poses.
+     Otherwise the peers desync as soon as a player turns the camera.
+   - **The settings match or travel.** `controls.onfoot.camera` and `controls.onfoot.aim`
+     change the guest. They are guest-affecting settings already, so the handshake sends the
+     host's values. The camera speed, invert and mouse settings change the size of each turn.
+     If the turns travel, these can stay each player's own choice. If not, they must go into
+     the handshake as guest-affecting settings, or be sent per player as part of the input.
+
+   Until then, the free camera stays off on both sides during a session (see "Known limits").
 
 ## Phase 2 design: two instances on one PC over localhost
 
@@ -292,8 +307,8 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   menus moves.
 - **No free camera.** Controls > On foot > Camera = Free (#117) gives its turns to the game as
   poses made from this PC's stick and mouse. Netplay exchanges pads only, so the free camera stays
-  off on both sides during a session (`src/free_aim.cpp`). Phase 3 can send the poses with the
-  pads. A replay of a session's input log made with Camera = Free does not match the session.
+  off on both sides during a session (`src/free_aim.cpp`). Risk 6 in "Risks for later phases"
+  says what online play needs to support it. A replay of a session's input log made with Camera = Free does not match the session.
 - **No window during the handshake.** The host waits for the joiner before it opens its window.
   Phase 4 adds a menu.
 
