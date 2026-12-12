@@ -15,7 +15,8 @@ a frame that changes, or a replay that stops before the route's end (a crash), i
 
 The default routes cover the title screen, mission 1 in flight (fortuna) and mission 2 on
 foot (katina, issue #133: the frame-rate patches in the modules broke it and no route showed
-it). A default route that isn't saved on this PC is reported MISSING: save it with route.ps1.
+it). katina is recorded at the 120 setting, where that breakage showed. A default route
+that isn't saved on this PC is reported MISSING: save it with route.ps1.
 
 The first run of a route, or any run with -Update, records its baseline. Baselines live in
 saves\regress\<route>, the latest frames in build\regress\<route>, and side-by-sides of
