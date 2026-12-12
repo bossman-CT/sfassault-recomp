@@ -99,7 +99,7 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 
 ## Milestone 5: Enhancements, cheats and mods
 
-- [ ] Quality of life: skip logos and intros, skippable cutscenes, faster menus
+- [x] Quality of life: skip logos and intros, skippable cutscenes, faster menus (Game > Quality of life; see `docs/dev/quality-of-life.md`)
 - [ ] Gameplay options: difficulty tweaks, invert-axis choices per vehicle
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
