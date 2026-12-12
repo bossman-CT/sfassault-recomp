@@ -38,6 +38,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/onfoot_modern.cpp
           ${CMAKE_SOURCE_DIR}/src/skip_intro.cpp
           ${CMAKE_SOURCE_DIR}/src/cutscenes.cpp
+          ${CMAKE_SOURCE_DIR}/src/faster_menus.cpp
           ${CMAKE_SOURCE_DIR}/src/exit_to_desktop.cpp
           ${CMAKE_SOURCE_DIR}/src/draw_distance.cpp ${CMAKE_SOURCE_DIR}/src/second_pass.cpp ${CMAKE_SOURCE_DIR}/src/wide_cull.cpp
           ${CMAKE_SOURCE_DIR}/src/bug_report.cpp
