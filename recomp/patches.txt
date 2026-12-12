@@ -10,20 +10,24 @@
 # address. Each stores what src/frame_rate.cpp makes of the value instead: the value
 # divided by the step scale, so twice it at 120 fps and the game's own value at 60. Every
 # reader then follows. A store missed here is caught at the next frame and logged.
+# CAUTION: the REL addresses below (0x818xxxxx) are canonical addresses. The recompiler
+# places the modules in name order (build/main_rels.dol.rels), so adding or removing a
+# module in CMakeLists.txt moves the modules after it. Then move these patches with their
+# modules, and check each one against the instruction in build/gen (issue #133).
 8000E13C { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[13] + (uint32_t)-30252), sfassault_fps_store(c->r[6])); }  # main: 60 at boot
 8003AFEC { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[13] + (uint32_t)-30252), sfassault_fps_store(c->r[0])); }  # main: 30
 80057824 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[13] + (uint32_t)-30252), sfassault_fps_store(c->r[0])); }  # main: 60
 800AB8C4 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[13] + (uint32_t)-30252), sfassault_fps_store(c->r[0])); }  # main: 60 / n
 800C2E90 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[13] + (uint32_t)-30252), sfassault_fps_store(c->r[0])); }  # main: 60
-81810DD4 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[4] + (uint32_t)23284), sfassault_fps_store(c->r[5])); }  # m2.rel, the menus
-81831318 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[3] + (uint32_t)23284), sfassault_fps_store(c->r[0])); }  # m3.rel
-818858C8 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[3] + (uint32_t)23284), sfassault_fps_store(c->r[0])); }  # m5.rel, the briefing: 30
-81888040 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[4] + (uint32_t)23284), sfassault_fps_store(c->r[0])); }  # m6.rel: 30
-818CC9C4 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[6] + (uint32_t)23284), sfassault_fps_store(c->r[7])); }  # m9.rel
+818160F4 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[4] + (uint32_t)23284), sfassault_fps_store(c->r[5])); }  # m2.rel, the menus
+81836638 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[3] + (uint32_t)23284), sfassault_fps_store(c->r[0])); }  # m3.rel
+8188ABE8 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[3] + (uint32_t)23284), sfassault_fps_store(c->r[0])); }  # m5.rel, the briefing: 30
+8188D360 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[4] + (uint32_t)23284), sfassault_fps_store(c->r[0])); }  # m6.rel: 30
+818D1EE4 { uint32_t sfassault_fps_store(uint32_t); ST32((c->r[6] + (uint32_t)23284), sfassault_fps_store(c->r[7])); }  # m9.rel
 818008AC { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[4], sfassault_fps_store(c->r[7])); }  # m0.rel: 30, through r4
-81805F7C { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[6], sfassault_fps_store(c->r[7])); }  # m10.rel, through r6
-818897C0 { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[6], sfassault_fps_store(c->r[7])); }  # m8.rel (module 11): 30 as mission 2 loads, through r6
-818CCCB4 { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[4], sfassault_fps_store(c->r[0])); }  # m9.rel, through r4
+8180B29C { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[6], sfassault_fps_store(c->r[7])); }  # m10.rel, through r6
+8188ECE0 { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[6], sfassault_fps_store(c->r[7])); }  # m8.rel (module 11): 30 as mission 2 loads, through r6
+818D21D4 { uint32_t sfassault_fps_store(uint32_t); ST32(c->r[4], sfassault_fps_store(c->r[0])); }  # m9.rel, through r4
 
 # The game's retrace callback (fn_8000DE20) counts in 60 Hz retraces: a retrace counter
 # (sda-30272), a 16.16 clock (sda-30260, 1092 = 1/60 s), the frame budget the main loop
