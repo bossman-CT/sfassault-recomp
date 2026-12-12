@@ -1,0 +1,4 @@
+# A 2-player versus match on Katina, on foot (from the scripted run in #116).
+# host: player 1 drives the menus; join: player 2 confirms its own profile, character and handicap.
+host: 202:A:5,300:START:8,500:START:5,700:START:8,1000:A:5,1150:A:5,1300:A:7,1500:SD:5,1561:SD:5,1640:A:5,1803:A:5,1953:A:5,2203:A:5,2300:START:8,2403:A:5,2540:SR:7,2603:A:5,2703:A:5,3003:B:5,3103:B:5,3203:B:5,3350:START:5,3500:SD:7,3563:A:5,3750:A:5,3903:A:5,4051:A:5,4203:A:5,4460:A:5,4600:A:5,4750:A:5,4950:START:5
+join: 2/4500:A:5,2/4650:A:5,2/4800:A:5
