@@ -92,7 +92,11 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       with the substitute font as the fallback (#106, Graphics > Text > System font)
 - [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible. FSR 1 is in (#13 phase 1)
 - [ ] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming,
-      rumble, several controllers for versus
+      rumble, several controllers for versus. In: remapping of each player's controller,
+      keyboard and mouse buttons in the menu, with PlayStation names (#40, Controls > Remap);
+      controllers moved between players 1-4 (Controls > Players); rumble strength; gyro on a
+      stick; mouse and gyro aiming on foot. Still to do: mouse aiming in the Arwing and the
+      Landmaster, and a test with four real controllers.
 - [ ] Audio: separate music, effects and voice volume
 - [x] Audio quality: a clean 32-to-48 kHz step, the DSP's own voice filters, and an optional
       Enhanced resampling (Audio > Quality; see `docs/dev/audio.md`)
