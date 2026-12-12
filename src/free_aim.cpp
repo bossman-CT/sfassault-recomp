@@ -1,10 +1,10 @@
 // On foot: a free camera and free aim (issue #117). See docs/dev/free-aim.md for how the game
 // places its camera and turns the pilot, with the addresses.
 //
-// Controls > On foot > Camera = Free: the right stick (and the mouse, where Aiming = Modern
-// captures it) turns the camera around the pilot, apart from where the pilot faces. The left
-// stick then walks relative to the camera, and the pilot turns to face the camera's way while
-// it walks or shoots. Aim = Free (with Camera = Free): the pilot always aims at the point at
+// Controls > On foot > Camera = Free: the right stick and the mouse turn the camera around
+// the pilot, apart from where the pilot faces. The left stick (or the keys bound to it) then
+// walks relative to the camera, and the pilot turns to face the camera's way while it walks or
+// shoots. With the mouse, left button shoots and right button toggles the scope. Aim = Free (with Camera = Free): the pilot always aims at the point at
 // the centre of the screen, so shots go there.
 //
 // Both work with the game's Dual Stick controller setting, where the C-stick aims. They are
@@ -55,12 +55,12 @@ auto& s_aim = settings::choice("controls.onfoot.aim", kPath, "Aim", {"Original",
 auto& s_speed_x = settings::slider("controls.onfoot.camera_speed_x", kPath, "Camera speed, left and right", 1.0f, 0.2f, 3.0f)
                       .format("%.2fx")
                       .help("How fast the right stick turns the camera left and right. 1: 180 degrees a second with "
-                            "the stick all the way over. Also scales the mouse.")
+                            "the stick all the way over.")
                       .enabled_if(camera_free_now, "With Camera set to Free");
 auto& s_speed_y = settings::slider("controls.onfoot.camera_speed_y", kPath, "Camera speed, up and down", 1.0f, 0.2f, 3.0f)
                       .format("%.2fx")
                       .help("How fast the right stick tilts the camera up and down. 1: 120 degrees a second with the "
-                            "stick all the way. Also scales the mouse.")
+                            "stick all the way.")
                       .enabled_if(camera_free_now, "With Camera set to Free");
 auto& s_invert_x = settings::toggle("controls.onfoot.camera_invert_x", kPath, "Invert camera left and right", false)
                        .help("Pushing the right stick right turns the camera left.")
@@ -69,6 +69,23 @@ auto& s_invert_y = settings::toggle("controls.onfoot.camera_invert_y", kPath, "I
                        .help("Pushing the right stick up tilts the camera down, as the game's own Invert Y does for "
                              "aiming.")
                        .enabled_if(camera_free_now, "With Camera set to Free");
+auto& s_mouse = settings::toggle("controls.onfoot.camera_mouse", kPath, "Mouse turns the camera", true)
+                    .help("With Camera set to Free, the mouse turns the camera (player 1). The window holds the "
+                          "cursor while you play on foot; the menu lets it go. Left button shoots, right button "
+                          "toggles the scope, the wheel switches weapons. Move with the keys bound to the control "
+                          "stick (Controls > Remap): the pilot walks relative to the camera.")
+                    .enabled_if(camera_free_now, "With Camera set to Free");
+bool mouse_on() { return camera_free_now() && s_mouse.value(); }
+auto& s_mouse_speed = settings::slider("controls.onfoot.camera_mouse_speed", kPath, "Mouse speed", 0.08f, 0.01f, 0.5f)
+                          .format("%.3f deg")
+                          .help("Degrees the camera turns for each count of mouse movement.")
+                          .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
+auto& s_mouse_invert_x = settings::toggle("controls.onfoot.camera_mouse_invert_x", kPath, "Invert mouse left and right", false)
+                             .help("Moving the mouse right turns the camera left.")
+                             .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
+auto& s_mouse_invert_y = settings::toggle("controls.onfoot.camera_mouse_invert_y", kPath, "Invert mouse up and down", false)
+                             .help("Moving the mouse forward tilts the camera down.")
+                             .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
 
 // The game's angles: a full turn is 65536.
 constexpr double kPi = 3.14159265358979323846;
@@ -149,6 +166,8 @@ namespace {
 struct Host {
     std::chrono::steady_clock::time_point last{};
     bool on = false;
+    bool mouse = false;  // this filter asked for the mouse
+    int wheel = 0;       // updates left to hold A after a wheel notch
 };
 Host g_host[4];
 
@@ -162,6 +181,21 @@ void shape(float x, float y, float& ox, float& oy) {
     oy = y / m * n * n;
 }
 
+// The mouse's buttons as the game's (as Aiming = Modern has them): left shoots (R), right
+// toggles the scope (X), a wheel notch switches weapons (A, held a few updates).
+void mouse_buttons(Host& h, const input_ports::Raw& r, PadState& p) {
+    if (r.mbuttons & 1) {
+        p.buttons |= PAD_R;
+        p.trig_r = 255;
+    }
+    if (r.mbuttons & 4) p.buttons |= PAD_X;
+    if (r.wheel) h.wheel = 3;
+    if (h.wheel > 0) {
+        p.buttons |= PAD_A;
+        h.wheel--;
+    }
+}
+
 void filter(int port, PadState& p) {
     if (port < 0 || port > 3) return;
     Host& h = g_host[port];
@@ -171,35 +205,68 @@ void filter(int port, PadState& p) {
     const float dt = h.on ? std::clamp(std::chrono::duration<float>(now - h.last).count(), 0.0f, 0.1f) : 0.0f;
     h.last = now;
     h.on = on;
-    if (!on) return;
+    // The mouse, on port 1, through input_ports (relative mode while wanted), added to what
+    // other filters want there (Aiming = Modern asks again each update).
+    const bool mouse = on && port == 0 && s_mouse.value();
+    if (mouse || h.mouse) {
+        const unsigned w = input_ports::wanted(port);
+        input_ports::want(port, mouse ? (w | input_ports::WantMouse) : (w & ~(unsigned)input_ports::WantMouse));
+        h.mouse = mouse;
+    }
+    if (!on) {
+        h.wheel = 0;
+        return;
+    }
 
-    // The camera: the right stick, read raw where a controller gives it (the C-stick may be
-    // rebuilt by Aiming = Modern), and the mouse where Modern captures it.
     input_ports::Raw r;
     input_ports::raw(port, r);
+    const bool use_mouse = mouse && r.mouse;
+    if (use_mouse) mouse_buttons(h, r, p);
+
+    // While the game's own camera is in charge (the scope, a cutscene), the C-stick stays the
+    // game's, and the mouse turns it the way the C-stick would.
+    if (!g_live[port].load()) {
+        if (use_mouse && (r.mx || r.my)) {
+            // The game turns (d - 5) / 70 of 3.36 degrees a frame for a deflection d of 14 to 75.
+            auto deflect = [](float deg) {
+                const float d = 5.0f + std::fabs(deg) / 3.36f * 70.0f;
+                const int v = d < 14.0f ? 0 : (int)std::min(d, 75.0f);
+                return deg < 0 ? -v : v;
+            };
+            const float mx = r.mx * s_mouse_speed.get() * (s_mouse_invert_x ? -1.0f : 1.0f);
+            const float my = -r.my * s_mouse_speed.get() * (s_mouse_invert_y ? -1.0f : 1.0f);
+            p.cstick_x = (uint8_t)std::clamp(128 + deflect(mx), 1, 255);
+            p.cstick_y = (uint8_t)std::clamp(128 + deflect(my), 1, 255);
+        }
+        return;
+    }
+
+    // The camera: the right stick, read raw where a controller gives it (the C-stick may be
+    // rebuilt by Aiming = Modern), and the mouse.
     float sx, sy;
     if (r.pad) shape(r.rx, r.ry, sx, sy);
     else shape(((int)p.cstick_x - 128) / 100.0f, ((int)p.cstick_y - 128) / 100.0f, sx, sy);
     float dyaw = -sx * 180.0f * s_speed_x.get() * dt;  // left positive
     float dpitch = sy * 120.0f * s_speed_y.get() * dt;
-    if (r.mouse) {
-        dyaw -= r.mx * 0.1f * s_speed_x.get();
-        dpitch -= r.my * 0.1f * s_speed_y.get();
-    }
     if (s_invert_x) dyaw = -dyaw;
     if (s_invert_y) dpitch = -dpitch;
+    if (use_mouse) {
+        dyaw += -r.mx * s_mouse_speed.get() * (s_mouse_invert_x ? -1.0f : 1.0f);
+        dpitch += -r.my * s_mouse_speed.get() * (s_mouse_invert_y ? -1.0f : 1.0f);
+    }
     // The game does not turn the pilot from the C-stick: the guest does it.
     p.cstick_x = p.cstick_y = 0x80;
 
-    // The left stick, walking relative to the camera: turned by how far the camera's heading
-    // is from the pilot's (the guest closes the gap while the pilot walks).
+    // The left stick (or the keys bound to it), walking relative to the camera: turned by how
+    // far the camera's heading is from the pilot's (the guest closes the gap while it walks).
     const int lx = (int)p.stick_x - 128, ly = (int)p.stick_y - 128;
     const bool walking = lx * lx + ly * ly > 25 * 25;
-    if (g_live[port].load() && (lx || ly)) {
+    if (lx || ly) {
         const uint32_t pilot = peek(kPlayers + kPlayerStride * port);
         if (is_object(pilot)) {
             const double d = wrap((int64_t)g_heading[port].load() - peek16(pilot + kPilotYaw)) * kUnit;
-            const double m = std::hypot((double)lx, (double)ly), a = std::atan2((double)lx, (double)ly) - d;
+            // Keys give the corners of the square (100, 100); keep the stick's reach.
+            const double m = std::min(std::hypot((double)lx, (double)ly), 127.0), a = std::atan2((double)lx, (double)ly) - d;
             p.stick_x = (uint8_t)std::clamp((int)std::lround(128 + m * std::sin(a)), 1, 255);
             p.stick_y = (uint8_t)std::clamp((int)std::lround(128 + m * std::cos(a)), 1, 255);
         }

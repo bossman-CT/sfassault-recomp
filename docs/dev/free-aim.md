@@ -2,9 +2,11 @@
 
 Issue #117. The port adds two options for the on-foot parts, in Controls > On foot:
 
-- **Camera = Free**: the right stick (and the mouse, where Aiming = Modern captures it) turns
-  the camera around the pilot, apart from where the pilot faces. The left stick walks relative
-  to the camera. The pilot turns to the camera's way while it walks or shoots.
+- **Camera = Free**: the right stick or the mouse turns the camera around the pilot, apart
+  from where the pilot faces. The left stick (or the keys bound to it, such as WASD through
+  Controls > Remap) walks relative to the camera. The pilot turns to the camera's way while it
+  walks or shoots. With the mouse, left button shoots, right button toggles the scope and the
+  wheel switches weapons, as with Aiming = Modern.
 - **Aim = Free** (needs Camera = Free): the pilot always aims at the point at the centre of
   the screen, so shots go where the camera points.
 
@@ -18,10 +20,14 @@ and picks a shot direction, measured on USA `GF7E01`, and how the options work.
 |---|---|---|---|
 | `controls.onfoot.camera` | Original, Free | Original | Free: the right stick orbits the camera |
 | `controls.onfoot.aim` | Original, Free | Original | Free: the pilot aims at the screen centre (with Camera = Free) |
-| `controls.onfoot.camera_speed_x` | 0.2 to 3.0 | 1.0 | 1.0: 180 degrees a second with the stick fully over; also scales the mouse |
+| `controls.onfoot.camera_speed_x` | 0.2 to 3.0 | 1.0 | 1.0: 180 degrees a second with the stick fully over |
 | `controls.onfoot.camera_speed_y` | 0.2 to 3.0 | 1.0 | 1.0: 120 degrees a second |
 | `controls.onfoot.camera_invert_x` | on, off | off | Stick right turns the camera left |
 | `controls.onfoot.camera_invert_y` | on, off | off | Stick up tilts the camera down |
+| `controls.onfoot.camera_mouse` | on, off | on | The mouse turns the camera (player 1), and its buttons shoot and scope |
+| `controls.onfoot.camera_mouse_speed` | 0.01 to 0.5 | 0.08 | Degrees for each count of mouse movement |
+| `controls.onfoot.camera_mouse_invert_x` | on, off | off | Mouse right turns the camera left |
+| `controls.onfoot.camera_mouse_invert_y` | on, off | off | Mouse forward tilts the camera down |
 
 Camera and Aim are `AffectsGuest` settings: they are latched per guest frame, logged in the
 input log and applied by replays. The speeds and inverts only change what the host's filter
@@ -142,14 +148,25 @@ foot with Dual Stick:
 
 1. It reads the right stick raw (`input_ports::raw`), so it does not depend on what other
    filters did to the C-stick. A radial dead zone of 0.12 and a square curve shape it.
-2. It turns the stick into degrees for this host frame (speed × time since the last frame),
-   adds the mouse when Aiming = Modern captures it, and applies the inverts.
-3. It hands the turn to `free_aim::add_turn()`, which saves it up for the next game update.
-   Mouse and gyro aiming (#40) can call `add_turn()` too.
-4. It centres the C-stick, so the game does not turn the pilot itself.
-5. It turns the left stick by the angle between the camera's heading and the pilot's yaw,
-   so the pilot walks relative to the camera. The input log records the turned stick.
-6. It marks "align" while the left stick is pushed or R is held.
+2. It turns the stick into degrees for this host frame (speed × time since the last frame)
+   and applies the stick's inverts.
+3. On port 1, with the mouse on, it asks `input_ports` for the mouse (`want(WantMouse)`,
+   added to what other filters want), as Aiming = Modern does. The window then holds the
+   cursor in relative mode; the menu lets it go. It adds the mouse's movement (mouse speed ×
+   counts, with the mouse's inverts). Left button gives R and the full trigger, right button
+   X, a wheel notch A for three updates.
+4. It hands the turn to `free_aim::add_turn()`, which saves it up for the next game update.
+   Gyro aiming can call `add_turn()` too.
+5. It centres the C-stick, so the game does not turn the pilot itself.
+6. It turns the left stick by the angle between the camera's heading and the pilot's yaw,
+   so the pilot walks relative to the camera. Keys bound to the stick reach the filter as the
+   stick, so they walk relative to the camera too; a diagonal is kept within the stick's
+   reach. The input log records the turned stick.
+7. It marks "align" while the left stick is pushed or R is held.
+
+While the game's own camera is in charge (the scope, a cutscene), the filter leaves the
+C-stick to the game, and the mouse turns the C-stick instead: a deflection that gives the
+mouse's degrees for that frame on the game's curve (docs/dev/onfoot-controls.md).
 
 ### On the guest: the camera task's update
 
@@ -194,7 +211,9 @@ small, and the game's framing stays.
 - **Dual Stick only**, as above. The game's Invert Y and Controls > Aiming flips apply to the
   C-stick, which Free takes away; the camera has its own inverts.
 - **Gyro** is not read yet. Aiming = Modern's gyro feeds the C-stick, which Free centres;
-  #40 can feed it through `add_turn()`.
+  a later change can feed it through `add_turn()`.
+- **The scope with the mouse** was not tested: the versus route's pilot has no scope weapon.
+- The mouse is player 1's only, as `input_ports` gives it.
 - The turn's size follows host time, so it does not change with the frame rate (60 or 120).
 
 ## Tests
@@ -203,10 +222,16 @@ small, and the game's framing stays.
   turn, tilt, walk forward and sideways, shoot, at 60 and 120 frames a second; Aim = Free;
   the recording of that run replays exactly.
 - Story mission 2 on foot (a cut of a recording): the same controller, turn, walk and shoot.
-- 16:9: the options change the camera, not the projection; versus is split screen, and the
-  frame dumps look the same as at 4:3 apart from the width.
-- `tools\regress.ps1` with both options Original: SAME against baselines made from the same
-  build without the two patches.
+- Mouse and keyboard, in versus with `GCN_INPUT` and a `--controls=` file that binds WASD to
+  the stick: `MX10` turns the camera right (about 0.8 degrees an update), `MY-10` tilts it up,
+  `KW` walks along the camera's heading, `KD` strafes right of it, `MBL` shoots (the pilot
+  turns to the camera and its shot state changes). The recording of that run, with Aim = Free,
+  replays with the same guest state at every sampled frame. `MBL`, `MBR` and `K<key>` are
+  scripted presses added to gcn-recomp for this (its `docs/diagnostics.md`).
+- 16:9: the options change the camera, not the projection. Versus is split screen, and its
+  frame dumps stayed 4:3, so this showed nothing new there.
+- `tools\regress.ps1` with both options Original: SAME on all six routes, against baselines
+  made from the same tree without the two patches and without the gcn-recomp change.
 
 ### The developer's probe
 
