@@ -6,8 +6,9 @@ compiles 7,650 recompiled functions from `main.dol` and 21 of the 23 modules (`m
 wait on #22). Widescreen, 60 or 120 fps (real game updates, no interpolation), any internal
 resolution, a draw-distance slider, an in-game menu (F1), controllers 1-4 with remapping and
 gyro, and a build-from-your-own-disc script are in. A release ZIP with `Play.bat` gets the
-build tools itself (#34). Next: widescreen edge culling (#94), 120 fps in the game's 30 fps
-scenes (#12), Linux and macOS, and versus mode.
+build tools itself (#34). Widescreen edge culling (#94) and 120 fps in the game's 30 fps
+scenes (#12) are in. Local versus runs at 2, 3 and 4 players, in split screen at 4:3 and
+16:9 (#116). Next: Linux and macOS, and the versus checks still open (#122, #123).
 
 ## Reference disc
 
@@ -60,8 +61,15 @@ Everything the recompiler needs to know about the game's executable.
 ## Milestone 3: Full game
 
 - [x] Every story mission completable (full playthrough, 2026-12-04)
-- [ ] Versus multiplayer, including 4-player split screen
-- [ ] Unlockables work: medals, versus content and bonus extras
+- [ ] Versus multiplayer, including 4-player split screen. Matches at 2, 3 and 4 players run,
+      on foot and in Arwings, at 4:3 and 16:9 and at 60 and 120 fps, with the HUD and the
+      pause menu right (#116, scripted input for ports 2-4). 16:9 now widens each player's
+      view. Still to check: a match to its end, team battles, the Landmaster, the other
+      rules, and real controllers on ports 2-4 (#122)
+- [ ] Unlockables work: medals, versus content and bonus extras. A card with story progress
+      shows its medals and badges, the Story, Mission and Survival modes, 12 versus stages
+      (a fresh card has 6), 3 rules and 4 characters, and keeps Xevious locked without the
+      silver badges (#116). Still to check: earning a medal or an unlock in play (#123)
 - [ ] Builds and runs on Linux and macOS
 - [x] Build from your own disc with one script: `build.bat` checks the tools and the disc,
       then builds (#34)
@@ -84,8 +92,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] Widescreen: projection, HUD placement and culling (`--aspect=16:9`, or Graphics >
       Aspect ratio in the menu; see `docs/dev/widescreen.md`)
 - [ ] High and unlocked frame rates (#12): 120 fps is in, with real game updates (Graphics >
-      Display > Frame rate). The game's 30 fps scenes run at 60 there for now; bringing them to
-      120 is in progress. Unlocked and other refresh rates are still to do.
+      Display > Frame rate). The game's 30 fps scenes run at 120 too, at four game updates
+      a frame (#12). Unlocked and other refresh rates are still to do.
 - [x] Draw distance: Original, then 2x to 8x, with the game's timing unchanged (#76,
       `docs/dev/draw-distance.md`)
 - [x] System font: the console's own font, from the player's own IPL dump in `saves\IPL.bin`,
@@ -124,8 +132,4 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - Modules `m7` and `m009` aren't built, because they share module ID 11 with `m8` (#22).
 - System-font text has almost no space between words with the substitute font (#25). The
   console's font, from an IPL dump (#106), is not tested yet.
-- In widescreen, some objects at the far left and right edges are missing, because the game
-  culls them to the 4:3 view (#94, fix in progress).
-- At 120 fps, on-foot movement starts a little slowly and the game's 30 fps scenes run at 60
-  (#12, fix in progress).
 - Replays of a recording that plays on from a route aren't exact (#52).

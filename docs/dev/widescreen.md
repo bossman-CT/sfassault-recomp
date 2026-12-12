@@ -20,8 +20,22 @@ is specific to this game.
 | Movies (the opening, mission intros) | 4:3 | drawn as 2D pictures |
 | Mission briefing | 16:9 | the briefing's 3D window spans the frame. The window's frame and borders span it too, and are stretched with it (see below) |
 | Missions, including the pause menu over them | 16:9 | |
+| Versus matches, split screen at 2, 3 and 4 players | 16:9 | each player's view is widened on its own (below) |
 
 A game that switches between a 2D screen and a 3D one switches between 4:3 and 16:9 with it.
+
+## Split screen (versus)
+
+In versus each player's view is a viewport from one side of the frame to its middle: the left
+or right half at 2 players, a quarter at 3 and 4. gcn-recomp's scene test looks for a viewport
+almost as wide as the frame, so it found no scene, and a split-screen match was shown 4:3 at
+16:9, after a 16:9 flyover (#116). `src/widescreen.cpp` turns on gcn-recomp's split views
+(`gx::render_set_wide_split_views`): each view keeps its place and shows a wider scene, and
+the HUD in it is placed by the view's halves, as the mission HUD is by the frame's. The health
+and bomb gauges in a view's outer half move out to the wide frame's side, the radar in its
+inner half stays by the middle, and the reticle and the player labels stay on the scene. The
+culling hook (below) narrows every camera's projection by the same factor, so it widens each
+view's culling too.
 
 ## HUD placement
 
