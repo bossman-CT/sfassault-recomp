@@ -110,6 +110,22 @@ exactly those joints for an object only it marked, and the whole object, to the 
 edges, for one draw distance marked (`marks()`), since the game drew that one not at all or
 faded.
 
+## What it costs
+
+Measured on mission 2 on foot at the 120 setting, draw distance 2 (issue #142), with the
+Windows profiler (`GCN_PROFILE`, gcn-recomp `docs/diagnostics.md`) on an unpaced replay:
+
+- The guest thread sets the pace. It is busy about 90% of the time; the renderer and the GL
+  driver are mostly idle, and the internal scale makes no difference.
+- The second pass is about a third of the guest thread's time. Almost all of it is the
+  game's own model drawing code, run again for about 55 objects a frame. Callbacks that
+  draw nothing are 2.5% of the pass.
+- Each journal costs about 0.2 ms to make RAM read-only and writable again, and the pass
+  opens two a frame (the pass and the second flush).
+- The game's PE token interrupt reads the token once a frame. At that moment the front end
+  is about 450 KB behind and the guest waits about 0.6 ms for it.
+- Draw distance Original takes about 30% off the host time of a heavy stretch.
+
 ## Checking it
 
 - `SFASSAULT_SECOND_PASS_LOG=1` prints, every 600 frames, the least free room in the buffer and
