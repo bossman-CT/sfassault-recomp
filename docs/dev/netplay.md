@@ -163,6 +163,15 @@ real card is never touched.
      the handshake as guest-affecting settings, or be sent per player as part of the input.
 
    Until then, the free camera stays off on both sides during a session (see "Known limits").
+7. **The firewall (phase 3).** Play between two PCs needs a socket open to the network, and the
+   OS firewall then asks the user to allow the program. Phase 3 must do this on purpose and with
+   the user's knowledge: say before the first online session that Windows will ask, and why,
+   and never open the socket for a session on one PC. Phase 2 binds to 127.0.0.1 for this
+   reason (`--netplay-bind`).
+8. **The host's settings text (phase 3).** Over the internet the host can be anyone. The joiner
+   must keep taking only its own `AffectsGuest` keys from WELCOME, clamped to their ranges, as
+   `apply_logged` in the fork's `runtime/settings.cpp` does today. Any new field that the host
+   sends needs the same limit on the joiner's side.
 
 ## Phase 2 design: two instances on one PC over localhost
 
@@ -274,7 +283,16 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   `docs/status.md`).
 - **Settings.** The host sends the values of its `AffectsGuest` settings (frame rate, draw
   distance, skip intro, skip cutscenes). The joiner's guest starts from them. Neither guest
-  takes a change during the session, because the other guest would not take it.
+  takes a change during the session, because the other guest would not take it. The joiner
+  takes only keys that its own build marks `AffectsGuest`, each clamped to that setting's range
+  (`apply_logged` in the fork's `runtime/settings.cpp`). Other keys in the host's text are
+  skipped, so a host cannot change the joiner's other settings.
+- **Loopback only.** Both sides bind their UDP socket to 127.0.0.1. A socket bound to every
+  address makes Windows Firewall show a "Windows Security Alert" window for each new exe path.
+  `--netplay-bind=0.0.0.0` asks for the network on purpose; a joiner given an address that is
+  not on this PC stops with a message without it. `tools\netplay.ps1` uses loopback only, so a
+  test never makes the firewall ask. The delay the joiner takes from the host is clamped to 1
+  to 30 ticks, as `--netplay-delay` is.
 - **Game checks.** `netplay::add_check(name, fn)` adds a value that both sides must share. This
   game adds the aspect ratio (#115: the wide culling and the second pass run guest code for a
   wide picture) and the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
@@ -352,6 +370,10 @@ at every frame (`state_hash_diff.py`).
   `tools\regress.ps1` is still SAME. A 6,000-frame `vs-katina` session is in sync (100 checks),
   and so is a 9,000-frame one with the host at Camera = Free (150 checks; both sides latch Free,
   and the free camera stays off).
+- **Loopback bind.** On fork 9ab7d49 a 6,000-frame `vs-katina` session from two new exe paths
+  is in sync (100 checks), and Windows makes no new firewall rule for them
+  (`Get-NetFirewallApplicationFilter`). A joiner given 192.0.2.1 stops at once with the message.
+  `tools\regress.ps1` is still SAME.
 
 ### Speed in real time
 
