@@ -98,7 +98,7 @@ boot together and see the same world from the first instruction.
 | RTC | The calendar the game reads; it may seed randomness | The host's start time in the handshake, given to `rtc_set_base()` before boot, as a replay does with its log's `# epoch` |
 | Pads plugged in | The game reads which ports have a controller | Set by the session (one channel per player), not by each PC's USB devices. A replay already ignores live pads completely |
 | Guest-affecting settings | Settings flagged `AffectsGuest` and the `GCN_*` variables that change the guest: `GCN_VI_RATE`, `GCN_CPU_SCALE`, `GCN_CATCHUP`, `GCN_CLOCK=host` (never allowed), step scaling | The host's values in the handshake, applied on both sides. This game has no `AffectsGuest` settings yet. Its 120 fps work (#12) would add some |
-| System fonts | `OSInitFont` reads them into RAM | They come from the fork's `fonts/`, so the same build ID covers them. A missing font dir (a run from another working directory) changes RAM, so the handshake should include their hash |
+| System fonts | `OSInitFont` reads them into RAM | They come from a player's IPL dump or one of the fork's two substitutes (`fonts/rounded/`, `fonts/`), by the System font setting. The handshake compares a hash of them (`exi_font_digest()`) and stops with a message that names the setting when they differ (#135) |
 | SRAM | Language, sound mode | A constant in the runtime (`hw/exi.cpp`), so it's the same for everyone |
 
 ### Unlock state
