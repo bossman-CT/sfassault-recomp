@@ -75,6 +75,8 @@ Everything the recompiler needs to know about the game's executable.
 - [x] A release ZIP whose launcher fetches the tools itself, so players install nothing by
       hand (#34)
 - [x] `Play.bat` offers to install a newer release, after a yes (#110)
+- [x] The game shows "Update available" and Help > Update > Update now, which asks first;
+      this also covers Steam, which starts the game without `Play.bat` (#129)
 
 ## Milestone 4: Enhancement menu and core options
 
