@@ -101,6 +101,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 
 - [ ] Quality of life: skip logos and intros, skippable cutscenes, faster menus
 - [ ] Gameplay options: difficulty tweaks, invert-axis choices per vehicle
+- [x] On foot: free camera (the right stick orbits the camera) and free aim (shots go to the
+      screen centre), off by default, with Dual Stick (#117, [free-aim.md](dev/free-aim.md))
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu

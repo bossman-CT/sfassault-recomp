@@ -520,6 +520,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Mouse and gyro | Mouse to stick or C-stick, sensitivity, smoothing; gyro (SDL's controller sensors) the same | up (mechanism) | M4 |
 | Aiming | Mouse and gyro aiming per mode (Arwing, Landmaster, on foot); invert Y per vehicle | here | M4, M5 (gameplay) |
 | Input display | Show the pad on screen | up | candidate |
+| On foot: camera and aim | Camera: Original or Free (the right stick orbits the camera; `controls.onfoot.camera`); Aim: Original or Free (shots go to the screen centre; `controls.onfoot.aim`); camera speed and invert per axis. Done (docs/dev/free-aim.md) | here | M5 #117 |
 
 ### Audio
 
