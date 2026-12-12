@@ -3,20 +3,18 @@
 The plan is delay-based lockstep, the way Dolphin's netplay works. Each player runs the game, only
 controller inputs cross the network, and every PC computes the same match. That only works if two
 instances fed the same inputs stay identical. Phase 1 checks this on one PC. This file has the
-results, what has to match at the start, the risks, and a design for phase 2.
+results, what has to match at the start, the risks, the design for phase 2, and what phase 2
+built and how it tested.
 
-## Where phase 1 stands (paused 2026-11-15)
+## Where it stands (2026-12-11)
 
-Done: the state-hash tool, and the same-settings, scale and aspect results below.
-
-Left:
-
-- **The regression check isn't done.** `tools\regress.ps1 -Route fortuna,title-short -Every 600`
-  hasn't been run against this pin with the hash off. A fresh baseline from main's pin
-  (2474ece) was being recorded when work paused. The pin also brings in fork commit 0033216
-  (VI rate, replay by virtual time, input log v6) from the 120 fps work (#12, PR #46), so the
-  check covers that commit too.
-- **No versus route yet** (see "What the test does not cover").
+- **Phase 1 is done.** Two instances fed the same inputs stay identical (below). The regression
+  check that was left is done too: `tools\regress.ps1 -Route fortuna,title-short -Every 600` is
+  SAME against main's pin with netplay off. The versus check is phase 2's test.
+- **Phase 2 is done.** Two instances on one PC play versus matches in lockstep over localhost,
+  with no desync, also under simulated packet loss and lag. See "Phase 2: what was built" and
+  "Phase 2 results" at the end.
+- **Phases 3 and 4** (internet with NAT and room codes, a menu) are still to do.
 
 ## Phase 1 result: two instances stay identical
 
@@ -219,3 +217,136 @@ reproduced, bisected with `tools\determinism.ps1` and fixed offline.
 2. Run one instance at `--scale=4` and the other at `--scale=1`, so they run at different speeds
    and the wait path gets used.
 3. Run with `GCN_NETPLAY_LAG` and `GCN_NETPLAY_DROP`, and confirm the hashes still match.
+
+## Phase 2: what was built (2026-12-11)
+
+Two instances on one PC play a versus match in lockstep over localhost. The generic parts are in
+the fork (`runtime/netplay.h` and `.cpp`, and "Netplay" in its `docs/diagnostics.md`). The
+game-specific checks are in `src/netplay_checks.cpp`. `tools\netplay.ps1` runs a session with
+two hidden instances and compares the results.
+
+### How to start a session
+
+```powershell
+build\sfassault.exe --netplay-host=7000 --netplay-pad=1
+build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
+```
+
+- The host is player 1 and the joiner is player 2.
+- `--netplay-pad=<n>` is the local controller port that the instance sends. On one PC with two
+  controllers, the host uses port 1 and the joiner uses port 2. Each instance ignores the other
+  ports, the keyboard included when it is not on its own port.
+- `--netplay-delay=<ticks>` on the host sets the input delay. The default is 2 ticks (16.7 ms).
+  On one PC, 1 tick is enough.
+- The host starts first and waits up to 120 s for the joiner.
+
+### Changes from the design
+
+- **Build check.** The handshake compares a digest of the executable file, not a build ID made
+  by CMake. On one PC both instances run the same file, so this is exact. Phase 3 needs the
+  CMake build ID, because two players build from their own discs with their own compilers.
+- **Disc check.** The handshake compares a 64-bit digest of the whole image file, not the SHA-1.
+  The digest is kept in `saves\netplay\disc.txt` by path, size and time, so only the first
+  session reads the whole image. Both players need the same format (.iso or .ciso).
+- **Font check.** After the boot loader, both sides compare a hash of guest memory and a digest
+  of the system fonts (`check_boot`). This also covers anything else that the loader reads.
+- **Unlock state.** Option 1: the host sends its memory card (512 KB, in 1 KB chunks with
+  acknowledgements). Both sides play on a scratch copy, `saves\netplay\memcard_p1.raw` and
+  `memcard_p2.raw`. Saves that the game makes during a session are thrown away. The host opens
+  its scratch copy once before it sends it, so that a card that needs a fix (a zero serial) or
+  a card that does not exist yet (formatted) is the same on both sides. Option 2 (a fresh card
+  and unlock flags set by a hook) waits for the flags' addresses (the cheat item in
+  `docs/status.md`).
+- **Settings.** The host sends the values of its `AffectsGuest` settings (frame rate, draw
+  distance, skip intro, skip cutscenes). The joiner's guest starts from them. Neither guest
+  takes a change during the session, because the other guest would not take it.
+- **Game checks.** `netplay::add_check(name, fn)` adds a value that both sides must share. This
+  game adds the aspect ratio (#115: the wide culling and the second pass run guest code for a
+  wide picture) and the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
+  and `SFASSAULT_FPS_MULT`. The fork adds `GCN_CPU_SCALE`, `GCN_VI_RATE` and `GCN_FONT_DIR`.
+  The checks run in the handshake, and their digest goes with every state hash. A change during
+  a match (a new aspect ratio from the F1 menu) stops the match with a message.
+- **Re-anchoring.** The pacer re-anchors only after a wait of more than 50 ms. After a shorter
+  wait, the pacer runs the guest without sleep until it is level with the host's clock again.
+  The guest cannot see this, and the match keeps real time. A re-anchor after every short wait
+  would make the match slower than real time.
+- **Desync report.** On a desync, both sides stop with the frame and the 1 MB blocks that differ.
+  They do not write a RAM dump, because the frame is already past when the hashes arrive. Each
+  side's input log replays the match exactly, so `GCN_RAM_DUMP_AT=<frame>` on a replay gives the
+  bytes. `GCN_NETPLAY_DESYNC_AT=<frame>` changes one byte of RAM on one side, to test this path.
+- **Stopping.** `GCN_EXIT_AT_FRAME=<n>` stops an instance cleanly at the end of frame n. When one
+  side leaves, it tells the other, which stops too. Exit codes: 0 normal, 3 desync, 4 no packet
+  from the other side for 20 s, 5 refused by the host.
+- **Input logs.** The default folders are `saves\inputs\<stamp>-p1` and `-p2`, because two
+  instances on one PC start in the same second. The logs are identical except for the comment
+  lines.
+
+### Known limits
+
+- **Pausing.** The F1 menu pauses only the local guest. The other instance then waits and
+  prints `waiting for the other player` every 2 s. After 20 s without packets it stops. The
+  network thread keeps sending while a guest is paused, so a pause alone does not trigger this.
+- **Scripted input lands within one frame.** The frontend applies `GCN_INPUT` by the submitted
+  frame on the main thread, so a press can land one frame late. The press is then sent like any
+  other input, so both sides still see the same frame. Only the script's timing against the
+  menus moves.
+- **No window during the handshake.** The host waits for the joiner before it opens its window.
+  Phase 4 adds a menu.
+
+## Phase 2 results
+
+Each run is `tools\netplay.ps1` with two hidden instances on one PC (Windows 11, 2026-12-11).
+The host drives the menus and both players move and fire through each match by `GCN_INPUT`.
+"Checks" is the number of state hashes (every 60 frames) that the two instances compared during
+the session. In every run, the two input logs are identical and the two state-hash logs are SAME
+at every frame (`state_hash_diff.py`).
+
+| Run | Script, frames | Network | Checks | Result |
+|---|---|---|---|---|
+| Three stages, unpaced | `vs-three-stages`, 71,600 | localhost, delay 2 | 1193 | in sync |
+| Three stages, unpaced, bad network | `vs-three-stages`, 71,600 | 10% loss each way, 30-50 ms lag, delay 4 | 1193 | in sync |
+| Three stages, real time, bad network | `vs-three-stages`, 71,600 | 10% loss each way, 30-50 ms lag, delay 4 | 1193 | in sync, 22.1 min |
+| Three stages, real time | `vs-three-stages`, 68,280 (stopped by the script's 35-minute limit, in match 3) | localhost, delay 2 | 1138 | in sync to the stop |
+| One match, real time, joiner at `--scale=4` | `vs-katina`, 9,000 | localhost, delay 2 | 149 | in sync |
+| Host at 120 fps, joiner at its default | `vs-katina`, 9,000 | localhost, delay 2 | 150 | in sync, joiner at 120 |
+| Long idle match | `vs-katina`, 30,000 | localhost, delay 2 | 500 | in sync |
+| Desync test (`-DesyncAt 600`) | `vs-katina` | localhost | 9, then the desync | both stop, code 3 |
+
+- **The matches.** `vs-three-stages` sets the rules to a 5-minute time battle, then plays Katina
+  Outpost on foot, Outer Sargasso Hideout in Arwings, and the next Arwing stage. Each match runs
+  to its results screen, both players press START, and the end menu's Select Stage leads to the
+  next stage. Frame dumps from the host showed each step.
+- **Loss and lag.** In the unpaced bad-network run each side dropped about 71,000 of 710,000
+  packets and waited for the other about 150,000 times, 71 ms at most. In the real-time run
+  each side dropped about 42,000 of 422,000 packets and waited about 98,000 times, 0.6 s at most.
+  Nothing went out of sync.
+- **Desync test.** The joiner changed one byte at 0x80C00000 at frame 600. Both stopped at the
+  next check with `desync at frame 600` and the block `RAM 80C00000-80CFFFFF`.
+- **Replays.** The host's and the joiner's input logs of the 120 fps run each replay the session
+  exactly: the replays' state-hash logs are SAME as the session's at all 150 frames.
+- **Refusal.** A joiner at 16:9 against a host at 4:3 gets exit code 5 and `the host refused: a
+  setting both players must share differs: the host has aspect ratio=1.3333, the joiner aspect
+  ratio=1.7778`.
+- **Netplay off.** `tools\regress.ps1 -Route fortuna,title-short -Every 600` is SAME against a
+  baseline from main (b2fcaaf, fork 33e8b1b).
+- **After the rebase.** The runs above used main b2fcaaf. On main 64640cf with fork 99de18f,
+  `tools\regress.ps1` is still SAME, and a 6,000-frame `vs-katina` session is in sync (100 checks).
+
+### Speed in real time
+
+The real-time bad-network run took 22.1 minutes for 19.9 minutes of game (71,600 frames), so it
+kept about 90% of real time. The real-time run on a clean network stopped at its 35-minute
+limit at frame 68,280, about half of real time, because other test instances ran at the same
+time. The lockstep itself costs nothing measurable. In 90 s from start, with the same script:
+
+| Run | Frame reached |
+|---|---|
+| One instance, catch-up on (normal play) | 4800 |
+| One instance, `GCN_CATCHUP=0` | 3900 |
+| Netplay session, both instances | 3900 |
+
+Hidden test instances at Idle priority do not always keep real time on this PC. Normal play hides
+this with the clock's catch-up jumps; netplay turns them off, as the design says, so the game
+slows down instead. A netplay session runs as fast as one instance without catch-up. A PC that
+keeps real time in normal play without catch-up jumps also keeps it in netplay. Phase 3 can
+share the jumps between peers (risk 1) if slow PCs need it.
