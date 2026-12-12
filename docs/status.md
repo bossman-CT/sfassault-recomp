@@ -99,6 +99,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       `docs/dev/draw-distance.md`)
 - [x] System font: the console's own font, from the player's own IPL dump in `saves\IPL.bin`,
       with the substitute font as the fallback (#106, Graphics > Text > System font)
+- [x] A closer substitute system font, made from M PLUS Rounded 1c (Dolphin PR 14929), as the
+      fallback; the Droid Sans substitute stays selectable (#135)
 - [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible. FSR 1 is in (#13 phase 1)
 - [ ] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming,
       rumble, several controllers for versus
@@ -134,6 +136,6 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 
 ## Known problems
 
-- System-font text has almost no space between words with the substitute font (#25). The
+- System-font text has almost no space between words with the Droid Sans substitute (#25). The
   console's font, from an IPL dump (#106), is not tested yet.
 - Replays of a recording that plays on from a route aren't exact (#52).

@@ -123,7 +123,7 @@ problems, and the [issues](../../issues) for what's being worked on.
   PlayStation-style face-button layout and gyro aiming ([Controls](#controls))
 
 **Known problems:** in widescreen, some objects at the far left and right edges are missing
-(#94); system-font text has almost no space between words (#25).
+(#94); with the Droid Sans substitute font, system-font text has almost no space between words (#25).
 
 **Being worked on:** the widescreen edges (#94), a launcher so you don't need to build from
 source (#34), unlocked frame rates (#12), and input-latency measurements (#66).
@@ -227,16 +227,22 @@ closed, the game reads the DS4 directly, gyro included.
 ## System font
 
 Most of the game's menu and dialogue text uses a font that the GameCube keeps in its IPL
-(BIOS) ROM. This project cannot include that font, so it uses a free substitute (Droid
-Sans), which looks narrower. To use the real font:
+(BIOS) ROM. This project cannot include that font, so it uses a free substitute: Rounded,
+made from M PLUS Rounded 1c, which is close to the console's font. To use the real font:
 
 1. Dump the IPL from your own GameCube.
 2. Copy the dump to `saves\IPL.bin` in the project folder.
 3. Start the game. **Graphics > Text** in the menu (F1) shows which font is in use.
 
-The game uses the dump only if it is a known good dump. If not, it uses the substitute
-and the menu says why. To use the substitute with a dump present, set **System font** to
-**Substitute**. Never share your dump or the font in it.
+The game uses the dump only if it is a known good dump. If not, it uses the Rounded
+substitute and the menu says why. **System font** has three choices:
+
+- **Console** (default): your dump, else the Rounded substitute.
+- **Rounded substitute**: always the Rounded font.
+- **Droid Sans substitute**: the older substitute (Droid Sans), which looks narrower.
+
+Never share your dump or the font in it. The substitute fonts are free fonts made with
+Dolphin's gc-font-tool; their licences are in `gcn-recomp\fonts\`.
 
 ## Testing and feedback
 
@@ -280,6 +286,10 @@ lists the bigger pieces we'd most like help with.
 - [xSNAIRZx/star-fox-assault-recomp](https://github.com/xSNAIRZx/star-fox-assault-recomp):
   the relocatable-module symbols in `analysis/rels/` (MIT, see
   [analysis/rels/LICENSE](analysis/rels/LICENSE))
+- The substitute system fonts, made with [Dolphin](https://github.com/dolphin-emu/dolphin)'s
+  gc-font-tool: Rounded, from M PLUS Rounded 1c by The Rounded M+ Project Authors (SIL Open
+  Font License 1.1, Dolphin PR 14929), and Droid Sans by Google (Apache 2.0). Their licences
+  are in `gcn-recomp/fonts/`.
 
 ## Legal
 
