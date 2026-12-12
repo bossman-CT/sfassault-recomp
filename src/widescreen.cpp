@@ -27,6 +27,10 @@
 // from the rest of the box (issue #100). Their textures are on the same list, so the box
 // stays centred in one piece. The left cap is not on it: it crosses the split, and the
 // portrait lies on it, which keeps the portrait centred (a listed draw is never a panel).
+// In versus split screen each player's view runs from one side of the frame to its middle.
+// Each is widened on its own (render_set_wide_split_views), and the HUD in it is placed by the
+// view's halves, as the in-mission HUD is by the frame's. Without it a split-screen match
+// was shown 4:3 at 16:9, after a 16:9 flyover (issue #116).
 // See docs/dev/widescreen.md.
 #include "gx/render_gl.h"
 
@@ -49,6 +53,7 @@ constexpr uint64_t kSceneMarkers[] = {
 struct WidescreenHud {
     WidescreenHud() {
         gx::render_set_wide_anchor(0.5f);
+        gx::render_set_wide_split_views(true);
         gx::render_set_wide_centred_textures(kSceneMarkers, sizeof(kSceneMarkers) / sizeof(kSceneMarkers[0]));
     }
 } s_widescreen_hud;
