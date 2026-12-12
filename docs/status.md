@@ -96,7 +96,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       Display > Frame rate). The game's 30 fps scenes run at 120 too, at four game updates
       a frame (#12). Unlocked and other refresh rates are still to do.
 - [x] Draw distance: Original, then 2x to 8x, with the game's timing unchanged (#76,
-      `docs/dev/draw-distance.md`)
+      `docs/dev/draw-distance.md`), and an Adaptive draw distance option that draws less far
+      while the PC cannot keep up (#142)
 - [x] System font: the console's own font, from the player's own IPL dump in `saves\IPL.bin`,
       with the substitute font as the fallback (#106, Graphics > Text > System font)
 - [x] A closer substitute system font, made from M PLUS Rounded 1c (Dolphin PR 14929), as the

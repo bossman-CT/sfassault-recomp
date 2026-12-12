@@ -116,7 +116,8 @@ problems, and the [issues](../../issues) for what's being worked on.
 - Any internal resolution (`--scale=N`, fractions such as `2.25` too), or the window's own
   (`--scale=window`, so a 1440p or 4K screen is drawn natively), and fullscreen (F11 or Alt+Enter)
 - Draw distance from Original up to 8x (2x by default), so distant fleets and scenery no longer
-  pop in late. The game's timing stays exactly the console's at every value.
+  pop in late. The game's timing stays exactly the console's at every value. Adaptive draw
+  distance (off by default) draws less far while the PC cannot keep up, never less than Original.
 - An in-game options menu. Every enhancement keeps an exact Original setting.
 - The console's own system font, from your own IPL dump ([System font](#system-font))
 - Keyboard and up to four game controllers through SDL, one per port, with remapping, a

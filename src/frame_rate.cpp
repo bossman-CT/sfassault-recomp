@@ -38,6 +38,7 @@
 //
 // See docs/dev/frame-rate.md for what is covered and what is not.
 #include "runtime.h"
+#include "frame_rate.h"
 #include "input_log.h"
 #include "mmu.h"
 #include "settings.h"
@@ -350,3 +351,5 @@ struct FrameRate {
 } s_frame_rate;
 
 }  // namespace
+
+uint32_t frame_rate::target() { return g_fps_known ? g_fps_game * (uint32_t)g_mult : 0; }

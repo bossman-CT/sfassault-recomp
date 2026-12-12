@@ -17,11 +17,25 @@
 // guest's clock, while the frame's display-list buffer has room to spare. So the game keeps the
 // console's timing at any setting, and a recording replays the same.
 //
+// Adaptive draw distance (issue #142): Graphics > Rendering > Adaptive draw distance, off by
+// default. The extra drawing costs host time (the second pass runs the objects' callbacks
+// again), and in a heavy scene at 120 a PC can fall short of the frame rate. With the option
+// on, the distance the second pass draws to shrinks while presented frames come slower than
+// the game's rate, and grows back slowly once they keep up (adapt, below). The slider is the
+// upper limit and Original the lower one. Only what the second pass adds changes, never the
+// game's own pass or its memory, so the option is not one the guest sees: replays and
+// netplay stay exact, but frame dumps of a paced replay can differ from run to run with it
+// on.
+//
 // See docs/dev/draw-distance.md.
 #include "runtime.h"
+#include "frame_rate.h"
+#include "latency.h"
 #include "second_pass.h"
 #include "settings.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -86,11 +100,165 @@ float forced() {
     return v;
 }
 
-double factor() {
+// The slider's factor: the most the second pass draws to.
+double max_factor() {
     const float v = forced() > 0.0f ? forced() : s_distance.get();
     if (v >= kUnlimitedStep) return kUnlimitedFactor;
     return v < 1.0f ? 1.0 : (double)v;
 }
+
+auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics/Rendering",
+                                    "Adaptive draw distance", false)
+                       .help("When the PC cannot keep up with the frame rate, draw less far than the draw "
+                             "distance until it can: the farthest extra objects fade out first and come back "
+                             "slowly. Never less than Original. Has no effect at Original.");
+
+// The adaptive distance. A share of the extra distance is drawn: the factor is
+// 1 + (max - 1) x share. It is worked out once a guest frame (adapt), so the game's own pass
+// (which marks objects) and the second pass (which draws them) use the same value.
+//
+// The measure is the presented frame time (latency::last_presented), smoothed over about
+// kTau with each frame counted once, so a single slow frame (a shader build, a load) moves it
+// by one frame's worth, and a frame counts at most twice the budget. A paced run on time
+// presents at exactly the game's rate (frame_rate::target: 120 in a mission at the 120
+// setting), so there is no headroom to see, only lateness.
+//
+// The budget is 1/rate, or the best frame time this run presents at, if that is slower: a
+// display or driver can hold presenting a little under the rate (116 a second for 120, as some
+// frame limiters do), and that is not lateness. The best starts at kBestMax times 1/rate and
+// follows the smoothed frame time down only, slowly (kBestTau), so a brief burst of fast frames
+// after a late one does not lower it.
+//
+// - Late (smoothed frame time more than kLate over the budget): shed, faster the later. Lower
+//   factors drop the farthest models first, and the game fades a model out over the last fifth
+//   of its range, so a model at the edge fades rather than pops.
+// - On time for kHold: grow back, quickly to a little below where it was late before
+//   (the ceiling), slowly beyond it, so a heavy scene settles a little below its limit
+//   instead of swinging across it. kForget on time with no lateness clears the ceiling.
+// - Unpaced (--fast) has no budget: the slider's value is used, so such runs stay the same.
+//   A gap longer than kGap (a load, a pause, the menu) starts the measure afresh.
+constexpr double kTau = 0.12;        // s, smoothing of the frame time
+constexpr double kClamp = 2.0;       // the most one frame counts, times 1/rate
+constexpr double kLate = 1.05;       // frame time over budget that sheds
+constexpr double kOnTime = 1.02;     // frame time over budget below which it may grow
+constexpr double kBestMax = 1.1;     // where the best starts, times 1/rate
+constexpr double kBestTau = 2.0;     // s
+constexpr double kShed = 0.6;        // share a second shed when just late; up to 4x that
+constexpr double kHold = 1.0;        // s on time before growing
+constexpr double kGrowFast = 0.2;    // share a second below the ceiling
+constexpr double kGrowSlow = 0.04;   // share a second above it
+constexpr double kMargin = 0.1;      // the ceiling, below the share that was late
+constexpr double kForget = 5.0;      // s
+constexpr int64_t kGap = 100000000;  // ns
+
+struct Adaptive {
+    double share = 1.0, ceiling = 1.0;
+    double ema_ms = 0.0, best_ms = 0.0;
+    uint32_t fps = 0;
+    uint32_t frame = 0;
+    int64_t at = 0;
+    int64_t late_at = 0, grow_from = 0;
+    bool late = false;
+    double factor = 1.0;  // this guest frame's
+    bool started = false;
+} s_adapt;
+
+FILE* adaptive_log() {
+    static FILE* f = [] {
+        const char* path = getenv("SFASSAULT_ADAPTIVE_LOG");
+        return path ? fopen(path, "w") : nullptr;
+    }();
+    return f;
+}
+std::vector<uint32_t> s_marked;  // for the log: objects marked for the extra distance this frame
+
+// For testing: SFASSAULT_ADAPTIVE_REPLAY=<a log written by SFASSAULT_ADAPTIVE_LOG> uses the
+// factor that log has for each guest frame, whatever the option or the pace. A paced run's
+// choices can then be dumped frame by frame in an unpaced run of the same replay, without the
+// dumps' cost changing them.
+std::vector<double> s_replayed;  // by guest frame; 0 where the log has none
+void load_replayed() {
+    const char* path = getenv("SFASSAULT_ADAPTIVE_REPLAY");
+    FILE* f = path ? fopen(path, "r") : nullptr;
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        unsigned frame, pf;
+        long long at;
+        double ema, share, ceiling, factor;
+        if (sscanf(line, "%u %u %lld %lf %lf %lf %lf", &frame, &pf, &at, &ema, &share, &ceiling, &factor) != 7) continue;
+        if (frame >= s_replayed.size()) s_replayed.resize(frame + 1, 0.0);
+        s_replayed[frame] = factor;
+    }
+    fclose(f);
+    fprintf(stderr, "[sfassault] adaptive draw distance: %zu frames from %s\n", s_replayed.size(), path);
+}
+
+void adapt(uint32_t guest_frame) {
+    Adaptive& d = s_adapt;
+    const double top = max_factor();
+    const uint32_t fps = frame_rate::target();
+    uint32_t frame;
+    int64_t at;
+    latency::last_presented(&frame, &at);
+    if (!s_adaptive.get() || top <= 1.0 || clock_scale() <= 0 || !fps) {
+        d.share = d.ceiling = 1.0;
+        d.ema_ms = 0.0;
+        d.late = false;
+        d.fps = 0;
+    } else if (frame != d.frame) {
+        const double rate_ms = 1000.0 / fps;
+        const uint32_t n = frame - d.frame;
+        const int64_t span = at - d.at;
+        if (fps != d.fps || !d.ema_ms || !d.at || span <= 0 || span / n > kGap) {
+            if (fps != d.fps) d.best_ms = kBestMax * rate_ms;
+            d.fps = fps;
+            d.ema_ms = d.best_ms;  // afresh
+            d.grow_from = at;
+        } else {
+            const double frames_s = n * rate_ms / 1000.0;  // the frames' time had they been on time
+            const double ms = std::min(span / 1e6 / n, kClamp * rate_ms);
+            d.ema_ms += (ms - d.ema_ms) * (1.0 - std::exp(-frames_s / kTau));
+            if (d.ema_ms < d.best_ms)
+                d.best_ms = std::max(rate_ms, d.best_ms + (d.ema_ms - d.best_ms) * (1.0 - std::exp(-frames_s / kBestTau)));
+            const double r = d.ema_ms / d.best_ms;
+            if (r > kLate) {
+                if (!d.late) d.ceiling = std::max(0.0, d.share - kMargin);
+                d.late = true;
+                d.share -= kShed * frames_s * std::min(1.0 + (r - kLate) * 10.0, 4.0);
+                d.late_at = d.grow_from = at;
+            } else {
+                d.late = false;
+                if (r < kOnTime && at - d.grow_from > (int64_t)(kHold * 1e9)) {
+                    if (at - d.late_at > (int64_t)(kForget * 1e9)) d.ceiling = 1.0;
+                    d.share += (d.share < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
+                }
+            }
+            d.share = std::clamp(d.share, 0.0, 1.0);
+        }
+    }
+    d.frame = frame;
+    d.at = at;
+    // Unlimited (hidden, for tests) shrinks from 8x.
+    d.factor = d.share >= 1.0 ? top : 1.0 + (std::min(top, (double)kShownMax) - 1.0) * d.share;
+    d.started = true;
+    static const bool replaying = (load_replayed(), !s_replayed.empty());
+    if (replaying && guest_frame < s_replayed.size() && s_replayed[guest_frame] > 0.0) d.factor = s_replayed[guest_frame];
+    if (FILE* f = adaptive_log()) {
+        fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %zu", guest_frame, frame, (long long)at, d.ema_ms, d.share,
+                d.ceiling, d.factor, s_marked.size());
+        for (uint32_t o : s_marked) fprintf(f, " %X", o);
+        fputc('\n', f);
+        s_marked.clear();
+    }
+}
+
+struct Adapt {
+    Adapt() { settings::on_guest_frame(adapt); }
+} s_adapt_hook;
+
+// What the extra drawing goes to this frame: the slider's factor, or less with the option on.
+double factor() { return s_adapt.started ? s_adapt.factor : max_factor(); }
 
 // Free extra drawing. The game's own draw pass runs exactly as on the console: every read of
 // the distance gives the game's own value, so it draws and pays for what it always did. The
@@ -177,6 +345,10 @@ extern "C" void sfassault_share_done(CPU* c) {
     if (drawn(own) && own < kFadeFrom) return;   // full strength either way
     if (!drawn(s_pending) || s_pending >= (drawn(own) ? kFadeFrom : 1.0)) return;  // nothing more to draw
     second_pass::mark(second_pass::kDrawDistance);
+    if (adaptive_log()) {
+        const uint32_t o = second_pass::current_object();
+        if (std::find(s_marked.begin(), s_marked.end(), o) == s_marked.end()) s_marked.push_back(o);
+    }
 }
 
 // The game's reads of the draw distance and its offset (recomp/patches.txt), all in model
