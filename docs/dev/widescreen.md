@@ -118,7 +118,10 @@ own (never so far).
 
 Checked: the recording `20261203-214217` (missions 6 to 10) and the `fortuna` route, replayed at
 16:9 with it on and off, have the same pad polls and virtual time at every `GCN_STATE_HASH` line,
-at draw distance 2x (the default) and 8x. The projection's parameters for reference:
+at draw distance 2x (the default) and 8x. Since #115 the guest memory is the same too: the
+second pass leaves nothing in the game's memory (`docs/dev/second-pass.md`), so the mission 10
+run of #100 hashes the same at 4:3, 16:9 and 21:9 at every line, where before the FIFO and the
+display-list buffer differed from frame 11940. The projection's parameters for reference:
 `fn_80180218` and `fn_801803D0` store its aspect, vertical field of view, near and far planes in
 four globals at `0x803868F8` to `0x80386904`; `fn_8016E80C` reads them for `C_MTXPerspective`
 (`fn_8013AFB8`); `fn_800B3B38` saves and restores all four.

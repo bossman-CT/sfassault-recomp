@@ -46,6 +46,13 @@ crash, and the game's error line is shown). The frame comparison needs Pillow
 
 A visual fix should show up as `CHANGED` in the places it was meant to, and nowhere else.
 
+Frames are numbered by the frames presented. A renderer held up for 2 s (a shader build in the
+first run of a new build, a busy PC) used to drop a frame, and every frame after it was then
+numbered one too low: a baseline made that way showed `CHANGED` from there on (the same pictures,
+a frame or two apart), though the game ran the same. While frames are dumped the game now waits
+for the renderer instead, and prints `[gx] the renderer took no frame for 2 s` when it does. A
+baseline made with an older build may still have the shift: record it again.
+
 ## Playthrough review: mark it now, look later
 
 While playing, press **F9** (or click the right stick on a controller) whenever something

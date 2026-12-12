@@ -32,38 +32,59 @@ draws themselves.
    CPU (`sfassault_share_enter`).
 2. **The pass.** When `fn_8003CA20` is done, the marked objects' callbacks run again (the
    callback at the object's +44, as the game calls it), in an uncounted region under a write
-   journal (gcn-recomp's `mem_journal_begin` / `mem_journal_end_undone`). The journal keeps
-   the display-list buffer's free room the pass drew into, its write state, the queue table, the
-   queues' heads and the link word of each queue's last node (the pass's nodes hang from it, and
-   the game's own nodes added later hang from the pass's); it puts every other write back. While
-   the pass runs, `second_pass::running()` is true, and the feature's hooks make the callbacks
-   draw only what the game's own pass didn't.
-3. **The sort lists.** Most models add an entry to one of two sort lists (0x802FBA80,
+   journal (gcn-recomp's `mem_journal_begin` / `mem_journal_end_undone`) that puts back every
+   write to the game's memory. The pass draws into a room of its own, in gcn-recomp's host
+   block past the console's RAM (`mem_host_block`): a region per half of the display-list
+   buffer, whose next list and lowest node go in the game's write state and queue table while
+   the pass runs. So the game's own lists and nodes after it go where they go on the console.
+   Its GX commands are diverted (`gp_divert_begin`): they go to the GPU without passing through
+   the FIFO in the game's memory, whose bytes and write pointer stay as the game left them.
+   While the pass runs, `second_pass::running()` is true, and the feature's hooks make the
+   callbacks draw only what the game's own pass didn't.
+3. **The queues.** The nodes the pass hangs in the game's four queues lie in its room, but the
+   links to them would lie in the game's memory (the link word of a queue's last node, a
+   queue's head). So when the pass is done, the nodes it added to each queue are kept as a
+   segment (from the first to the last, and the node they hang from: the queue's tail before
+   the pass, or its head if it was empty), and the journal puts the queues back. When the walk
+   of the queues begins (8017522C), every segment is spliced in where the pass put it, between
+   its anchor and whatever the game has hung from the anchor since; when the walk is done
+   (80175260), the links are put back.
+4. **The sort lists.** Most models add an entry to one of two sort lists (0x802FBA80,
    0x802FBAC0), which `fn_80176C74` sorts and links into the queues; the game resets the lists
-   (`fn_80176690`) and flushes them many times a frame, between its layers. The callbacks the
-   pass runs do the same, but what a flush links in the pass would be half put back by the
-   journal (the queues' tails kept, the packets' links not), and the game's next packet would cut
-   its queue's chain short. So in the pass the flush links nothing (hooked on entry at 80176C74)
-   and a reset (80176690) first keeps the entries: the pass's entries are all kept aside, and
-   when the game's own `fn_80176C74` next returns (80176D4C) they are linked by running it again
-   on them alone, uncounted, under a journal that keeps only the links.
-4. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
-   Nodes from the pass (the span of the buffer's top it used, per half) run in an uncounted
-   region, with the pass's undone writes (lists and vertex data kept with the model) swapped in
-   and then out again, and the gather pipe padded so later sync commands land on the same 32-byte
-   lines (patches at 80175238, 8017524C, 80175250, 80175260). When the game starts a half afresh
-   (`fn_801752CC`, 80175304) its spans and kept writes are dropped.
+   (`fn_80176690`) and flushes them many times a frame, between its layers. In the pass the
+   flush links nothing (hooked on entry at 80176C74) and a reset (80176690) first keeps the
+   entries: the pass's entries are all kept aside, and when the game's own `fn_80176C74` next
+   returns (80176D4C) they are linked by running it again on them alone, uncounted, under a
+   journal. Their packets lie in the pass's room; the links into the queues become segments,
+   as above, and the journal puts the rest back.
+5. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
+   Nodes in the pass's room run in an uncounted region, with the pass's undone writes (lists
+   and vertex data kept with the model, but not the game's bookkeeping of the buffer) swapped in
+   and then out again, and their GX commands diverted (patches at 80175238, 8017524C, 80175250,
+   80175260). When the game starts a half afresh (`fn_801752CC`, 80175304), its segments, kept
+   writes and room are dropped.
 
-Extra drawing stops once the frame's half of the display-list buffer has less than half its room
-free (`second_pass::room_for_more()`, checked at the feature's reads and before each callback),
-so it doesn't take room the game's own drawing needs; the game's heaviest frames use under 40%
-of a half. A single callback can still draw far more than that (a model that reads the distance
+So nothing the pass leaves is in the game's memory at a frame's end: a replay with the extra
+drawing has the same guest state as one without it (#115). Before, the game's lists and nodes
+after the pass's moved, and its GX commands moved every later command in the FIFO (0x8039B760,
+256 KB), so `GCN_STATE_HASH` differed between 4:3 and 16:9 from the first frame the pass drew,
+though the pad polls and virtual time stayed the same.
+
+If the GPU hasn't read the FIFO up to the game's commands when the pass begins, the divert is
+refused: the commands then go into the FIFO as before, and the pipe is padded so the game's
+own commands after them are still handed over at the same instructions. The log counts how
+often (below).
+
+Extra drawing stops once the pass's region has less than half its room free
+(`second_pass::room_for_more()`, checked at the feature's reads and before each callback; in the
+game's own pass it reads the game's half). A region is the size of a half (at most 2.75 MB). A
+single callback can still draw far more than that (a model that reads the distance
 once and then draws everything within it: one in the final mission wrote 2.1 MB at Unlimited,
 past the half's end). So after each callback the pass checks the room again, and if less than
-40% is left, or the lists ran into the nodes, the whole pass is undone: the write state, the
-queue table, the queues and their last links are put back as they were before it, its entries
-and its writes are dropped, and that object is left out of later passes. The frame then draws
-only the game's own.
+40% is left, or the lists ran into the nodes, the whole pass is undone: its journal puts
+everything back, its entries, segments and writes are dropped, its region's room is left as it
+was before it, and that object is left out of later passes. The frame then draws only the
+game's own.
 
 ## Adding a second user
 
@@ -93,13 +114,15 @@ faded.
 
 - `SFASSAULT_SECOND_PASS_LOG=1` prints, every 600 frames, the least free room in the buffer and
   how much the pass did (objects, entries linked, back-edges uncounted, pages put back, bytes
-  redone), the frames in which the guard held back extra drawing and the passes undone.
+  redone), the frames in which the guard held back extra drawing, the passes undone, the
+  segments kept, the splices that found their link changed (0 so far), and how often the pipe
+  was diverted and the divert refused (0 so far).
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. With the P lines filtered out, two runs at different settings
   must give the same file: the first line that differs is where timing parted.
-- `GCN_STATE_HASH=600:<file>` on a replay at two settings: the pad polls and virtual time must
-  match at every line.
+- `GCN_STATE_HASH=600:<file>` on a replay at two settings: every line must match, the memory
+  hashes too (`gcn-recomp/tools/state_hash_diff.py` compares two logs).
 - `SFASSAULT_PIPE_LOG=<file>` writes, at every frame's end, the back-edge count and how full the
   gather pipe's line is. Two runs at different settings must give the same file; the first line
   that differs is the frame to trace. The trace's lines carry the same count and fill, and it
