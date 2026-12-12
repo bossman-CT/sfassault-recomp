@@ -110,12 +110,12 @@ What the option does not change:
 - The screens behind the main menu.
 - The fades between the game's flow states.
 
-Not checked: how the audio sounds while the clock runs fast. The menu's sound effects play
-at the original pitch only if the audio path resamples to the clock; listen for it.
+Not checked: how the audio sounds while the clock runs fast.
 
 ### Testing
 
 The `title-short` route with presses added (Start to leave the opening movie, A on the title,
 A on the main menu, B in the next screen) shows the states. Put `game.faster_menus = on` in a
-settings file and pass it with `--settings=`. In my test `--set=game.faster_menus=on` did not
-reach the setting during a replay.
+settings file and pass it with `--settings=`, or pass `--set=game.faster_menus=on`. Both reach
+the setting during a replay. Check with a direct launch: a script that passes `--set=...` to
+the game through a wrapper can lose it.
