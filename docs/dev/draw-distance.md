@@ -102,6 +102,94 @@ game's distance.
 The setting is still marked `AffectsGuest`, so it is latched at a frame boundary and logged in
 the input log, though a replay now stays in sync at any value.
 
+## Adaptive draw distance
+
+Graphics > Rendering > Adaptive draw distance (`graphics.adaptive_draw_distance`, issue #142),
+off by default. It is a separate on/off option, not a step of the slider: the slider still sets
+how far the extra drawing goes, and with the option on that becomes the upper limit. Original
+and 2x to 8x stay exactly as they are when the option is off, and at Original it has no effect.
+
+The extra drawing is not free on the host. The second pass runs each extra object's draw
+callback again, and on mission 2 on foot at 120 and 2x that is about a third of the guest
+thread's time (`docs/dev/second-pass.md`, "What it costs"). A PC that cannot keep up then shows
+70-90 frames a second instead of 120. With the option on, the distance the second pass draws to
+shrinks while that happens:
+
+- **What changes.** A share of the extra distance is drawn: the factor is
+  `1 + (slider - 1) x share`, from the slider's value down to 1 (Original). It is worked out
+  once a guest frame, at the frame boundary, so the game's own pass (which marks objects for
+  the second pass) and the second pass (which draws them) use the same value. A smaller
+  factor drops the farthest models first, and the game fades a model out over the last fifth
+  of its range, so a model at the edge fades out rather than pops. Widescreen culling, the
+  other user of the second pass, is not touched.
+- **The measure.** The presented frame time (when each swap returned, gcn-recomp's
+  `latency::last_presented`), smoothed over about 0.12 s with each frame counted once and at
+  most twice the budget, so one slow frame (a shader build) moves it little. The budget is
+  1/rate for the game's rate now (`frame_rate::target()`: 120 in a mission at the 120 setting,
+  30 on foot at 60), or the best frame time the run presents at, if that is slower: a display
+  or driver may hold presenting a little under the rate (this PC presents at most about 116 a
+  second at 120), and that is not lateness. The best starts at 1.1 times 1/rate and follows the
+  smoothed frame time down only, over about 2 s. Guest virtual time is no measure: it holds the
+  console's timing whatever the PC does.
+- **Shedding.** When the smoothed frame time is more than 5% over the budget, the share falls
+  at 0.6 a second, up to four times faster the later the frames are.
+- **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
+  show; only lateness does. After a second on time the share grows back, at 0.2 a second up to
+  a ceiling 0.1 below the share where it was late before, and at 0.04 a second above it. A
+  heavy scene so settles a little below its limit instead of swinging across it. Five seconds
+  with no lateness clear the ceiling.
+- **Not measured.** Unpaced runs (`--fast`) have no budget and draw at the slider's value. A gap
+  of more than 100 ms between presented frames (a load, a pause, the menu) starts the measure
+  afresh.
+
+The option changes only what the second pass adds, never the game's own pass or its memory, so
+it is not `AffectsGuest`: replays and netplay stay exact, and each player of a netplay session
+adapts on their own PC. **Frame dumps of a paced replay can differ with it on**, from run to
+run and from PC to PC, since what is drawn follows the PC's speed. `tools/regress.ps1` holds the
+draw distance at Original, where the option does nothing.
+
+For testing:
+
+- `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame: the guest frame, the latest
+  presented frame and its swap time (ns), the smoothed frame time (ms), the share, the ceiling,
+  the factor, and the objects marked for the extra distance (count, then addresses).
+- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's factor for each guest frame, whatever
+  the option or the pace. An unpaced run of the same replay then dumps a paced run's frames
+  exactly, without the dumps' cost changing what was chosen.
+- gcn-recomp's `GCN_FAST_UNTIL=<seconds>` runs unpaced up to that virtual time and paced
+  after it, to test a stretch late in a recording at the real pace.
+- A replay makes its recording's catch-up jumps and sleeps whenever the build is faster than
+  the recording, so its frame rate is the recording's. To see what a PC can do, replay by time
+  (`GCN_REPLAY_BY_TIME=1`): it makes no jumps, and a late frame then slows the game instead.
+
+### Measured
+
+Mission 2 on foot (the `katina-slow` recording, issue #142), 16:9, 120, paced, replayed by time
+from virtual 266 s (`GCN_FAST_UNTIL`) to 355 s, on a Ryzen 7 9800X3D with an RTX 4090. This PC
+presents at most about 116 frames a second in these runs (intervals of 8.5-8.6 ms even in
+a calm stretch), so 116 is its full rate. Presented frames per wall-clock second over virtual
+270-355 s:
+
+| Draw distance | Option | Average | Slowest second | 10th percentile | Factor (mean, min) |
+|---|---|---|---|---|---|
+| 2x | off | 116.1 | 89 | 114 | 2.00 |
+| 2x | on | 116.6 | 106 | 115 | 1.78, 1.15 |
+| 4x | off | 112.0 | 82 | 98 | 4.00 |
+| 4x | on | 114.0 | 71 * | 112 | 2.83, 1.00 |
+
+\* One stall of 785 ms at virtual 284.0 s, where the factor was already falling; the same
+second runs at 116 with the option off, so it did not come from the extra drawing. Over virtual
+311-351 s at 4x, the heaviest stretch, the option takes the average from 111.4 to 116.3 and the
+10th percentile from 98 to 113.
+
+Flicker, at 4x over virtual 322-325 s, where the factor ran from 4 down to 1.85: the paced run's
+factors replayed in an unpaced run (`SFASSAULT_ADAPTIVE_REPLAY`) and every second frame dumped,
+against the same frames at a fixed 4x. The two differ in 0 to 5,178 pixels of 382,144 (853 x
+448), growing as the factor falls: the farthest trees, smoke and fighters fade. 1.35% of the
+differing pixels go on, off and on again over three dumps. The objects marked for the extra
+distance came back within 30 frames of leaving 1.8 times a second with the option on, against
+2.6 at a fixed 4x (camera movement at the edge of the range).
+
 ## Testing
 
 - `tools/regress.ps1` (held at Original with `SFASSAULT_DRAW_DISTANCE=1` unless you set it) matches the baselines recorded before the setting
