@@ -115,9 +115,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] On foot: free camera (the right stick orbits the camera) and free aim (shots go to the
       screen centre), off by default, with Dual Stick; mouse and keyboard too (#117,
       [free-aim.md](dev/free-aim.md))
-- [x] On foot: a Modern button layout (triggers shoot and aim, Y / Triangle changes weapons)
-      and a button choice for each on-foot action, off by default, with Dual Stick (#141,
-      [onfoot-controls.md](dev/onfoot-controls.md))
+- [x] On foot and in the Landmaster: a Modern button layout (triggers shoot and aim or boost,
+      Y / Triangle changes weapons on foot) and a button choice for each action, off by default,
+      with Dual Stick (#141, [onfoot-controls.md](dev/onfoot-controls.md))
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu

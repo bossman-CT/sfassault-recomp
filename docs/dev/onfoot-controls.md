@@ -71,7 +71,8 @@ controller setting (0 Single Stick, 1 R Button Run, 2 Dual Stick) and its +0x370
 **The player's mode** (`src/game_mode.h`): on foot when the pilot rides nothing; in a vehicle,
 an Arwing for kind 6 (both the all-range and the on-rails Arwing of mission 1) and taken to be
 a Landmaster for kind 7, and on a wing for an Arwing that is not flown by a player (below). A parked object of kind 7 sits in versus on Katina Outpost beside one
-of kind 6, but no Landmaster has been seen with a player in it yet. While the game is paused
+of kind 6. With player 1 driven into it (#141, the `vs-katina-tank` route), the pilot's vehicle
+is that object and the mode reads Landmaster, Dual Stick: kind 7 is the Landmaster. While the game is paused
 (`0x80386B04` set, `0x8038593C` clear, the same in story and versus) there is no mode, nor
 without a pilot (the title and menus).
 
@@ -139,8 +140,10 @@ part of each push.
 
 ## Buttons on foot (#141)
 
-**Controls > On foot > Buttons** (`src/onfoot_buttons.cpp`) picks the controller's buttons
-while the player is on foot with the game's Dual Stick controller setting.
+**Controls > On foot > Buttons** (`src/modern_buttons.cpp`) picks the controller's buttons
+while the player is on foot with the game's Dual Stick controller setting. **Controls >
+Landmaster > Buttons** does the same in the Landmaster ([below](#buttons-in-the-landmaster-141)).
+The Arwing keeps the game's buttons.
 
 ### The game's on-foot actions
 
@@ -225,6 +228,65 @@ versus run) can come and go between the pad's reads, so a filter that reads `Raw
 it; a held button does not.
 
 Not tested: a weapon with a scope (none in the versus route), and a real controller.
+
+## Buttons in the Landmaster (#141)
+
+### The game's Landmaster actions
+
+From the game's Controller Details screen (Options > User Settings > a player > Controller
+Setting, Y, the LandMaster tab), with Dual Stick:
+
+| Action | GameCube button | Default controller button (positional layout) |
+|---|---|---|
+| Shoot | R | RT / R2 |
+| Boost | A, B and X (each) | A / Cross, X / Square, B / Circle |
+| Hover | Y | Y / Triangle |
+| Get out | Z | RB / R1 |
+| Fix alignment; pushed hard with the stick to a side, roll | L | LT / L2 |
+| Turn and aim | C-stick | right stick |
+| Forward, reverse, roll | control stick | left stick |
+| Change maps | D-pad | D-pad |
+
+### The Modern layout
+
+| Action | Modern (Xbox / PlayStation) | Why |
+|---|---|---|
+| Shoot | RT / R2 | As on foot and as in nearly every shooter. The same as Original. |
+| Boost | LT / L2 | The tank's right stick already aims, so the left trigger is free. A trigger held for speed is the accelerator of driving games, and the thumbs stay on both sticks. |
+| Hover | A / Cross | The jump button on foot (Modern), so the same button leaves the ground in both modes. |
+| Roll, fix alignment | B / Circle | The roll button on foot (Modern). It gives the game's L all the way down, which the roll needs. |
+| Get out | X / Square | The button that gets in on foot (Modern), so the same button gets in and out. |
+
+Y / Triangle, LB / L1 and RB / R1 do nothing in Modern: the Landmaster has no weapons to change
+and no barrier. A player can put an action on them.
+
+**A separate setting, not one preset for both.** The user may want Modern in one mode and not
+the other, and the two modes have different actions (no boost or hover on foot, no weapons or
+scope in the tank). One setting per mode also matches Controls > Aiming, which has one switch
+per mode. The two Modern layouts put the shared ideas (shoot, jump or hover, roll, the vehicle)
+on the same buttons, so they feel like one scheme.
+
+Settings: `controls.landmaster.buttons` (Original or Modern) and
+`controls.landmaster.button.<action>` (`shoot`, `boost`, `hover`, `roll`, `exit`), working as
+on foot's do. The mapping is in force only while the player's mode is Landmaster with Dual
+Stick.
+
+### Tests
+
+The `vs-katina-tank` route (saved under `saves/routes`, not committed) plays `vs-katina-dual`
+and then has player 1 walk to the parked Landmaster and get in (frame ~7440); a temporary test
+helper, not committed, steered the pilot there. From its end (frame 8500):
+
+- Modern: RT gave R, LT gave A (the tank sped forward), A gave Y (the hover jets lit), B with
+  the stick gave L with the trigger all the way (the tank rolled), Y gave nothing, X gave Z
+  (Fox got out, and the mode turned to on foot). Then on foot, Y gave A: the on-foot layout took
+  over at once.
+- Original: RT gave R, LT gave L, A gave A, B gave X, Y gave Y, X gave B: the default mapping.
+- Replay: one run from the end of `vs-katina-dual` (the helper walked in, then the Modern
+  presses above) replayed with all 51 dumped frames the same and no parting. A recording that
+  plays on from `vs-katina-tank`, itself a play-on, parts from its recording at a clock jump:
+  that is #52 (the route's clock jumps are not all carried into the new recording), not the
+  button mapping.
 
 ## Testing without the story
 

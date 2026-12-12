@@ -234,10 +234,21 @@ game's buttons.
 | Barrier | LB / L1 | X / Square |
 | Scope on and off | none | B / Circle |
 
-Below the layout, each action has its own choice, so you can move one action to another
-button. Modern works with the game's **Dual Stick** controller setting (Options > User
-Settings > your player > Controller Setting). The Arwing, the Landmaster, the pause screen and
-the menus keep their buttons, and the keyboard keeps its keys.
+**In the Landmaster** (**Controls > Landmaster > Buttons**), Layout = Modern puts the same ideas
+on the same buttons:
+
+| Action | Modern (Xbox / PlayStation) | Original (positional layout) |
+|---|---|---|
+| Shoot | RT / R2 | RT / R2 |
+| Boost | LT / L2 | A / Cross, B / Circle, X / Square |
+| Hover | A / Cross | Y / Triangle |
+| Roll (with the stick to a side), fix alignment | B / Circle | LT / L2 |
+| Get out | X / Square | RB / R1 |
+
+Below each layout, each action has its own choice, so you can move one action to another
+button. Both work with the game's **Dual Stick** controller setting (Options > User Settings >
+your player > Controller Setting). The Arwing, the pause screen and the menus keep their
+buttons, and the keyboard keeps its keys.
 
 `sfassault.exe --list-controls` shows each controller's name and what each button is
 called. With DS4Windows running, the game can see your DS4 twice (the DS4 and the Xbox pad
