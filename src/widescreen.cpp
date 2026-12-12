@@ -31,6 +31,13 @@
 // Each is widened on its own (render_set_wide_split_views), and the HUD in it is placed by the
 // view's halves, as the in-mission HUD is by the frame's. Without it a split-screen match
 // was shown 4:3 at 16:9, after a 16:9 flyover (issue #116).
+// The mission briefing (m5.rel) draws its characters through a window: viewport and scissor
+// x 16 to 624 of 640. Its frame and backdrop span the picture, so they are left as drawn and
+// stretched with it. The scene's scissor moved with the narrowed scene, though, to the 4:3
+// window's place, and cut the characters where they moved past it (issue #137). A scene's
+// scissor across 90% of the frame or more now stays as drawn (render_set_wide_scene_scissor),
+// on the window's inner edges. Missions draw their scene with a scissor across the whole EFB,
+// which moves with nothing either way.
 // See docs/dev/widescreen.md.
 #include "gx/render_gl.h"
 
@@ -54,6 +61,7 @@ struct WidescreenHud {
     WidescreenHud() {
         gx::render_set_wide_anchor(0.5f);
         gx::render_set_wide_split_views(true);
+        gx::render_set_wide_scene_scissor(0.9f);
         gx::render_set_wide_centred_textures(kSceneMarkers, sizeof(kSceneMarkers) / sizeof(kSceneMarkers[0]));
     }
 } s_widescreen_hud;

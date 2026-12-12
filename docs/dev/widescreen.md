@@ -18,11 +18,33 @@ is specific to this game.
 |---|---|---|
 | Logos, title screen, menus, the save prompt | 4:3 | 2D only, no 3D scene across the frame |
 | Movies (the opening, mission intros) | 4:3 | drawn as 2D pictures |
-| Mission briefing | 16:9 | the briefing's 3D window spans the frame. The window's frame and borders span it too, and are stretched with it (see below) |
+| Mission briefing | 16:9 | the briefing's 3D window spans the frame. The window's frame and borders span it too, and are stretched with it, and the characters fill the wide window (see below) |
 | Missions, including the pause menu over them | 16:9 | |
 | Versus matches, split screen at 2, 3 and 4 players | 16:9 | each player's view is widened on its own (below) |
 
 A game that switches between a 2D screen and a 3D one switches between 4:3 and 16:9 with it.
+
+## Mission briefing
+
+The briefing (`m5.rel`) draws its characters and the screens behind them through a window:
+every scene draw has its viewport and its scissor at x 16 to 624 of 640. The window's frame,
+its backdrop and the boxes under it are 2D draws across the frame, so they are left as drawn
+and stretched with the wider picture. The scissor did not span the EFB's width, so gcn-recomp
+moved it with the narrowed scene, to x 92 to 548 of the EFB. Stretched out, that is the 4:3
+window's place inside the wide one, and a character that moved past it was cut there by an
+edge nobody could see: Slippy's waving hand, Fox's hand as he points (issue #137).
+
+`src/widescreen.cpp` turns on gcn-recomp's scene scissor setting
+(`gx::render_set_wide_scene_scissor(0.9f)`): a scene draw whose scissor spans 90% of the frame
+or more keeps it as drawn. So the scissor stays on the window's inner edges, under the
+stretched frame, and the characters show across the whole wide window. In the frames
+checked, nothing else cut them. Missions draw their scene with a scissor
+across the whole EFB, which never moved, so they are drawn as before. At 4:3 nothing is
+narrowed, so the setting does nothing. `GCN_WIDE_SCENE_SCISSOR=2` turns it off, to compare.
+
+Checked: the recording of the mission 2 briefing, dumped every 3 s at 16:9 and 4:3 before and
+after. The 4:3 frames are the same, byte for byte. At 16:9 the frames with a hand past the old
+edge show it whole, and the rest are the same, byte for byte.
 
 ## Split screen (versus)
 
