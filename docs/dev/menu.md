@@ -16,6 +16,7 @@ yet), and this project adds nothing of its own so far.
 | Menu registry (`runtime/menu.h`): buttons with a confirmation, page order | done |
 | Opening: F1, Esc, controller Back, L + R + Start held 1 s; Start closes | done |
 | Help > Report a problem (issue #103): [Report a problem](#report-a-problem) | done |
+| Help > Update and the "Update available" note (issue #129): [Update](#update) | done |
 | Pause gate at the guest's frame boundary, clock re-anchored on resume, audio paused, rumble stopped | done |
 | Input capture on every port (the overlay is `input_ports`' filter): the game reads pads at rest; buttons held at close are kept from it until released | done |
 | Last frame shown again under the menu while the game is paused | done (kept by the overlay, not the renderer) |
@@ -77,6 +78,50 @@ The link is `issues/new?template=bug_report.yml` with the form's field ids: `com
 To test it without a browser, set `GCN_REPORT=1` with `GCN_MENU_OPEN=<frame>:Help` and
 `GCN_MENU_SHOT=<dir>`. The game then prints the text and the link (gcn-recomp
 `docs/diagnostics.md`).
+
+## Update
+
+The game looks for a newer release itself (issue #129). `Play.bat` also does (#110), but
+Steam starts `build\sfassault.exe` directly, so a Steam player never runs `Play.bat` after
+the first build. A file left by `Play.bat` would only be as new as the last run of
+`Play.bat`, so the game makes its own request instead.
+
+- At startup, a thread of its own sends one GET to the list of this project's releases on
+  GitHub: the same address as `tools/play.ps1`, with no token. It sends nothing from the PC.
+  It times out after 6 seconds (12 for the whole answer). A failure shows nothing.
+- When the newest release (vX.Y.Z tags, no drafts, pre-releases included) is newer than
+  `VERSION.txt`, a note at the bottom left says "Update available: vX.Y.Z. Menu (F1) >
+  Help > Update" for 12 seconds, once per run, after the "how to open the menu" hint.
+- **Help > Update** shows the version, the first six lines of the release notes and
+  **Update now**. The button asks "The game closes, updates and restarts. Continue?". After
+  Yes, the game starts `cmd /c "Play.bat -Update -WaitPid <game>"` in the project folder,
+  in a console window of its own, and quits as the menu's Quit does (settings and input log
+  saved). `play.ps1` waits for the game to close (60 s at most), then updates, builds and
+  starts the game.
+- No check when `launcher.txt` has `check_updates = false`, in a Git clone, or in a folder
+  without `VERSION.txt`. Help > Update then says why. **Game > Menu > Check for a newer
+  release at startup** (`menu.check_updates`, on by default) turns the startup check off;
+  Help > Update still has **Check now**.
+- The check reads and writes no guest memory and never waits on the guest. Replays stay
+  the same with it on (tested with `tools/regress.ps1`).
+- Outside Windows the page has no button: it says to download the release by hand.
+
+| Part | Where |
+|---|---|
+| Request, releases list, versions, note text | `gcn-recomp/runtime/update.h` and `update.cpp` |
+| The note | `gcn-recomp/runtime/overlay.cpp` |
+| The page and its question | `gcn-recomp/runtime/overlay_pages.cpp` |
+| Starting a separate program | `plat_spawn` in `gcn-recomp/runtime/platform.cpp` |
+| Address, `VERSION.txt`, `launcher.txt`, `Play.bat -Update` | `src/update_check.cpp` |
+| `-WaitPid` | `tools/play.ps1` |
+
+To test it, run `tools/update_test_server.py` and set `SFASSAULT_UPDATE_API` to one of its
+lists. `SFASSAULT_UPDATE_VERSION=vX.Y.Z` makes any folder count as that release, a Git
+clone too (only together with `SFASSAULT_UPDATE_API`). `GCN_UPDATE_LOG=1` prints what the
+check found and when the note shows. `GCN_UPDATE_PRESS=confirm` presses Update now when the
+page shows it; `GCN_UPDATE_PRESS=yes` also answers Yes. With `GCN_MENU_OPEN=<frame>:Help`
+and `GCN_MENU_SHOT=<dir>`, the picture shows the page or its question. With `--hidden`, the
+console window of `Play.bat` is hidden too.
 
 ## Summary
 

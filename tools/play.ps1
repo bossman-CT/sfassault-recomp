@@ -30,6 +30,9 @@ Double-click Play.bat in the project folder, or from PowerShell:
   .\tools\play.ps1 -Update            # install a newer release without the question
   .\tools\play.ps1 -NoUpdateCheck     # do not look for a newer release this time
 
+The game's own Help > Update > Update now runs "Play.bat -Update -WaitPid <game>": the
+script waits until that game process has closed, then updates.
+
 .NOTES
 Updates. One request goes to the GitHub API, without a token and without any data from your
 PC, to ask for the newest release. If it is newer than VERSION.txt in this folder, the
@@ -62,7 +65,8 @@ URL of the releases list, and then the download may come from any host.
 SFASSAULT_PLAY_ARGS holds extra command-line arguments for the game.
 #>
 param([string]$Iso, [switch]$ChangeDisc, [switch]$NoLaunch, [switch]$Update, [switch]$NoUpdateCheck,
-      [string]$InstallUpdate)  # -InstallUpdate: only for the launcher's own use
+      [string]$InstallUpdate,  # -InstallUpdate: only for the launcher's own use
+      [int]$WaitPid)           # -WaitPid: the game that started this script, to wait for
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is very slow with its progress bar.
 $root = Split-Path $PSScriptRoot -Parent
@@ -104,6 +108,12 @@ $discFile = Join-Path $root 'rom\disc-path.txt'
 
 Say 'SF Assault Recomp' 'Cyan'
 Say ''
+
+# The game started this script and is closing: wait for it, so the build can replace its files.
+if ($WaitPid -gt 0 -and (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) {
+    Say 'Waiting for the game to close...'
+    Wait-Process -Id $WaitPid -Timeout 60 -ErrorAction SilentlyContinue
+}
 
 # ---- 0. Updates ----
 # Windows' own tar.exe (Windows 10 1803 and later) extracts a ZIP much faster than

@@ -62,6 +62,13 @@ starts it. The rebuild reuses `build\` and the tools, so it takes about a minute
 - `Play.bat -Update` installs a newer release without the question.
   `Play.bat -NoUpdateCheck` skips the check once. To turn the check off, make a file
   `launcher.txt` in the project folder with this line: `check_updates = false`.
+- **In the game:** when a newer release exists, a note at the bottom left says so once.
+  **F1 > Help > Update** shows the version, the first lines of the release notes and an
+  **Update now** button. The button asks first: "The game closes, updates and restarts.
+  Continue?" After a yes, the game closes and starts `Play.bat -Update`. This also works
+  when Steam starts the game. The game makes the same single request at startup. Turn it
+  off in **F1 > Game > Menu > Check for a newer release at startup**.
+  `check_updates = false` in `launcher.txt` turns it off too.
 - A folder from Git (`git clone`) never updates itself. `Play.bat` only says that a newer
   release exists. Use `git pull` there.
 - Releases before v0.1.3 do not have the update check. Update once by hand: extract the new
