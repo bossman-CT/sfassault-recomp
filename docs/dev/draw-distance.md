@@ -105,7 +105,7 @@ the input log, though a replay now stays in sync at any value.
 ## Adaptive draw distance
 
 Graphics > Rendering > Adaptive draw distance (`graphics.adaptive_draw_distance`, issue #142),
-off by default. It is a separate on/off option, not a step of the slider: the slider still sets
+on by default. Off draws to the slider's value at all times. It is a separate on/off option, not a step of the slider: the slider still sets
 how far the extra drawing goes, and with the option on that becomes the upper limit. Original
 and 2x to 8x stay exactly as they are when the option is off, and at Original it has no effect.
 

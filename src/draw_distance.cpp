@@ -17,8 +17,8 @@
 // guest's clock, while the frame's display-list buffer has room to spare. So the game keeps the
 // console's timing at any setting, and a recording replays the same.
 //
-// Adaptive draw distance (issue #142): Graphics > Rendering > Adaptive draw distance, off by
-// default. The extra drawing costs host time (the second pass runs the objects' callbacks
+// Adaptive draw distance (issue #142): Graphics > Rendering > Adaptive draw distance, on by
+// default (the user's choice); off draws to the slider's value always. The extra drawing costs host time (the second pass runs the objects' callbacks
 // again), and in a heavy scene at 120 a PC can fall short of the frame rate. With the option
 // on, the distance the second pass draws to shrinks while presented frames come slower than
 // the game's rate, and grows back slowly once they keep up (adapt, below). The slider is the
@@ -108,7 +108,7 @@ double max_factor() {
 }
 
 auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics/Rendering",
-                                    "Adaptive draw distance", false)
+                                    "Adaptive draw distance", true)
                        .help("When the PC cannot keep up with the frame rate, draw less far than the draw "
                              "distance until it can: the farthest extra objects fade out first and come back "
                              "slowly. Never less than Original. Has no effect at Original.");
