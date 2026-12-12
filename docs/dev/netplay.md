@@ -290,6 +290,10 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   frame on the main thread, so a press can land one frame late. The press is then sent like any
   other input, so both sides still see the same frame. Only the script's timing against the
   menus moves.
+- **No free camera.** Controls > On foot > Camera = Free (#117) gives its turns to the game as
+  poses made from this PC's stick and mouse. Netplay exchanges pads only, so the free camera stays
+  off on both sides during a session (`src/free_aim.cpp`). Phase 3 can send the poses with the
+  pads. A replay of a session's input log made with Camera = Free does not match the session.
 - **No window during the handshake.** The host waits for the joiner before it opens its window.
   Phase 4 adds a menu.
 
@@ -329,8 +333,10 @@ at every frame (`state_hash_diff.py`).
   ratio=1.7778`.
 - **Netplay off.** `tools\regress.ps1 -Route fortuna,title-short -Every 600` is SAME against a
   baseline from main (b2fcaaf, fork 33e8b1b).
-- **After the rebase.** The runs above used main b2fcaaf. On main 64640cf with fork 99de18f,
-  `tools\regress.ps1` is still SAME, and a 6,000-frame `vs-katina` session is in sync (100 checks).
+- **After the rebase.** The runs above used main b2fcaaf. On main b09c7f8 with fork 99de18f,
+  `tools\regress.ps1` is still SAME. A 6,000-frame `vs-katina` session is in sync (100 checks),
+  and so is a 9,000-frame one with the host at Camera = Free (150 checks; both sides latch Free,
+  and the free camera stays off).
 
 ### Speed in real time
 

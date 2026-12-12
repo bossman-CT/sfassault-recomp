@@ -20,6 +20,7 @@
 #include "input_log.h"
 #include "input_ports.h"
 #include "mmu.h"
+#include "netplay.h"
 #include "runtime.h"
 #include "settings.h"
 
@@ -46,7 +47,9 @@ auto& s_camera = settings::choice("controls.onfoot.camera", kPath, "Camera", {"O
                            "camera around the pilot; the left stick walks relative to the camera, and the pilot turns "
                            "to face the camera's way while it walks or shoots. Needs the game's Dual Stick controller "
                            "setting (Options > User Settings > your player > Controller Setting).");
-bool camera_free_now() { return s_camera.value() == 1; }
+// Netplay (#36) exchanges pads only, and the turns reach the game as poses made from this
+// PC's input. So the free camera stays off in a netplay session, on both sides.
+bool camera_free_now() { return s_camera.value() == 1 && !netplay::active(); }
 auto& s_aim = settings::choice("controls.onfoot.aim", kPath, "Aim", {"Original", "Free"}, 0)
                   .flags(settings::AffectsGuest)
                   .help("Original: shots go where the pilot faces, as in the game. Free: the pilot always aims at the "
@@ -332,7 +335,7 @@ void orbit(uint32_t cam, uint32_t pilot, int32_t dyaw, int32_t to_pitch) {
     mem_w32(cam + kCamYaw, (uint32_t)wrap((int64_t)yaw + dyaw));
 }
 
-bool camera_free() { return s_camera.get() == 1; }
+bool camera_free() { return s_camera.get() == 1 && !netplay::active(); }
 
 }  // namespace free_aim
 
@@ -345,8 +348,8 @@ extern "C" void sfa_freecam_orbit(CPU* c) {
     if (player > 3) return;
     Guest& g = g_guest[player];
     const uint32_t pilot = peek(kPlayers + kPlayerStride * player);
-    const uint32_t update = s_camera.get() == 1 ? controller_update(cam) : 0;
-    const bool want = s_camera.get() == 1 && is_object(pilot) && game_mode::of_player((int)player) == game_mode::Mode::OnFoot &&
+    const uint32_t update = camera_free() ? controller_update(cam) : 0;
+    const bool want = camera_free() && is_object(pilot) && game_mode::of_player((int)player) == game_mode::Mode::OnFoot &&
                       game_mode::controls_of((int)player) == game_mode::Controls::DualStick && follows_pilot(update);
     if (getenv("SFASSAULT_FREECAM_LOG") && update != g.ctrl_update)
         fprintf(stderr, "[freecam] player %u: camera controller %08X (%s)\n", player + 1, update, want ? "follows" : "left alone");
