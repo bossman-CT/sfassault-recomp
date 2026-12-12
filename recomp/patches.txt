@@ -98,6 +98,9 @@
 8003CB3C { void sfassault_draw_list_done(CPU*); c->lr = c->r[0]; sfassault_draw_list_done(c); }
 # The walk of the display-list queues at the end of the frame (fn_801751BC) takes a back-edge
 # per node; the console never took one for a node the second pass added.
+# At the walk's start the second pass's segments are spliced into the queues (the loop's
+# counter is set to 0 here), and put back when it is done.
+8017522C { void sfassault_walk_begin(void); sfassault_walk_begin(); c->r[29] = 0x0u; }
 80175238 { void sfassault_walk_node(uint32_t); sfassault_walk_node(c->r[30]); c->r[3] = LD32(c->r[30]); }
 8017524C { int sfassault_walk_next(uint32_t); if ((!CRB(2))) { if (!sfassault_walk_next(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
 80175250 { void sfassault_walk_leave(void); sfassault_walk_leave(); c->r[29] = c->r[29] + (uint32_t)1; }

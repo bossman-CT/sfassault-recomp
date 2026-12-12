@@ -35,21 +35,57 @@ constexpr double kKeepFree = 0.5;
 // left out of later passes: the game's own heaviest frames use under 40% of a half.
 constexpr double kHardFree = 0.4;
 
+// The second pass draws into a room of its own (docs/dev/second-pass.md), in gcn-recomp's host
+// block past the console's RAM (mem_host_block), so the game's own lists and nodes stay where
+// they are on the console and nothing the pass leaves is in the game's memory: a region per half
+// of the display-list buffer, the size of a half (at most kArenaMax), with a gap after each that
+// a list running past its region's end lands in. A region's next list and its lowest node
+// (s_arena_cur, s_arena_top; 0 before its first pass) go in the game's write state and queue
+// table while the pass runs, and back out after.
+constexpr uint32_t kArenaMax = 0x2C0000u, kArenaGap = 0x80000u;
+uint32_t s_arena_base, s_arena_size;
+bool s_arena_failed;
+uint32_t s_arena_cur[2], s_arena_top[2];
+bool in_arena(uint32_t a) { return s_arena_base && a >= s_arena_base && a < s_arena_base + 2 * (s_arena_size + kArenaGap); }
+bool valid(uint32_t a) { return in_ram(a) || in_arena(a); }
+uint32_t arena_region(int half) { return s_arena_base + (uint32_t)half * (s_arena_size + kArenaGap); }
+bool arena_ready(int half) {
+    if (!s_arena_base && !s_arena_failed) {
+        const uint32_t game_half = mem_r32(kTotalSize) / 2;
+        s_arena_size = (game_half < kArenaMax ? game_half : kArenaMax) & ~31u;
+        s_arena_base = s_arena_size ? mem_host_block(2 * (s_arena_size + kArenaGap)) : 0;
+        if (!s_arena_base) {
+            s_arena_failed = true;
+            fprintf(stderr, "[second pass] no host memory for its room: the second pass is off\n");
+        }
+    }
+    if (!s_arena_base) return false;
+    if (!s_arena_cur[half]) {
+        s_arena_cur[half] = arena_region(half);
+        s_arena_top[half] = arena_region(half) + s_arena_size;
+    }
+    return true;
+}
+
+bool s_pass2;  // the second pass is running (below)
+
 uint32_t g_min_free = 0xFFFFFFFFu, g_half = 0;
 uint64_t s_regions;        // models drawn in the second pass (below)
+uint64_t s_segments, s_splice_misses;  // segments kept and splices that found their link changed (below)
 uint64_t s_journal_pages;  // pages its write journals put back
 uint64_t s_linked;         // sort-list entries the second flush linked (below)
 uint64_t s_redone;         // bytes the walk swapped in for the second pass's nodes (below)
 uint64_t s_guard_frames;   // frames in which the guard held back extra drawing
 uint64_t s_undone_passes;  // passes undone because a callback took too much room
 
+// In the second pass the room is its own (above), else the game's half.
 bool room_for_more() {
     const uint32_t state = mem_r32(kWriteState);
-    const uint32_t half = mem_r32(kTotalSize) / 2;
+    const uint32_t half = s_pass2 ? s_arena_size : mem_r32(kTotalSize) / 2;
     if (!in_ram(state) || half == 0) return false;
     const uint32_t cur = mem_r32(state + 8);
     const uint32_t top = mem_r32(kQueueTable + (mem_r32(kHalfIndex) & 1) * 4 + 40);
-    if (!in_ram(cur) || !in_ram(top) || top < cur) return false;
+    if (!valid(cur) || !valid(top) || top < cur) return false;
     const uint32_t free = top - cur;
     if (free < g_min_free) g_min_free = free;
     g_half = half;
@@ -67,15 +103,20 @@ struct Log {
         if (!getenv_log()) return;
         settings::on_guest_frame([](uint32_t frame) {
             if (frame % 600 || g_min_free == 0xFFFFFFFFu) return;
+            uint64_t diverted, refused;
+            gp_divert_counts(&diverted, &refused);
             fprintf(stderr,
                     "[second pass] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
                     "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone, "
-                    "guard held back %llu frames, %llu passes undone\n",
+                    "guard held back %llu frames, %llu passes undone, %llu segments, %llu splices missed, "
+                    "%llu stretches of the pipe diverted, %llu refused\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
                     (unsigned long long)s_regions, (unsigned long long)s_linked,
                     (unsigned long long)clock_uncounted_edges(),
                     (unsigned long long)s_journal_pages, (unsigned long long)s_redone,
-                    (unsigned long long)s_guard_frames, (unsigned long long)s_undone_passes);
+                    (unsigned long long)s_guard_frames, (unsigned long long)s_undone_passes,
+                    (unsigned long long)s_segments, (unsigned long long)s_splice_misses, (unsigned long long)diverted,
+                    (unsigned long long)refused);
             g_min_free = 0xFFFFFFFFu;
         });
     }
@@ -83,7 +124,6 @@ struct Log {
 
 // The second pass runs the marked objects' callbacks on a copy of the CPU.
 CPU s_pass2_cpu;
-bool s_pass2;
 
 uint32_t s_trace_frame;  // the guest frame, for the diagnostics
 uint32_t s_object;  // the object whose callback fn_8003CA20 is running
@@ -97,17 +137,86 @@ unsigned s_marks;  // in the second pass, the features that marked the object be
 Far s_far[4096];
 int s_far_count;
 
-// The queue nodes the second pass added, per half of the display-list buffer: nodes are
-// taken from the top of the half downwards, so each second pass's nodes lie between the top
-// before it and the top after. The game walks a half's four queues at the end of the frame
-// (fn_801751BC), one back-edge per node; for these nodes the walk's back-edge is not counted
-// (recomp/patches.txt), as the console never took it.
-struct Span {
-    uint32_t low, high;
-};
-Span s_spans[2][256];
-int s_span_count[2];
 uint32_t queue_top_address() { return kQueueTable + (mem_r32(kHalfIndex) & 1) * 4 + 40; }
+
+// The queue nodes the second pass added lie in its room, so the walk of a half's four queues
+// at the end of the frame (fn_801751BC, one back-edge per node) knows them by their address,
+// and doesn't count their back-edges (recomp/patches.txt), as the console never took them.
+//
+// They are not left in the game's queues, though: that would put a link to them in the
+// game's memory, and the game's later nodes would hang from them. When a pass (or the second
+// flush, below) is done, the nodes it added to each queue are kept as a segment: a run from
+// first to last, hanging from the queue's tail as it was before (its anchor), or from its head
+// if the queue was empty. Its journal then puts the queues back. When the walk begins, each
+// segment is spliced in where the pass put it, between its anchor and whatever the game has
+// hung from the anchor since; when the walk is done, the links are put back. Between the two
+// the guest runs only the walk, on its own thread.
+struct Segment {
+    uint32_t queues;  // the queues' address (the queue table's +32)
+    uint32_t anchor;  // the node it hangs from; 0 for the queue's head
+    uint32_t first, last;
+    int q;
+};
+std::vector<Segment> s_segs[2];
+struct Spliced {
+    uint32_t at, old, now;
+};
+std::vector<Spliced> s_spliced;
+
+// The four queues ({head, tail} each), before a pass.
+struct Queues {
+    uint32_t at = 0, head[4] = {}, tail[4] = {};
+    void take() {
+        at = mem_r32(kQueueTable + 32);
+        if (!in_ram(at)) return;
+        for (int q = 0; q < 4; q++) {
+            head[q] = mem_r32(at + q * 8);
+            tail[q] = mem_r32(at + q * 8 + 4);
+        }
+    }
+};
+
+// After a pass or the second flush, before its journal puts the queues back: the segments it
+// added (above), for `half`. False, keeping none, if a queue's new nodes are not a run in the
+// pass's room hanging from where the queue ended.
+bool take_segments(const Queues& before, int half) {
+    if (!in_ram(before.at)) return true;
+    if (mem_r32(kQueueTable + 32) != before.at) return false;
+    Segment add[4];
+    int n = 0;
+    for (int q = 0; q < 4; q++) {
+        const uint32_t head = mem_r32(before.at + q * 8), tail = mem_r32(before.at + q * 8 + 4);
+        if (head == before.head[q] && tail == before.tail[q]) continue;
+        Segment s{before.at, before.head[q] ? before.tail[q] : 0u, 0u, tail, q};
+        if (s.anchor && !in_ram(s.anchor)) return false;
+        s.first = s.anchor ? mem_r32(s.anchor + 4) : head;
+        uint32_t node = s.first;
+        for (int steps = 0;; node = mem_r32(node + 4)) {
+            if (!in_arena(node) || ++steps > 1 << 20) return false;
+            if (node == s.last) break;
+        }
+        add[n++] = s;
+    }
+    for (int i = 0; i < n; i++) {
+        const Segment& s = add[i];
+        // Hanging from the same anchor as the queue's last segment: the game added nothing to
+        // the queue between them, so the two are one run.
+        Segment* prev = nullptr;
+        for (size_t k = s_segs[half].size(); k-- > 0;)
+            if (s_segs[half][k].q == s.q && s_segs[half][k].queues == s.queues) {
+                prev = &s_segs[half][k];
+                break;
+            }
+        if (prev && prev->anchor == s.anchor) {
+            mem_w32(prev->last + 4, s.first);
+            prev->last = s.last;
+        } else {
+            s_segs[half].push_back(s);
+        }
+        s_segments++;
+    }
+    return true;
+}
 
 // Most models don't go into the queues while they draw: they add an entry (a sort key and a
 // packet of queue nodes) to one of two lists (count at +0, entries at +28; sda-26336 and
@@ -156,31 +265,65 @@ std::vector<uint8_t> s_saved_bytes;
 bool s_walk_extra;
 uint32_t s_walk_fill;  // what the gather pipe held when the walk came to them
 
-void record_undone(uint32_t addr, const uint8_t* written, uint32_t len, void* user) {
-    auto* v = static_cast<std::vector<uint8_t>*>(user);
-    if (v->size() + len + 8 > kRedoMax) return;
+void record_run(std::vector<uint8_t>* v, uint32_t addr, const uint8_t* written, uint32_t len) {
+    if (!len || v->size() + len + 8 > kRedoMax) return;
     const uint8_t head[8] = {uint8_t(addr >> 24), uint8_t(addr >> 16), uint8_t(addr >> 8), uint8_t(addr),
                              uint8_t(len >> 24),  uint8_t(len >> 16),  uint8_t(len >> 8),  uint8_t(len)};
     v->insert(v->end(), head, head + 8);
     v->insert(v->end(), written, written + len);
 }
+// What the pass wrote to the game's bookkeeping of the buffer -- the write state, the queue
+// table, the queues and the links of their last nodes -- is put back and not redone: the walk
+// gets the pass's nodes by splicing (above), and the game's own lists and nodes go where they
+// would have without the pass.
+struct RedoTo {
+    std::vector<uint8_t>* out;
+    MemRange skip[12];
+    int nskip = 0;
+};
+void record_undone(uint32_t addr, const uint8_t* written, uint32_t len, void* user) {
+    auto* r = static_cast<RedoTo*>(user);
+    uint32_t a = addr, end = addr + len;
+    while (a < end) {
+        // The next skipped range at or after a, and the bytes before it.
+        uint32_t cut = end, resume = end;
+        for (int i = 0; i < r->nskip; i++) {
+            const MemRange& s = r->skip[i];
+            if (s.high <= a || s.low >= end) continue;
+            const uint32_t lo = s.low > a ? s.low : a;
+            if (lo < cut || (lo == cut && s.high > resume)) {
+                cut = lo;
+                resume = s.high < end ? s.high : end;
+            }
+        }
+        record_run(r->out, a, written + (a - addr), cut - a);
+        a = resume > cut ? resume : end;
+    }
+}
 
 // The second pass's commands go through the gather pipe, which hands the GPU 32 bytes at a
 // time, and a sync command (a token, the end of a frame) takes effect when its line is handed
-// over. So that the game's own commands after them are handed over at the same instructions as
-// on the console, the pipe is filled with no-ops (zero bytes) to the end of the line, which also
-// hands over the pass's last commands, and then with as many as it held when the pass began.
+// over. They are diverted (gcn-recomp's gp_divert_begin): they go to the GPU without passing
+// through the FIFO in the game's memory, which, its write pointer and the pipe's partial line
+// stay as the game left them, so the game's own commands after them land where, and are
+// handed over when, they would on the console. If the GPU hasn't read the FIFO up to the
+// game's commands, the divert is refused and the commands go into the FIFO, and then, so that
+// the game's own commands after them are still handed over at the same instructions, the pipe
+// is filled with no-ops (zero bytes) to the end of the line, which also hands over the pass's
+// last commands, and then with as many as it held when the pass began.
 void pipe_restore(uint32_t fill) {
     if (g_gp_len)
         for (uint32_t n = 32 - g_gp_len; n > 0; n--) gp_write8(0);
     for (uint32_t n = fill; n > 0; n--) gp_write8(0);
 }
 
+bool s_walk_diverted;
 void walk_enter(int half) {
     if (s_walk_extra) return;
     s_walk_extra = true;
     s_walk_fill = g_gp_len;
     clock_uncounted_begin();
+    s_walk_diverted = gp_divert_begin();  // before the swap: the game's partial line is handed over first
     const std::vector<uint8_t>& r = s_redo[half];
     for (size_t i = 0; i + 8 <= r.size();) {
         const uint32_t addr = uint32_t(r[i]) << 24 | r[i + 1] << 16 | r[i + 2] << 8 | r[i + 3];
@@ -197,7 +340,8 @@ void walk_enter(int half) {
 // The nodes' last commands are handed over while their memory is swapped in.
 void walk_leave() {
     if (!s_walk_extra) return;
-    pipe_restore(s_walk_fill);
+    if (s_walk_diverted) gp_divert_end();
+    else pipe_restore(s_walk_fill);
     for (size_t i = s_saved.size(); i-- > 0;)
         memcpy(mem_ptr(s_saved[i].addr), &s_saved_bytes[s_saved[i].at], s_saved[i].len);
     s_saved.clear();
@@ -305,30 +449,21 @@ struct Diff {
 // behind than its display lists: a byte in the object (+0x100), flags in its model's records,
 // the GX library's record of the state it set, and other globals. The game's logic reads some
 // of them later, and the console's game never saw them change, so the second pass runs under
-// a write journal (gcn-recomp, mem_journal_begin) that puts back everything it wrote except
-// what its display lists need: the room it drew into (between the half's next list and its
-// lowest queue node, as they were before), the write position, the queues' table and heads,
-// and the link word of each queue's last node (a node is {list, next, size}; a packet's +4 is
-// one): a node added to a queue is linked from there, and the game's own nodes added after it
-// hang from it.
-constexpr int kKeepMax = 8;
-int journal_keep(MemRange* keep) {
-    const uint32_t state = mem_r32(kWriteState);
-    const uint32_t top = mem_r32(queue_top_address());
-    const uint32_t queues = mem_r32(kQueueTable + 32);
+// a write journal (gcn-recomp, mem_journal_begin) that puts back everything it wrote to the
+// game's memory. Its display lists and queue nodes are in its own room (above), which the
+// journal doesn't cover; the links that hang its nodes in the queues are kept as segments
+// (above) and spliced in for the walk; and what else its lists need (vertices, matrices kept
+// with a model) is kept as runs to redo (s_redo) while the walk runs them. The game's
+// bookkeeping of the buffer is not redone (RedoTo): these ranges of it.
+int bookkeeping(MemRange* r, const Queues& q) {
     int n = 0;
-    if (in_ram(state)) {
-        keep[n++] = {state, state + 16};
-        const uint32_t cur = mem_r32(state + 8);
-        if (in_ram(cur) && in_ram(top) && top > cur) keep[n++] = {cur, top};
-    }
-    keep[n++] = {kQueueTable, kQueueTable + 0x60};
-    if (in_ram(queues)) {
-        keep[n++] = {queues, queues + 0x40};
-        for (int q = 0; q < 4; q++) {
-            const uint32_t tail = mem_r32(queues + q * 8 + 4);
-            if (in_ram(tail)) keep[n++] = {tail + 4, tail + 8};
-        }
+    const uint32_t state = mem_r32(kWriteState);
+    if (in_ram(state)) r[n++] = {state, state + 16};
+    r[n++] = {kQueueTable, kQueueTable + 0x60};
+    if (in_ram(q.at)) {
+        r[n++] = {q.at, q.at + 0x40};
+        for (int i = 0; i < 4; i++)
+            if (q.head[i] && in_ram(q.tail[i])) r[n++] = {q.tail[i] + 4, q.tail[i] + 8};
     }
     return n;
 }
@@ -351,50 +486,15 @@ extern "C" uint32_t sfassault_draw_callback(uint32_t object) {
 extern "C" void sfassault_draw_callback_done(uint32_t outer) { s_object = outer; }
 
 namespace {
-// The room left between the half's next display list and its lowest queue node; -1 if the
-// write state doesn't lie in that room (the lists ran into the nodes).
+// The room left between the next display list and the lowest queue node (the pass's own, while
+// it runs); -1 if the write state doesn't lie in that room (the lists ran into the nodes).
 int64_t free_room() {
     const uint32_t state = mem_r32(kWriteState);
     if (!in_ram(state)) return -1;
     const uint32_t cur = mem_r32(state + 8), top = mem_r32(queue_top_address());
-    if (!in_ram(cur) || !in_ram(top) || top < cur) return -1;
+    if (!valid(cur) || !valid(top) || top < cur) return -1;
     return (int64_t)(top - cur);
 }
-
-// What a pass's journal keeps besides the free room, as it was before the pass, so an undone
-// pass can put it back: the write state, the queue table, the queues and their last links.
-struct Linkage {
-    uint32_t state = 0, queues = 0;
-    uint32_t state_words[4], table[0x60 / 4], queue_words[0x40 / 4];
-    uint32_t tail_at[4], tail_word[4];
-    int tails = 0;
-    void take() {
-        state = mem_r32(kWriteState);
-        if (in_ram(state))
-            for (int i = 0; i < 4; i++) state_words[i] = mem_r32(state + i * 4);
-        for (int i = 0; i < 0x60 / 4; i++) table[i] = mem_r32(kQueueTable + i * 4);
-        queues = mem_r32(kQueueTable + 32);
-        tails = 0;
-        if (in_ram(queues)) {
-            for (int i = 0; i < 0x40 / 4; i++) queue_words[i] = mem_r32(queues + i * 4);
-            for (int q = 0; q < 4; q++) {
-                const uint32_t tail = mem_r32(queues + q * 8 + 4);
-                if (in_ram(tail)) {
-                    tail_at[tails] = tail + 4;
-                    tail_word[tails++] = mem_r32(tail + 4);
-                }
-            }
-        }
-    }
-    void put_back() const {
-        if (in_ram(state))
-            for (int i = 0; i < 4; i++) mem_w32(state + i * 4, state_words[i]);
-        for (int i = 0; i < 0x60 / 4; i++) mem_w32(kQueueTable + i * 4, table[i]);
-        if (in_ram(queues))
-            for (int i = 0; i < 0x40 / 4; i++) mem_w32(queues + i * 4, queue_words[i]);
-        for (int t = 0; t < tails; t++) mem_w32(tail_at[t], tail_word[t]);
-    }
-};
 
 // Objects whose callback took too much room in a pass: left out of the passes after it.
 uint32_t s_too_big[64];
@@ -409,6 +509,7 @@ void add_too_big(uint32_t object) {
     s_too_big_next = (s_too_big_next + 1) % 64;
     if (s_too_big_count < 64) s_too_big_count++;
 }
+uint64_t s_bad_segments;  // passes undone because their nodes didn't make segments
 }  // namespace
 
 extern "C" void sfassault_draw_list_done(CPU* c) {
@@ -418,27 +519,36 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     while (first > 0 && s_far[first - 1].depth == s_depth) first--;
     s_depth--;
     if (first == s_far_count) return;
+    const int half = mem_r32(kHalfIndex) & 1;
+    const uint32_t state = mem_r32(kWriteState);
+    const uint32_t top_at = queue_top_address();
+    if (!in_ram(state) || !arena_ready(half)) {
+        s_far_count = first;
+        return;
+    }
     // The second pass, on a copy of the CPU as fn_8003CA20 leaves it, its frame still there.
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;
-    const int half = mem_r32(kHalfIndex) & 1;
-    const uint32_t top_before = mem_r32(queue_top_address());
     const bool diff = s_diff.on();
     if (diff) s_diff.take();
-    MemRange keep[kKeepMax];
-    const int nkeep = journal_keep(keep);
+    Queues before;
+    before.take();
+    RedoTo redo{&s_redo[half]};
+    redo.nskip = bookkeeping(redo.skip, before);
     if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
     s_extra_frame = s_trace_frame;
     for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
     const int extra_before[2] = {s_extra_count[0], s_extra_count[1]};
-    Linkage linkage;
-    linkage.take();
-    const double half_size = (double)(mem_r32(kTotalSize) / 2);
-    bool undo = false;
+    const double room_size = (double)s_arena_size;
+    bool undo = false, too_much = false;
     const uint32_t fill = g_gp_len;
     const uint32_t wptr_before = pi_fifo_wptr();
-    mem_journal_begin(keep, nkeep);
+    mem_journal_begin(nullptr, 0);
     clock_uncounted_begin();
+    const bool diverted = gp_divert_begin();
+    // The pass's own room in place of the game's.
+    mem_w32(state + 8, s_arena_cur[half]);
+    mem_w32(top_at, s_arena_top[half]);
     s_pass2 = true;
     for (int i = first; i < s_far_count; i++) {
         const uint32_t object = s_far[i].object;
@@ -452,29 +562,35 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         p->lr = 0x8003CA68u;
         const uint32_t outer = sfassault_draw_callback(object);
         if (s_trace.on()) {
-            const uint32_t state = mem_r32(kWriteState);
-            fprintf(s_trace.f, "P %08X %08X cur %08X top %08X%c", object, callback,
-                    in_ram(state) ? mem_r32(state + 8) : 0u, mem_r32(queue_top_address()), '\n');
+            fprintf(s_trace.f, "P %08X %08X cur %08X top %08X%c", object, callback, mem_r32(state + 8),
+                    mem_r32(top_at), '\n');
             fflush(s_trace.f);
         }
         call_indirect(p, callback);
         sfassault_draw_callback_done(outer);
         s_regions++;
         const int64_t left = free_room();
-        if (left < 0 || (double)left < half_size * kHardFree) {
-            undo = true;
+        if (left < 0 || (double)left < room_size * kHardFree) {
+            undo = too_much = true;
             add_too_big(object);
             break;
         }
     }
     s_pass2 = false;
-    if (s_trace.on()) fprintf(s_trace.f, "G %u %u %08X %08X%c", fill, g_gp_len, wptr_before, pi_fifo_wptr(), '\n');
-    pipe_restore(fill);
+    if (s_trace.on()) fprintf(s_trace.f, "G %u %u %08X %08X %d%c", fill, g_gp_len, wptr_before, pi_fifo_wptr(), diverted ? 1 : 0, '\n');
+    if (diverted) gp_divert_end();
+    else pipe_restore(fill);
     collect_entries();  // the rest of the pass's entries, for the second flush
+    const uint32_t cur_after = mem_r32(state + 8), top_after = mem_r32(top_at);
+    if (!undo && (!in_arena(cur_after) || !in_arena(top_after) || cur_after > top_after)) undo = true;
+    if (!undo && !take_segments(before, half)) {
+        undo = true;
+        if (s_bad_segments++ < 4)
+            fprintf(stderr, "[second pass] frame %u: a pass's queue nodes are not a run in its room; it is undone\n", s_trace_frame);
+    }
     if (undo) {
-        // Put back what the journal would keep, drop the pass's entries, and keep nothing of its
-        // writes for the walk: the frame draws no more than the game's own.
-        linkage.put_back();
+        // Drop the pass's entries, and keep nothing of its writes for the walk: the frame draws
+        // no more than the game's own. Its room is left as it was before it.
         s_extra_count[0] = extra_before[0];
         s_extra_count[1] = extra_before[1];
         clock_uncounted_end();
@@ -482,36 +598,55 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         mem_journal_end();
         s_far_count = first;
         s_undone_passes++;
-        if (s_trace.on()) fprintf(s_trace.f, "U %08X%c", linkage.state, '\n');
+        if (s_trace.on()) fprintf(s_trace.f, "U %d%c", too_much ? 1 : 0, '\n');
         return;
     }
+    s_arena_cur[half] = cur_after;
+    s_arena_top[half] = top_after;
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
-    if (diff) {  // everything the pass wrote, before the journal puts most of it back
-        for (int k = 0; k < nkeep; k++)
-            fprintf(stderr, "[draw diff] keep %08X-%08X%c", keep[k].low, keep[k].high, '\n');
-        fprintf(stderr, "[draw diff] top %08X -> %08X%c", top_before, mem_r32(queue_top_address()), '\n');
+    if (diff) {  // everything the pass wrote, before the journal puts it back
+        fprintf(stderr, "[draw diff] room %08X-%08X%c", cur_after, top_after, '\n');
         s_diff.report(s_far + first, s_far_count - first);
     }
-    mem_journal_end_undone(record_undone, &s_redo[half]);
+    mem_journal_end_undone(record_undone, &redo);
     s_far_count = first;
-    const uint32_t top_after = mem_r32(queue_top_address());
-    if (s_trace.on()) {
-        const uint32_t state = mem_r32(kWriteState);
-        fprintf(s_trace.f, "T %d %08X %08X state %08X cur %08X%c", half, top_before, top_after, state,
-                in_ram(state) ? mem_r32(state + 8) : 0u, '\n');
-    }
-    if (top_after < top_before && s_span_count[half] < 256) s_spans[half][s_span_count[half]++] = {top_after, top_before};
+    if (s_trace.on())
+        fprintf(s_trace.f, "T %d room %08X %08X state %08X cur %08X top %08X%c", half, cur_after, top_after, state,
+                mem_r32(state + 8), mem_r32(top_at), '\n');
 }
 
-// fn_801751BC's walk of the queues: whether a node is one the second pass added, and the end
-// of the walk.
-bool extra_node(uint32_t node) {
+// fn_801751BC's walk of the queues: whether a node is one the second pass added (it lies in its
+// room), the walk's start and the end of the walk.
+bool extra_node(uint32_t node) { return in_arena(node); }
+
+// At the walk's start (8017522C): the half's segments spliced into the queues.
+extern "C" void sfassault_walk_begin() {
     const int half = mem_r32(kHalfIndex) & 1;
-    for (int i = 0; i < s_span_count[half]; i++)
-        if (node >= s_spans[half][i].low && node < s_spans[half][i].high) return true;
-    return false;
+    s_spliced.clear();
+    const uint32_t queues = mem_r32(kQueueTable + 32);
+    for (const Segment& s : s_segs[half]) {
+        if (s.queues != queues) {
+            s_splice_misses++;
+            continue;
+        }
+        const uint32_t at = s.anchor ? s.anchor + 4 : s.queues + s.q * 8;
+        const uint32_t old = mem_r32(at);
+        mem_w32(s.last + 4, old);
+        mem_w32(at, s.first);
+        s_spliced.push_back({at, old, s.first});
+    }
 }
+// The links put back, in the reverse order.
+void unsplice() {
+    for (size_t i = s_spliced.size(); i-- > 0;) {
+        const Spliced& s = s_spliced[i];
+        if (mem_r32(s.at) == s.now) mem_w32(s.at, s.old);
+        else s_splice_misses++;
+    }
+    s_spliced.clear();
+}
+
 // The walk's loop: a node about to run, the back-edge to the next (whether to leave it
 // uncounted), and the end of a queue.
 extern "C" void sfassault_walk_node(uint32_t node) {
@@ -532,10 +667,9 @@ extern "C" void sfassault_walk_leave() {
 }
 // The game's own flush (fn_80176C74) and the lists' reset (fn_80176690), on entry. The
 // callbacks the pass runs may flush the lists, as the game's pass does between its layers, but
-// what the flush links in the pass would be put back by its journal, all but the queues' heads:
-// a queue's tail would be left on a packet already in its chain, and the game's next packet
-// would cut the rest of the chain off. So in the pass the flush links nothing; its entries are
-// kept aside like the rest, for the second flush. A reset in the pass keeps its entries first.
+// what the flush links in the pass would be put back by its journal. So in the pass the flush
+// links nothing; its entries are kept aside like the rest, for the second flush. A reset in the
+// pass keeps its entries first.
 extern "C" int sfassault_flush_enter() {
     if (!s_pass2) return 0;
     collect_entries();
@@ -547,26 +681,23 @@ extern "C" void sfassault_lists_reset() {
     s_listed[0] = s_listed[1] = 0;
 }
 
-// fn_80176C74's exit: link the second pass's entries.
+// fn_80176C74's exit: link the second pass's entries. Their packets lie in the pass's room; what
+// the flush links them into the queues with is kept as segments (above) and put back, like
+// everything else it writes to the game's memory.
 extern "C" void sfassault_flush_done(CPU* c) {
     if (s_trace.on())
         fprintf(s_trace.f, "C %d %d %d %u %u\n", s_pass2 ? 1 : 0, s_flush2 ? 1 : 0, s_extra_count[0] + s_extra_count[1],
                 mem_r32(kSortList[0]), mem_r32(kSortList[1]));
     if (s_flush2 || s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
-    // What linking writes: the queues' heads and the link word of each queue's last packet
-    // (journal_keep), the link word (+8) of each packet linked, and nothing else.
-    static MemRange keep[kKeepMax + 2 * 4096];
-    int n = journal_keep(keep);
-    for (int l = 0; l < 2; l++)
-        for (int i = 0; i < s_extra_count[l]; i++) {
-            const uint32_t packet = s_extra[l][i].packet;
-            if (in_ram(packet)) keep[n++] = {packet + 8, packet + 12};
-        }
+    const int half = mem_r32(kHalfIndex) & 1;
+    Queues before;
+    before.take();
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;
     const uint32_t fill = g_gp_len;
-    mem_journal_begin(keep, n);
+    mem_journal_begin(nullptr, 0);
     clock_uncounted_begin();
+    const bool diverted = gp_divert_begin();
     for (int l = 0; l < 2; l++) {
         const uint32_t base = mem_r32(kSortList[l] + 28);
         const uint32_t room = mem_r32(c->r[13] + (uint32_t)kSortListRoom[l]);
@@ -584,33 +715,44 @@ extern "C" void sfassault_flush_done(CPU* c) {
     call_indirect(p, kFlush);
     s_flush2 = false;
     if (s_trace.on()) fprintf(s_trace.f, "L %u %u%c", fill, g_gp_len, '\n');
-    pipe_restore(fill);
+    if (diverted) gp_divert_end();
+    else if (g_gp_len != fill) pipe_restore(fill);
+    if (!take_segments(before, half) && s_bad_segments++ < 4)
+        fprintf(stderr, "[second pass] frame %u: the second flush's packets are not a run in the room; left out\n", s_trace_frame);
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
     mem_journal_end();
     s_extra_count[0] = s_extra_count[1] = 0;
 }
 
+namespace {
+// A half's segments, room and kept writes, dropped.
+void forget_half(int half) {
+    s_segs[half].clear();
+    s_redo[half].clear();
+    s_arena_cur[half] = s_arena_top[half] = 0;
+}
+}  // namespace
+
 // fn_801752CC: a half of the display-list buffer starts afresh (entry: its top's address in the
-// queue table). Its nodes from earlier frames are gone, and the game's own may now lie where
-// they were: a run of frames that draws nothing leaves a half unwalked, its spans kept.
+// queue table). Its nodes from earlier frames are gone: a run of frames that draws nothing
+// leaves a half unwalked, its segments kept until here.
 extern "C" void sfassault_half_reset(uint32_t top_address) {
     const int half = (int)((top_address - (kQueueTable + 40)) / 4) & 1;
     if (s_trace.on()) fprintf(s_trace.f, "R %d %08X %llu%c", half, mem_r32(top_address), (unsigned long long)g_vcount, '\n');
-    s_span_count[half] = 0;
-    s_redo[half].clear();
+    forget_half(half);
 }
 
 extern "C" void sfassault_queue_walk_done() {
     walk_leave();
-    s_redo[mem_r32(kHalfIndex) & 1].clear();
+    unsplice();
     trace_point('W');
     if (s_trace.on()) {
         const uint32_t state = mem_r32(kWriteState);
         fprintf(s_trace.f, "w %d cur %08X top %08X%c", mem_r32(kHalfIndex) & 1,
                 in_ram(state) ? mem_r32(state + 8) : 0u, mem_r32(queue_top_address()), '\n');
     }
-    s_span_count[mem_r32(kHalfIndex) & 1] = 0;
+    forget_half(mem_r32(kHalfIndex) & 1);
 }
 
 
