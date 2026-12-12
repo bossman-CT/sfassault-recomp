@@ -47,3 +47,75 @@ movies.
 On the `title-short` route with "Logos and movie" the title shows at about frame 300; the
 original reaches it at about 720 when every logo and the movie are skipped with buttons,
 and plays the whole movie (over 2600 frames) when nothing is pressed.
+
+## Faster menus
+
+`game.faster_menus` (`src/faster_menus.cpp`): Off or On. Game > Quality of life > Faster menus.
+Off by default. This setting is the host's alone: it changes no game state and is not logged,
+so a replay is exact with it on or off.
+
+### What the transitions are
+
+The title and the main menu are one task of `m2.rel` (module 6). Its update function is at
++0x11B9C in the module's code (0x81821C9C where gcn-recomp places the module). It keeps the
+screen it shows in the byte at +0x50 (the table is in `exit-to-desktop.md`). Measured on a
+replay, in frames of the game (60 a second):
+
+| State | What it shows | Frames |
+|---|---|---|
+| 0x5A | The title coming in | 106 after boot, 38 on a return to it |
+| 0x5B | The title waits for Start | until a press |
+| 0x5C | The main menu coming in | 29 |
+| 0x5D | The main menu waits for input | until a press |
+| 0x5E | The main menu going out to the screen behind it | 30 (two parts of 15) |
+| 0x5F | The screen behind it (Single Mode and the others) | until it ends |
+
+State 0x5F is not this task's own animation. The task hands the screen to the game's other
+code and takes no input while it runs.
+
+### Why the clock, not the time step
+
+The task adds the game's time step (the float at 0x80385B00) to some counters. Scaling the
+time step shortened only state 0x5E (30 frames to 15). The ends of 0x5A and 0x5C depend on an
+animation object reaching its last frame (the task copies its frame to +0x90), and that
+object steps once a frame whatever the time step. A scaled time step also changes the game's
+state, which a replay would have to log.
+
+So the option leaves the game alone. While the task is in state 0x5A, 0x5C or 0x5E, the
+clock runs at twice real time (`clock_set_scale`), and the same game frames pass in half the
+wall time. The guest sees the same virtual time, the same inputs on the same frames and the
+same states on the same frames. The states that wait for the player run at the normal speed.
+
+`clock_set_scale` needed a fix for this (gcn-recomp 011a9c4): the pacer compares virtual
+time divided by the scale with the host clock, so putting the scale back made the guest wait
+for the time it had saved. A change of scale now keeps the pacer's lead or lag.
+
+### Measured
+
+A replay at real time, wall time between states, Off and On:
+
+| State | Off | On |
+|---|---|---|
+| 0x5A, the title coming in (first time) | 1.75 s | 0.88 s |
+| 0x5C, the main menu coming in | 0.48 s | about 0.37 s |
+| 0x5E, the main menu going out | 0.62 s | 0.30 s |
+
+The states changed on the same game frames in both runs.
+
+What the option does not change:
+
+- The memory card check before the title (states 0x02 and 0x04).
+- The "Searching for targets" loading screen. Its length is the load, not a timer (see the
+  note in issue #41).
+- The screens behind the main menu.
+- The fades between the game's flow states.
+
+Not checked: how the audio sounds while the clock runs fast.
+
+### Testing
+
+The `title-short` route with presses added (Start to leave the opening movie, A on the title,
+A on the main menu, B in the next screen) shows the states. Put `game.faster_menus = on` in a
+settings file and pass it with `--settings=`, or pass `--set=game.faster_menus=on`. Both reach
+the setting during a replay. Check with a direct launch: a script that passes `--set=...` to
+the game through a wrapper can lose it.

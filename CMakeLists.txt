@@ -13,11 +13,12 @@ gcn_enable_languages()
 # run time with OSLink. Each is recompiled at a canonical address (gcn-recomp docs/rels.md),
 # using its symbols in analysis/rels/<module>.txt.
 #
-# m7, m8 and m009 all have module ID 11, which gcn-recomp's linker rejects. Until it can
-# take several modules per ID (issue #22), only m8 is built: mb02 and mb10a import from it.
+# m7, m8 and m009 all have module ID 11. gcn-recomp's linker tells them apart by what
+# imports them and by their section sizes. mb02 and mb10a link against m8 (issue #22).
 set(SFASSAULT_RELS
   md0 md1 md2 m0 m1 m10 m2 m3 m4 m5 m6 m8 m9
-  mb01a mb01b mb02 mb05 mb10a mbg0 mbg1 mbg2)
+  mb01a mb01b mb02 mb05 mb10a mbg0 mbg1 mbg2
+  m7 m009)
 list(TRANSFORM SFASSAULT_RELS APPEND .rel OUTPUT_VARIABLE SFASSAULT_REL_FILES)
 
 gcn_add_game(
@@ -37,9 +38,11 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/onfoot_modern.cpp
           ${CMAKE_SOURCE_DIR}/src/skip_intro.cpp
           ${CMAKE_SOURCE_DIR}/src/cutscenes.cpp
+          ${CMAKE_SOURCE_DIR}/src/faster_menus.cpp
           ${CMAKE_SOURCE_DIR}/src/exit_to_desktop.cpp
           ${CMAKE_SOURCE_DIR}/src/draw_distance.cpp ${CMAKE_SOURCE_DIR}/src/second_pass.cpp ${CMAKE_SOURCE_DIR}/src/wide_cull.cpp
           ${CMAKE_SOURCE_DIR}/src/bug_report.cpp
+          ${CMAKE_SOURCE_DIR}/src/free_aim.cpp
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
 

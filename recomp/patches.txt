@@ -207,3 +207,11 @@
 8007CBB4 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 4, 2, 1, 1, 1, 31); }  # fn_8007C7A4: thrust from the stick
 8007CBC8 { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 1, 2, 4, 1, 1, 1, 31); }  # fn_8007C7A4: lift
 8007CD2C { void sfassault_vstep(CPU*, int, int, int, int, int, int, int); sfassault_vstep(c, 0, 1, 30, 0, 1, 1, 31); }  # fn_8007C7A4: gravity
+
+# On foot: free camera and free aim (issue #117, src/free_aim.cpp, docs/dev/free-aim.md).
+# fn_8003ED3C builds each player's view from its camera object (r31: +0x114 the player,
+# +0x40 the camera handed to fn_800182F0, its world matrix at +0x90).
+8003F144 { void sfa_freecam_view(CPU*); sfa_freecam_view(c); c->lr = 0x8003F148u; fn_800182F0(c); }
+# fn_8003F224, the camera task's update, has just copied its controllers' blended result into
+# the task (r30): the eye at +0x40, pitch, yaw and roll at +0x50 to +0x58. The free camera turns it here.
+8003F868 { void sfa_freecam_orbit(CPU*); sfa_freecam_orbit(c); } { uint32_t ea = (c->r[30] + (uint32_t)576); double v = LDF32(ea); c->f[1].d = v; c->ps1[1] = v; }
