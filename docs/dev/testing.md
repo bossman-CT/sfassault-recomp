@@ -118,6 +118,24 @@ $env:SFASSAULT_UPDATE_API = 'http://127.0.0.1:8765/releases-new'   # also: -bad 
 address. `SFASSAULT_PLAY_ARGS='--hidden'` with `SDL_AUDIODRIVER=dummy` starts the game
 hidden and silent. The launcher never reads these in a normal run.
 
+## Versus without four controllers
+
+`GCN_INPUT` presses buttons on any port: `2/900:A:10` presses A on port 2 at frame 900, and a
+port the script presses on counts as plugged in for the whole run. So a script alone can pick
+2, 3 or 4 players and play a versus match (#116). Boot timing differs a little from run to
+run, so a long script drifts away from the menus. Build it in steps instead:
+
+1. Run a short script hidden, with frame dumps, and look where it got to.
+2. Replay that run's recording (`--replay=saves\inputs\<stamp>`) with the next presses in
+   `GCN_INPUT`, at frames after the recording's end. The script takes over where the replay
+   stops, and the replay is exact, so the next presses land on the screen you saw.
+3. Repeat. The last run's recording is the route to keep (`route.ps1 save`).
+
+The menus run Single Mode / VS Mode / Options / Bonus Game, then Number of Players (2, 3 or
+4), VS Setup (free-for-all or teams), Select Stage (Y: Rules), Select Vehicle and Select
+Player (A three times per port: profile, character, handicap), then Start. Ports 2-4 need
+no `controls.txt` for this.
+
 ## What stays on your machine
 
 Recordings, routes, baselines and frame dumps hold your inputs, memory card data and images
