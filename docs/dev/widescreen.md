@@ -132,6 +132,32 @@ and test as they are and uses the second pass (`docs/dev/second-pass.md`):
   rest, so nothing is drawn twice. An object draw distance marked as well is drawn whole, to the
   wide frame's edges.
 
+### The view test before the joints (issue #149)
+
+Before the joints, there is a test for the whole model. Most draw callbacks ask `fn_80068C7C` for
+the model's share of its draw range (`docs/dev/draw-distance.md`). That function first tests the
+model's bounding sphere against a view cone in the camera: the sine and cosine of its half-angle
+across at camera `+148` and `+152`, and a ratio at `+32` for its height (`fn_800182F0` sets all
+three). Outside the cone, the share is -1 and the callback draws nothing. The cone is the 4:3
+view. So a model that lies wholly in a strip that widescreen adds is not drawn, whatever its
+joints. When the camera or the model moves, the model's sphere crosses the 4:3 edge, and the
+whole model appears or disappears in the strip. On Katina on foot the hangars and towers at the
+far left and right did this (replay `katina-wide2`, frame 37857: a hangar at x 0 to 125 of 853
+disappears while the camera does not move; at 4:3 that place is off the screen).
+
+The share hooks of draw distance (`src/draw_distance.cpp`) already run `fn_80068C7C` again on
+a copy of the CPU. At widescreen that shadow evaluation now sees the wide frame's cone:
+`wide_cull::widen_view` writes it over the camera's three words (the half-angle's tangent times
+the factor the frame is wider by, the height kept), and puts the game's words back right after.
+The game's own call reads the game's words. A model that only the wide cone draws marks its
+object for the second pass, as draw distance does, so it is drawn whole, to the wide frame's
+edges. In the second pass the call itself sees the wide cone.
+
+The second pass also gave share -1 to every model the game's pass drew at full strength, to draw
+nothing twice, at draw distance 2x and above. That removed the joints in the strips that the
+joint test marked for such a model. Now a model of an object that wide culling marked still
+draws in the second pass, and only its joints in the strips (`draw_distance::game_drew_model`).
+
 At 4:3 nothing is marked and every verdict is the game's. An orthographic view (`fn_80180F0C`)
 has no wide planes. `SFASSAULT_WIDE_CULL=0` turns it off at widescreen, to compare.
 `SFASSAULT_WIDE_CULL_LOG=1` prints, every 600 frames, the culled joints tested, the objects

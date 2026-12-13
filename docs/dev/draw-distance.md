@@ -88,7 +88,13 @@ on a copy of the CPU at the other distance:
 - In the game's own pass, at the setting's distance: when that would draw a model the game's
   distance leaves out, or draws faded, its object is marked for the second pass.
 - In the second pass, at the game's distance: when that draws the model at full strength, the
-  game's pass drew it, and the second pass is told it is out of range.
+  game's pass drew it, and the second pass is told it is out of range. An object that wide
+  culling marked still draws it, but only its joints in the strips widescreen adds.
+
+`fn_80068C7C` also tests the model against the game's 4:3 view. At widescreen the shadow
+evaluation in the game's own pass sees the wide frame's view, and the call in the second pass
+does too, so a model that lies wholly in a strip widescreen adds is drawn (issue #149,
+`docs/dev/widescreen.md`). This happens at Original too, where no other share is evaluated.
 
 A model the game draws faded (0.8 to 1 of its range) is drawn faded by the game's own pass, as on
 the console, and again at full strength by the second pass; the faded copy blends over the full

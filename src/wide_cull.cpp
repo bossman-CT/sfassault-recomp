@@ -21,6 +21,9 @@
 // At 4:3 (widescreen off) nothing is marked and every verdict is the game's.
 // SFASSAULT_WIDE_CULL=0 turns it off at widescreen, to compare; SFASSAULT_WIDE_CULL_LOG=1 prints
 // counts every 600 frames. See docs/dev/widescreen.md.
+#include "wide_cull.h"
+
+#include "draw_distance.h"
 #include "gx/render_gl.h"
 #include "runtime.h"
 #include "second_pass.h"
@@ -44,12 +47,22 @@ constexpr uint32_t kView = 0x802FA3C0u;
 constexpr uint32_t kMode = 0x80385938u;  // sda-30696: 2 when the tests check the whole view
 constexpr uint32_t kNear = 0x803868F4u;  // sda-26668: culled when view z - radius >= it
 constexpr uint32_t kFar = 0x803868F0u;   // sda-26672: culled when view z + radius <= it
+// The camera fn_80068C7C tests a model's sphere against (sda-32656), and the cone's words in it:
+// the sine and cosine of its half-angle across, and the ratio that gives its height
+// (fn_800182F0 sets all three).
+constexpr uint32_t kCamera = 0x80385190u;
+constexpr uint32_t kConeSin = 148, kConeCos = 152, kConeRatio = 32;
 
 float rf(uint32_t a) {
     const uint32_t u = mem_r32(a);
     float f;
     memcpy(&f, &u, 4);
     return f;
+}
+void wf(uint32_t a, float f) {
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    mem_w32(a, u);
 }
 
 bool enabled() {
@@ -69,7 +82,7 @@ bool s_valid;
 float s_wide[2][4];
 
 // Counts for the log.
-uint64_t s_tested, s_marked, s_drawn, s_mismatch;
+uint64_t s_tested, s_marked, s_drawn, s_mismatch, s_widened;
 
 float plane_distance(const float p[4], const float v[3]) { return p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3]; }
 float game_plane_distance(int i, const float v[3]) {
@@ -104,14 +117,48 @@ struct Log {
         if (!logging()) return;
         settings::on_guest_frame([](uint32_t frame) {
             if (frame % 600) return;
-            fprintf(stderr, "[wide cull] frame %u: %llu culled joints tested, %llu objects marked, %llu joints drawn in the second pass, %llu verdicts unlike the game's\n",
+            fprintf(stderr, "[wide cull] frame %u: %llu culled joints tested, %llu objects marked, %llu joints drawn in the second pass, %llu verdicts unlike the game's, %llu view tests widened\n",
                     frame, (unsigned long long)s_tested, (unsigned long long)s_marked, (unsigned long long)s_drawn,
-                    (unsigned long long)s_mismatch);
+                    (unsigned long long)s_mismatch, (unsigned long long)s_widened);
         });
     }
 } s_log;
 
 }  // namespace
+
+namespace wide_cull {
+
+bool share_view_wide() { return active(); }
+
+bool widen_view(SavedView* saved) {
+    const uint32_t cam = mem_r32(kCamera);
+    if (cam < 0x80000000u || cam >= 0x81800000u) return false;
+    const float sn = rf(cam + kConeSin), cs = rf(cam + kConeCos), ratio = rf(cam + kConeRatio);
+    if (!(cs > 1e-4f) || !(sn > 0.0f) || !std::isfinite(ratio)) return false;
+    // The wide half-angle: its tangent times the factor the frame is wider by (4/3 at 16:9).
+    const double k = gx::render_aspect() / (4.0 / 3.0);
+    const double t = (double)sn / cs, tw = t * k;
+    const double a = std::atan(tw);
+    saved->camera = cam;
+    saved->words[0] = mem_r32(cam + kConeSin);
+    saved->words[1] = mem_r32(cam + kConeCos);
+    saved->words[2] = mem_r32(cam + kConeRatio);
+    wf(cam + kConeSin, (float)std::sin(a));
+    wf(cam + kConeCos, (float)std::cos(a));
+    // The height test multiplies the ratio by the sine over the cosine: keep that product.
+    wf(cam + kConeRatio, (float)(ratio * t / tw));
+    if (logging()) s_widened++;
+    return true;
+}
+
+void restore_view(const SavedView& saved) {
+    if (!saved.camera) return;
+    mem_w32(saved.camera + kConeSin, saved.words[0]);
+    mem_w32(saved.camera + kConeCos, saved.words[1]);
+    mem_w32(saved.camera + kConeRatio, saved.words[2]);
+}
+
+}  // namespace wide_cull
 
 // Where fn_80180D0C loads the projection's x scale (recomp/patches.txt): the projection's x
 // scale m0, its off-centre term m32 and its z term m44, and the three constants the game builds
@@ -159,7 +206,10 @@ extern "C" uint32_t sfa_cull_joint(uint32_t culled, uint32_t sphere) {
         return culled;
     }
     const Verdict v = test(sphere);
-    if (marks & second_pass::kDrawDistance) return v.wide || !culled ? 0u : 1u;  // drawn whole
+    // Drawn whole: an object the game didn't draw, or drew faded (draw distance), or left out
+    // because it lies wholly outside its 4:3 view (the view test of fn_80068C7C, widened). A
+    // model of it the game's pass drew at full strength gets only its joints in the strips.
+    if ((marks & second_pass::kDrawDistance) && !draw_distance::game_drew_model()) return v.wide || !culled ? 0u : 1u;
     // Marked for the wide frame alone: only what the game's pass culled and the wide frame shows.
     if (culled && !v.game && v.wide) {
         s_drawn++;
