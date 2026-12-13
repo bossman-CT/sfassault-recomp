@@ -1,8 +1,9 @@
 # Versus sparring bots
 
-Issue #153, the first step of #50. The original game has no computer players: versus needs
-two to four people. This adds an optional sparring bot that fights on foot. The code is
-`src/versus_bots.cpp`.
+Issues #153 and #155, the first steps of #50. The original game has no computer players:
+versus needs two to four people. This adds an optional sparring bot that fights on foot,
+finds its way round the stage and picks up weapons. The code is `src/versus_bots.cpp` (the
+bot) and `src/bot_nav.cpp` (the map and the paths).
 
 ## What it does
 
@@ -17,25 +18,36 @@ two to four people. This adds an optional sparring bot that fights on foot. The 
   vehicle as usual. On Select Player, each bot presses A by itself: profile (Guest),
   character (the port's default) and handicap. Then you press Start.
 - **In the match, on foot:**
-  - The bot turns toward the nearest opponent and pitches its aim at the opponent's chest.
-  - On its own level it keeps a middle range (18 to 45 units) and dodges to the side
-    (Single Stick: L + stick rolls; Dual Stick: the stick strafes).
-  - It closes in (to 6 to 14 units) on an opponent on another level, and on an opponent that
-    it cannot lock on for 1.5 s. It jumps now and then toward an opponent above it.
-  - It shoots when its aim is close.
-  - When it walks at the opponent but gets no closer, it walks at 75 degrees to one side,
-    for 2.5 s, then 5 s, then 10 s, then it tries the other side.
-  - When it does not move at all for 0.5 s, it jumps and turns away.
+  - **Goal:** the nearest opponent. When the bot has only the blaster, the goal is the
+    nearest item in range instead. When its health is low, the goal is the nearest item of
+    a type that heals, or of a type that it has not tried yet (see "Items").
+  - **Walking:** the bot follows a path to its goal over a map of the stage (see
+    "Navigation"). It jumps up and drops down where the path says.
+  - **Fighting:** with the opponent in sight, on its own level (within 4 units of height) and
+    within 45 units, the bot fights. It pitches its aim at the opponent's chest, keeps a
+    middle range (18 to 45 units) and dodges to the side (Single Stick: L + stick rolls; Dual
+    Stick: the stick strafes). It shoots when its aim is close.
+  - **No path:** when the map has no way to the opponent (for example to a high roof), the
+    bot goes to the closest point that it can reach and fights from there.
+  - **Stuck:** when the bot moves less than 2.5 units in 2.5 s, or gets no closer on its path
+    for 6 s, it tells the map, which closes that step after two tries. After four such
+    failures it stays where it is and fights from there for 15 s.
+  - **Weapons:** the bot uses a picked weapon only with the opponent in clear sight, 25 to
+    60 units away and within 3 units of its height. Some picked weapons blast: in the tests
+    the bot hurt itself with them at 12 units, and with shots that hit a slope or a wall near
+    it. On Single Stick it pushes the C-stick to change to a picked weapon when it may use
+    one, and back toward the blaster when the opponent is closer than 20 units or more than
+    5 units above or below. Each push goes to the next weapon.
 - **Elsewhere:** in a vehicle, while paused and with no pilot, the bot holds the pad neutral.
 - **Controls:** the bot plays with its profile's controller setting. The Guest profile is
   Single Stick. Dual Stick and R Button Run work too, but only Single Stick was tested.
 - **Skill:**
 
-  | Skill | Reaction delay | Aim error | Time between shots | Aim needed to shoot |
-  |---|---|---|---|---|
-  | Easy | 0.5 s | 10 degrees | 1.1 s | 14 degrees |
-  | Normal | 0.25 s | 5 degrees | 0.55 s | 9 degrees |
-  | Hard | 0.1 s | 1.5 degrees | 0.3 s | 6 degrees |
+  | Skill | Reaction delay | Aim error | Time between shots | Aim needed to shoot | Item range | Weak below |
+  |---|---|---|---|---|---|---|
+  | Easy | 0.5 s | 10 degrees | 1.1 s | 14 degrees | 25 units | 25 % health |
+  | Normal | 0.25 s | 5 degrees | 0.55 s | 9 degrees | 40 units | 40 % health |
+  | Hard | 0.1 s | 1.5 degrees | 0.3 s | 6 degrees | 55 units | 50 % health |
 
   The reaction delay is the age of the opponent positions that the bot acts on. The aim error
   is how far its aim wanders from the opponent.
@@ -51,7 +63,73 @@ the pad. It decides once a game update (a new submitted frame), reads the match 
 memory, and holds its pad until the next update. Times are converted with the game's frame
 rate (`frame_rate::target()`), so the bot acts the same at 60 and 120.
 
-The game's code is not changed.
+The game's code is not changed. One patch (`80078734` in `recomp/patches.txt`) calls the map
+code at the start of each pilot's update. With 0 bots it returns at once.
+
+### Navigation (`src/bot_nav.cpp`)
+
+The map is not stage data from the disc. The bots build it at run time with the game's own
+collision rays, and keep it until the next menu.
+
+- **The ray:** fn_80061F84 is the function that the gun's lock-on uses. Arguments: r3 the
+  origin (3 floats), r4 a unit direction, r5 a result block or 0, r6 an object to leave out,
+  r7 a mask (0x10, as the gun), f1 a radius (0) and f2 the length. It returns in f1 the length
+  left beyond the hit, or -1 for no hit. The result block holds the hit's normal at +8 and the
+  hit point at +0x14. It hits only faces that point toward the ray. A ray costs about 35 us.
+- **Where it runs:** the patch at 80078734 calls `sfa_bots_pilot` at the start of the pilot's
+  update (fn_8007871C, r3 the pilot), on the guest thread. For a bot's pilot the rays run on
+  a copy of the CPU, in an uncounted region (`clock_uncounted_begin`: no virtual time
+  passes) and under a write journal (`mem_journal_begin`) that puts back every byte of RAM
+  that they wrote. The ray's arguments and result live in host memory past RAM
+  (`mem_host_block`), which the journal does not cover. So the game sees nothing of the rays.
+- **The grid:** columns of 2 x 2 units in x and z. A downward ray from 40 units above finds
+  the floors in a column, top to bottom (up to 4: a roof and the ground under it are two). A
+  floor needs a normal y of 0.8 or more to stand on, and 2.2 units of room above it.
+- **Steps:** from a floor to a floor in one of the 8 neighbour columns, a step is a walk (it
+  climbs or falls at most 1 unit), a jump (it climbs at most 2.2 units) or a drop (it falls
+  more). A level ray between the two cells tests if the step is open. For a jump or a drop a
+  slanted ray tests the edge too, so that a floor under a solid block is not taken as open.
+- **Paths:** A* over the known map. A column not scanned yet counts as a floor at the same
+  height with open steps, at 1.15 times the cost, so that known ways win. Steps on the last
+  path cost 0.8 times, so that the bot does not swap between two paths that are as good.
+  Each failed step adds a cost to the next 6 columns of the path. The bot checks the first 14
+  steps of a new path with rays and plans again when a check fails (up to 3 times an update).
+- **Budget:** 1440 rays a second for each bot (about 5 % of a core), 5 times as many in the
+  first 20 s of a match (the countdown). Spare rays scan the 4 rings of columns around the
+  bot, then the stage in a spiral from the first bot's start, 320 units each way. Katina has
+  about 100,000 cells when the spiral is complete (about 13 MB).
+- **Line of sight:** one ray a bot update from the bot's head to the opponent's chest.
+
+### Items
+
+| Address | What |
+|---|---|
+| task kind (top byte of +4) 9, update `0x80023498` | An item object (the task list at `0x802B2900`) |
+| item +0x70 | Position: x, y, z floats |
+| item +0x168 | Item type, u16. It indexes a table of 14-byte entries at `0x80223B40` |
+| table entry +6 | Not 0 for the items that bob and spin (the pickups). 0 for the rings in the air (type 0x14 on Katina) |
+| pilot +0xDE | Health, u16. 600 at the start of a life (480 for the Guest profile in the tests), 60 less for each blaster hit |
+| pilot +0x201 | Byte: 0 while the blaster is in hand. Byte +0x200 keeps the last picked weapon's value for a while |
+| pilot +0x218 | The blaster's ammo, u16 (0xFFFF) |
+| pilot +0x21C .. +0x226 | The ammo of the picked weapons, u16 each (item types 0 to 4 seen on Katina: 10, 5, 5, 10 and 200 at pickup) |
+| pilot +0x632 | Byte: the weapon slots in use (1: the blaster only) |
+| pilot +0x633 | Byte: the item type of the latest pickup (0xFF at the start) |
+
+An item object goes away when a player takes it. A new one comes later, maybe in another
+place. A pilot takes an item within about 3 units.
+
+The bots learn which item types heal: when a bot's health goes up within 1 s after it takes an
+item, that type heals. A type that did not heal, a weak bot leaves alone. What the bots learn
+stays until the game closes. The bot keeps the item that it picked until
+the item goes, or for at most 12 s (4 s when it has no path to it). It does not go back to an
+item that it gave up on. With an opponent in sight within 18 units, a bot with good health
+fights first.
+
+### The stage
+
+The byte at `0x802995E4` holds the stage ID (the next byte holds the same value). Select
+Stage sets it, and it stays through the match. On the test card: 0 Katina, 2 Outer Sargasso, 10 Great Fox, 11 to 13 Simple Maps 1 to
+3. Found by comparing RAM dumps after each right press on Select Stage. The log prints it.
 
 ### Addresses
 
@@ -67,6 +145,8 @@ main.dol, USA GF7E01 revision 0:
 | `0x802B2530` + 0x20 × player | +0: the ID of what the reticle locks on, or -1 ([free-aim.md](free-aim.md), "Lock-on") |
 | `0x802B2900` | The task tree: first task at +0, next at +0x18, update function at +0x20 |
 | `0x800030C8` | The SDK's module list: ID at +0, next at +4, section table at +0x10 |
+| `0x80061F84` | The collision ray (see "Navigation") |
+| `0x8007871C` | The pilot's update, r3 the pilot |
 
 **The versus menus** are one task of m2.rel (module 6). Its update function is at 0x6918 into
 the module's code section. The task runs from VS Mode to the start of the match. Like the
@@ -88,56 +168,69 @@ the bot locked on player 1, and -1 while a wall was between them.
 - The bot runs on the main thread, so a live run with a bot is not repeatable frame for frame:
   the bot can read the guest a frame earlier or later from run to run. Only the recording
   makes the match repeatable.
+- The rays leave no trace in the guest (see "Navigation"), so a replay with 0 bots, which
+  casts none, gives the same frames.
 - In a netplay session (`netplay::wanted()`) there are no bots. The other side would not see
   them.
 
 ## Limits
 
-- **Walls and levels:** the bot has no map. It walks straight at its opponent and detours
-  when it gets no closer. On Katina it often ends up below a ledge, or behind a wall from
-  its opponent. It cannot climb more than a jump.
-- **Items:** the bot does not pick up items or change weapons.
+- **Map:** the map starts empty in each match, so the first paths are guesses. Ledges with
+  rails, thin walls, and slopes steeper than about 37 degrees can be wrong in the map. The
+  bot finds out when it fails a step, and tries another way.
+- **High places:** the bot cannot reach a place more than a jump above every floor near it
+  (the roofs and high platforms on Katina). It waits below and fights from there.
+- **Items:** the bot knows only which item types healed it before. The item range is
+  horizontal; an item more than 6 units above or below is left.
+  It does not know which weapon is which: it uses every picked weapon in the same way.
+- **Weapon change:** only with Single Stick (the Guest's). Dual Stick uses the C-stick to aim.
 - **Vehicles:** the bot does not enter vehicles. In a vehicle it holds the pad neutral.
 - **Teams:** the bot attacks the nearest opponent, also a team mate.
 - **Death:** the bot does not know an opponent's health. It treats every player with a
   pilot as alive.
+- **Crates:** the rays do not hit the crates on Katina, and the gun's lock-on sees through
+  them too. So the bot can shoot a crate close by. The crate blows up, and in the tests the
+  bot lost 400 of its 480 health that way.
 - **Filter order:** game filters run in the order they were added. Modern on-foot aiming
   (`onfoot_modern.cpp`) rebuilds the C-stick of a Dual Stick port from the controller's
   right stick. A bot port with a Dual Stick profile and Modern on can lose its C-stick.
 
 ## Follow-ups (#50)
 
-- Stage routes: a navigation graph per stage, maybe learned from recordings of human play
-- Item pickups and weapon changes
 - Vehicles: Arwing and Landmaster bots, and leaving a vehicle
 - Bots in netplay: the host runs them and sends their input like a remote player's
 - Teams, and an opponent's health (to skip a defeated opponent)
+- Item types: a choice by weapon strength and need
+- A map cache per stage under `saves/`, so that the first match on a stage starts with a map
 
 ## Tests
 
 1. Build: `ninja -C build sfassault`.
 2. Bots at 0: `.\tools\regress.ps1` (fortuna, title-short, katina) is SAME.
-3. A match on Katina with one bot:
-   - Cut the `vs-katina-dual` route at Select Player: keep the log lines up to frame 4380
-     and end it with `# end 41100 4378`. Save it as the route `vs-katina-select`.
-   - Play on from it with one bot. Player 1 confirms Select Player and starts, then walks to
-     the low ground on the -z side of the spawn:
+3. Routes to start from (under `saves\routes`, not in git):
+   - `vs-katina-select`: the `vs-katina-dual` route cut at Select Player. Keep the log lines
+     up to frame 4380 and end it with `# end 41100 4378`.
+   - `vs-stage-select`: the same route cut at Select Stage. Keep the log lines before poll
+     37272 (the A press at frame 4051) and end it with `# end 37200 4045`.
+4. A match with one bot on each on-foot stage. From `vs-stage-select`, player 1 presses right
+   on Select Stage 0, 3 or 4 times (Katina, Simple Map 1, Simple Map 2), then confirms the
+   stage, the vehicle (on foot), Select Player and Start. Player 1 then stands still (s1),
+   walks forward (s2), or turns and walks (s3):
 
-     ```powershell
-     $env:SDL_AUDIODRIVER = 'dummy'
-     $env:SFASSAULT_BOT_LOG = '1'
-     $env:GCN_EXIT_AT_FRAME = '9000'
-     $env:GCN_DUMP_RANGE = '4300-9100'
-     $env:GCN_INPUT = '4460:A:5,4600:A:5,4750:A:5,4950:START:5,6000:SR:60,6070:SU:20,6100:SR:40'
-     .\build\sfassault.exe --replay=saves\routes\vs-katina-select --hidden --fast --scale=1 --set=game.versus_bots=1 --dump-dir=build\bots\rec --dump-every=30
-     ```
+   ```powershell
+   $env:SDL_AUDIODRIVER = 'dummy'
+   $env:SFASSAULT_BOT_LOG = '1'
+   $env:GCN_EXIT_AT_FRAME = '7900'
+   $env:GCN_INPUT = '4100:SR:6,4250:SR:6,4400:SR:6,4550:A:5,4700:A:5,4960:A:5,5100:A:5,5250:A:5,5450:START:5,6450:SU:90'
+   .\build\sfassault.exe --replay=saves\routes\vs-stage-select --hidden --fast --scale=1 --set=game.versus_bots=1 2> bots.txt
+   ```
 
-   - Look at the frames: the bot joins Select Player, walks to player 1, shoots, and player
-     1's health bar goes down.
-   - `SFASSAULT_BOT_LOG=1` prints, twice a second, the bot's position, its target, the aim
-     errors, the lock entry and its pad.
-   - Because the bot is not repeatable in a live run, it does not reach player 1 in every
-     run. Keep a run where it does.
-4. Replay that run's recording with bots at 0 (`--replay=saves\inputs\<stamp>
-   --set=game.versus_bots=0`, the same dump arguments) and compare the frames with
+   The countdown ends at about frame 6430. On foot the game runs 30 updates a second. From
+   the log, measure when the bot first comes within 15 units of player 1, and the longest
+   time that it stays within 2.5 units of one spot while farther than 15 units (stuck).
+5. A match where the bot takes a weapon: in the log, the weapons word changes (byte +0x632
+   to 2), and the ammo word of that weapon goes down to 0. The frames show the weapon's
+   ammo counter.
+6. Replay a bot match's recording (`saves\inputs\<stamp>`) with bots at 0
+   (`--set=game.versus_bots=0`) and the same dump arguments, and compare the frames with
    `tools\frame_diff.py`. They are identical.

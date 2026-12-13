@@ -120,8 +120,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       Y / Triangle changes weapons on foot) and a button choice for each action, off by default,
       with Dual Stick (#141, [onfoot-controls.md](dev/onfoot-controls.md))
 - [ ] Versus bots (#50). Step 1 is done: optional sparring bots on foot, 0 to 3, Easy to Hard
-      (Game > Versus; #153, [versus-bots.md](dev/versus-bots.md)). Still to do: stage routes,
-      items, vehicles, netplay and teams
+      (Game > Versus; #153, [versus-bots.md](dev/versus-bots.md)). Step 2 is done: the bots
+      find their way round the stage on a map made with the game's collision rays, and pick
+      up and use weapons (#155). Still to do: vehicles, netplay and teams
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
