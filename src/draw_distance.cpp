@@ -28,11 +28,14 @@
 // on.
 //
 // See docs/dev/draw-distance.md.
+#include "draw_distance.h"
+
 #include "runtime.h"
 #include "frame_rate.h"
 #include "latency.h"
 #include "second_pass.h"
 #include "settings.h"
+#include "wide_cull.h"
 
 #include <algorithm>
 #include <cmath>
@@ -293,6 +296,17 @@ double s_pending = -1.0;      // the shadow's share
 bool s_pending_on;
 double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
 
+// Widescreen (issue #149): fn_80068C7C also tests the model against the game's 4:3 view
+// (wide_cull.h), so a model wholly in a strip widescreen adds is "not in view". In the game's
+// own pass the shadow evaluation sees the wide frame's view, and a model only it draws marks
+// its object as draw distance does; in the second pass the call itself sees the wide view.
+wide_cull::SavedView s_wide_view;  // the camera's own view, while the second pass's call runs
+uint32_t s_game_drew = 0;          // second pass: the object whose model the game drew at full
+void end_wide_view() {
+    wide_cull::restore_view(s_wide_view);
+    s_wide_view = wide_cull::SavedView();
+}
+
 bool drawn(double share) { return share >= 0.0 && share < 1.0; }
 
 // The fade (fn_80070B80): full strength below 0.8 of the range, (1 - share) x 5 from there.
@@ -304,40 +318,56 @@ constexpr double kFadeFrom = 0.8;
 extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     s_pending_on = false;
     if (s_shadow) return;
+    end_wide_view();
+    const bool pass2 = second_pass::running();
+    if (pass2) s_game_drew = 0;
     if (FILE* t = second_pass::trace()) fprintf(t, "S %08X %llu\n", c->lr, (unsigned long long)g_vcount);
     const double f = factor();
-    if (f == 1.0 || !clock_is_virtual()) return;
+    // Only fn_80068C7C (range_arg) tests the view.
+    const bool wide = range_arg && wide_cull::share_view_wide();
+    if ((f == 1.0 && !wide) || !clock_is_virtual()) return;
     // In the game's own pass, a share asked outside a callback of fn_8003CA20 draws nothing more.
-    if (!second_pass::running() && !second_pass::current_object()) return;
+    if (!pass2 && !second_pass::current_object()) return;
     // The share at the other distance. The registers are all the function reads or writes.
     memcpy(&s_copy, c, offsetof(CPU, spr));
     s_copy.host = c->host;
-    s_shadow_scale = second_pass::running() ? 1.0 : f;
-    const double ratio = second_pass::running() ? 1.0 / s_last_factor : f;
+    s_shadow_scale = pass2 ? 1.0 : f;
+    const double ratio = pass2 ? 1.0 / s_last_factor : f;
     if (range_arg && s_copy.f[2].d > 0.0 && ratio != 1.0) {
         const double r = s_copy.f[2].d * ratio;
         s_copy.f[2].d = r;
         s_copy.ps1[2] = r;
     }
+    // In the game's own pass the shadow sees the wide view; in the second pass it is the game's
+    // own share (its distance, its view), and the call itself sees the wide view.
+    wide_cull::SavedView view;
+    const bool widened = wide && !pass2 && wide_cull::widen_view(&view);
     s_shadow = true;
     const uint64_t count = g_vcount;
     fn(&s_copy);
     g_vcount = count;
     s_shadow = false;
+    if (widened) wide_cull::restore_view(view);
     s_pending = s_copy.f[1].d;
     s_pending_on = true;
+    if (wide && pass2) wide_cull::widen_view(&s_wide_view);
 }
 
 extern "C" void sfassault_share_done(CPU* c) {
     if (s_shadow) return;
+    end_wide_view();
     if (FILE* t = second_pass::trace()) fprintf(t, "D %.4f\n", c->f[1].d);
     if (!s_pending_on) return;
     s_pending_on = false;
     if (second_pass::running()) {
-        // The game's own pass drew this one at full strength.
+        // The game's own pass drew this one at full strength. An object wide culling marked
+        // still draws it, for its joints in the strips widescreen adds (wide_cull.cpp).
         if (drawn(s_pending) && s_pending < kFadeFrom) {
-            c->f[1].d = -1.0;
-            c->ps1[1] = -1.0;
+            s_game_drew = second_pass::current_object();
+            if (!(second_pass::marks() & second_pass::kWideCull)) {
+                c->f[1].d = -1.0;
+                c->ps1[1] = -1.0;
+            }
         }
         return;
     }
@@ -376,3 +406,9 @@ extern "C" double sfassault_draw_range_grid(double v) {
     s_last_factor = f < kGridMax ? f : kGridMax;
     return v * s_last_factor;
 }
+
+namespace draw_distance {
+
+bool game_drew_model() { return s_game_drew && s_game_drew == second_pass::current_object(); }
+
+}  // namespace draw_distance
