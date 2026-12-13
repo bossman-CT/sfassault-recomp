@@ -6,6 +6,9 @@ endif()
 
 # Everything that is not specific to Star Fox Assault lives in gcn-recomp (a submodule):
 # the recompiler, the GameCube runtime, the renderer and the frontends. See its README.
+# Netplay over the network is not in a release yet (#36): builds play netplay on this PC only.
+# Testers turn it on with -DGCN_NETPLAY_ONLINE=ON (see docs/dev/netplay.md).
+set(GCN_NETPLAY_ONLINE OFF CACHE BOOL "Allow netplay over the network, not only on this PC")
 add_subdirectory(gcn-recomp)
 gcn_enable_languages()
 

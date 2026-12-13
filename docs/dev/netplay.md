@@ -411,8 +411,13 @@ of scope; the user may plan them later if blocked ports prove common. The generi
 
 ### How to play over the internet
 
+Netplay over the network is not in a release yet. A normal build plays netplay on this PC only:
+it refuses `--netplay-online`, a join code with a remote address and `--netplay-bind`. To test
+over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for example
+`cmake -B build -DGCN_NETPLAY_ONLINE=ON`, then build again.
+
 1. Both players build the same version of this repo (the same commit), each from their own
-   disc. The disc can be a .iso or a .ciso.
+   disc, with `-DGCN_NETPLAY_ONLINE=ON`. The disc can be a .iso or a .ciso.
 2. The host starts the game with `--netplay-host=7000 --netplay-online`. Any free UDP port
    from 1024 to 65535 is good.
 3. Windows Defender Firewall shows a "Windows Security Alert" window. The game says first, in
