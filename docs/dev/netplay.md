@@ -474,8 +474,10 @@ of scope; the user may plan them later if blocked ports prove common. The generi
   character, a swap of two neighbours or a wrong length is refused with a message that says
   to check the code with the host. Case and dashes do not matter, and the `FOX-` can be left
   out. The host prints the code when it knows its public address: from the router's UPnP or
-  NAT-PMP answer, or from `--netplay-public=<IPv4>`. When that address is private
-  (carrier-grade NAT), the host gets no code and a message instead. The prefix comes from
+  NAT-PMP answer, or from `--netplay-public=<IPv4>`. Only a public address makes a code. When
+  the address is private (carrier-grade NAT), loopback or invalid, the host gets no code and
+  a message that says to check its public address. A code that reads as 127.x (a test on one
+  PC) keeps the joiner on loopback. The prefix comes from
   `CODE_PREFIX FOX` in `CMakeLists.txt`; the fork's default is `GC`. There is no IPv6 code:
   a player with IPv6 joins by `[address]:port`. `--netplay-code-test` checks 20,000 codes,
   every one-character typo and every swap of neighbours.
@@ -488,7 +490,8 @@ of scope; the user may plan them later if blocked ports prove common. The generi
   no router answers, the message names the UDP port to forward and the PC's local address.
   `shutdown()`, every stop and a failed handshake remove the mapping; a crash leaves it until
   the lease ends. `--netplay-no-portmap` skips the router. PCP is not built: most PCP routers
-  answer NAT-PMP too.
+  answer NAT-PMP too. The router is not trusted blindly: see "Trust rules" below. The wait for
+  player 2 starts after the router has answered.
 - **Firewall consent (risk 7).** Before the first socket that is not on loopback, the game
   prints what Windows will ask, why, which choice to make, and where to take the permission
   away later. It prints this in full the first time (`saves/netplay/firewall-notice.txt`
@@ -505,7 +508,8 @@ of scope; the user may plan them later if blocked ports prove common. The generi
   - from the host's settings the joiner takes only its own `AffectsGuest` keys, clamped
     (`apply_logged`, unchanged);
   - strangers' hellos get at most five refusals a second, and a repeated hello gets the
-    welcome again at most every 100 ms.
+    welcome again at most every 100 ms;
+  - a forged hello cannot hold the host or make it send much (see "Trust rules" below).
   The other player can still stop a match (a goodbye, a false desync) or send bad inputs for
   its own player. That is the same as leaving the match.
 - **Delay from the round trip.** After the card, the host sends 20 pings, 25 ms apart (up to
@@ -519,13 +523,63 @@ of scope; the user may plan them later if blocked ports prove common. The generi
   flag, taken only from a packet newer than the last). Both guests pause while either
   player's pause is on. Each player can end only their own pause. Both windows show a line
   at the bottom: `Player 1 paused the game. Only player 1 can resume it.` on the other side,
-  `You (player 1) paused the game for both players.` on the side that paused. The 20 s
-  timeout does not apply while a pause is on; the window says how long no packet has come.
+  `You (player 1) paused the game for both players.` on the side that paused. Both sides keep
+  sending packets while paused, so the 20 s timeout stays on and still finds a player who is
+  gone; the window says how long no packet has come.
   `GCN_NETPLAY_PAUSE_AT=<frame>:<seconds>` tests it.
-- **Test switches.** `--netplay-fuzz=<packets>[:<seed>]` fuzzes the packet parser.
+- **Test switches.** `--netplay-fuzz=<packets>[:<seed>]` fuzzes the packet parser,
+  `--netplay-portmap-fuzz=<count>[:<seed>]` the port mapping's parsers, and
+  `--netplay-squat-test` checks the forged-hello rules.
   `--netplay-portmap-test=<port>` maps and removes a port; `tools/fake_router.py` runs it
   against a fake router on 127.0.0.1. `tools\netplay.ps1 -PauseAt <frame>:<s>` tests the pause;
   `-Delay 0` (the default now) takes the delay from the ping.
+
+### Trust rules
+
+A security review of the first phase 3 commit found ways for a stranger to misuse the host.
+These rules close them.
+
+**The other player's packets.**
+
+- A hello is padded to 1400 bytes; a shorter one gets no answer. The welcome is no larger,
+  and the card goes only after the joiner's first acknowledgement, which needs the welcome.
+  So a hello with a forged sender address cannot make the host send more to that address
+  than it got (no amplification).
+- A joiner that sends no acknowledgement for 3 s is dropped. Its address is ignored for 10 s,
+  and the host waits for player 2 again. Before this, one hello held the host for 2 minutes
+  and made it send about 800 KB/s of card data to the address in the hello.
+- A card that arrives damaged starts again from 0, 3 times at most. Before this, the host
+  did not start again.
+- The 20 s timeout stays on while the other side is paused. Before this, a pause flag from
+  the other side turned the timeout off for ever.
+- A packet that does not fit (a text over 1000 bytes) stops the instance with a message;
+  nothing goes out cut. The settings both players share are checked for length before the
+  host waits.
+- Setting names and values from the host are printed as printable ASCII only.
+
+**The router's answers.** Any device on the home network can answer the SSDP search, and a
+description can name any address. Before this, the game sent requests to whatever address
+the answers named, put any path in the request line, and took any public address for the
+join code.
+
+- Only the gateway is asked anything: the default route's next hop, which must be a private
+  address. An SSDP answer counts only from it.
+- The LOCATION, the description's URLBase and its control address must all be on the
+  gateway. A path goes into a request only without spaces or control characters (no CR or
+  LF).
+- Responses are read to 256 KB. Chunk sizes are checked before use: the old parser looped for
+  ever on a size near 2^64 on Linux and macOS. At most 4 descriptions are tried, the tag
+  search is linear, and the UPnP part stops after 8 s.
+- NAT-PMP answers count only from the gateway's address and port.
+- The public address comes from the gateway alone. A join code is made only from a public
+  address.
+
+**Not done: a secret in the code.** Anyone who finds the host's port, with the same build and
+disc, can still join first, because nothing in the hello is secret. The host prints the
+address of each player who joins. A short token in the join code, which the hello must echo,
+would let only the person with the code join. It is not built: a join by `address:port` (on
+a home network, or by host name) would need the token too, and the code would be longer.
+It is a possible follow-up if squatting turns out to be a real problem.
 
 ### Clock jumps (risk 1)
 
@@ -590,9 +644,16 @@ identical and the two state-hash logs are SAME at every frame.
 - **Disc.** A .iso and a scrubbed .ciso of it (63 blocks of filler dropped) give the same
   content digest, `54eb023cd081a2a8`. One byte changed inside `main.dol` gives another.
 - **Fuzz.** `--netplay-fuzz` with 2,000,000 packets (seed 7 and 11) and 3,000,000 packets
-  (seeds 1, 2 and 3): no crash, every bound held.
-- **Port mapping.** `tools/fake_router.py`: 6 of 6 cases pass. No test asked the real router
-  anything.
+  (seeds 1, 2 and 3): no crash, every bound held. After the trust rules: 1,000,000 packets
+  (seed 5) pass, and `--netplay-portmap-fuzz` with 1,000,000 inputs (seeds 1 and 2) passes.
+- **Port mapping.** `tools/fake_router.py`: 81 of 81 cases pass, 60 of them damaged
+  descriptions, and every lie in "Trust rules" is refused in 4 s or less. No test asked the
+  real router anything.
+- **Forged hellos.** `--netplay-squat-test` passes: the forged hellos got 3,339 bytes back for
+  31,059 sent and were dropped, then the real joiner got the whole card, again from 0 after a
+  damaged one.
+- **After the trust rules.** A 60 fps session with 10% loss, 30 + 20 ms lag and a 5 s pause
+  (2,400 frames) is in sync: 39 checks, input logs the same, state hashes SAME.
 - **Join codes.** `--netplay-code-test`: 20,000 codes read back, and 5,864,436 typos, swaps
   and bad codes are all refused.
 
