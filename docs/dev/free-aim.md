@@ -132,14 +132,90 @@ pilot (`0x80D843A0` for player 1 in versus):
   aim pitch. The green reticle is drawn where that direction points, so it moves with the aim.
 - `fn_8007CF88` and `fn_8007D630` (pilot code) read the view array.
 
+## Lock-on
+
+`fn_80077AF4` (the pilot's update) calls `fn_800335CC` at `80077CCC` with r3 the pilot, r4
+the aim block (pilot +0x368), r5 the gun (a point near the pilot's hand), r6 a direction from
+the aim angles, and r7 the level. For the blaster the level is the charge: 0 to 3 at the
+thresholds 0x3200, 0x6400 and 0x9600 of the u16 at pilot +0x24E. Other weapons take it from
+their table, byte +10 of a 0x24-byte entry at `0x8022BB20`.
+
+The aim block, pilot +0x368:
+
+| Offset | Size | What |
+|---|---|---|
+| +0x04 | 3 floats | The aim direction (pilot +0x36C) |
+| +0x10 | 3 floats | The pilot's velocity, which the lead check subtracts |
+| +0x1C, +0x1E | s16 | The reticle on a 640 × 448 screen, x and y |
+| +0x20 | s16 | 1: the reticle point is in front of the camera |
+
+`fn_800335CC`:
+
+1. Puts the reticle point at the gun plus the direction times the reticle distance (byte +3
+   of the weapon's level entry: 30 for the blaster), projects it, and stores the reticle.
+2. Calls `fn_8003488C`, the search, with the level's block at `0x802A3050 + level × 40` (s16
+   +0 the shot's speed × 3.6, s16 +2 the search range) and the box (byte +1 of the weapon's
+   level entry, `*(0x80225CF8 + weapon × 4) + level × 4`; the weapon is byte +0x143 of the
+   player's 0x48 bytes at `0x802A2B60`).
+3. Keeps the result in the lock table, `0x802B2530 + 0x20 × player` (+0 the target's ID or
+   -1). The reticle drawing (`fn_800372E0`) reads it too.
+
+The shot speeds below take the time unit as a second, as the target velocities in the pool
+seem to.
+
+| Level | Shot speed (units a second) | Range | Box (half, pixels) |
+|---|---|---|---|
+| 0 (blaster) | 167 | 80 | 45 |
+| 1 to 3 (blaster, charged) | 167 | 160 | 55 |
+| 4 | 97 | 350 | |
+| 5 | 1111 | 500 | |
+
+`fn_8003488C` goes through the target pool (a pointer at `0x802A65A0`, the count in the high
+half of `0x802A65A8`, 0xA0 bytes an entry: +0 the object, +0x40 its position, +0x90 its
+velocity). It keeps a target when all of these hold:
+
+- Its flags (u16 at object +200) have a bit of 0x7F0 and 0x4000, and no bit of the team mask
+  (0xF in a story mission). It is not the pilot.
+- It is within the range + 1 of the gun, and farther from the camera than the gun.
+- On the screen, it is within the box of the reticle, in x and in y.
+
+The nearest such target to the gun wins. Then:
+
+- A ray from the gun (`fn_80061F84`) must reach it.
+- The aim direction becomes the direction from the gun to it (auto-aim), whether or not it
+  locks.
+- The lead check (`fn_80030E34`) must find a lead direction, and that direction must be
+  within 7 degrees of the direction to the target (cosine 0.99255, the float at
+  `0x802A2D14`). It compares the lead with the direction to the target, not with the aim,
+  so parallax does not change it. Then the aim direction becomes the lead direction, and the
+  target locks.
+
+The game does not turn the pilot toward a lock. In a locked stretch of the evidence
+recording, only `fn_8003488C` read the pilot's aim direction.
+
+### What the evidence recording showed
+
+`katina-wide2` (16:9, 120 fps, Free from frame 13947), frames 29500 to 38400, every 4th frame:
+
+- The ships high in the sky were 150 to 400 units away, beyond the charged range of 160.
+- A ship 105 to 160 units away, within 4 degrees of the centre, never locked while charged
+  (frames 32244 to 32492). The search found it, and the lead check rejected it: it crossed
+  the view at about 62 units a second, which needs about 22 degrees of lead at 167.
+- Low ships 20 to 30 units away (frames 35892 to 35990) and ground targets 30 to 45 units
+  away (frames 36328 to 36440) were in the box, and the ray from the gun did not reach them.
+- These rules are the same with the Original camera. What Free aim changed was the box,
+  1.8 degrees below the centre of the screen. This change moves it to the centre.
+
 ## How the options work
 
-Two patches in `recomp/patches.txt` call `src/free_aim.cpp`:
+Four patches in `recomp/patches.txt` call `src/free_aim.cpp`:
 
 | Patch | Where | What |
 |---|---|---|
 | `8003F868` | `fn_8003F224`, after the blend is copied into the task (r30) | `sfa_freecam_orbit`: turns the camera and the pilot |
 | `8003F144` | `fn_8003ED3C`, before `fn_800182F0` | `sfa_freecam_view`: notes each player's task, for the developer's probe only |
+| `80077CCC` | `fn_80077AF4` (the pilot), the call to `fn_800335CC` | `sfa_freeaim_lock`: the aim direction from the gun to the line of sight |
+| `800337F0` | `fn_800335CC`, before it projects the reticle point | `sfa_freeaim_reticle`: the reticle point on the line of sight |
 
 ### On the host: the pad filter
 
@@ -181,10 +257,30 @@ charge is `fn_80041250` (a cutscene's or the scope's camera is left alone):
    tilt below the game's raises the eye over the pilot; a tilt above it only turns the view,
    so the eye does not drop behind the pilot's head.
 5. While the pilot walks or shoots (or always, with Aim = Free), it turns the pilot to aim at
-   the point 30 units along the line of sight from the eye. It writes the yaw, the aim yaw and
-   the aim pitch and their target, and zeroes the yaw rate and the aim yaw offset. The game
-   then builds its aim direction and draws its reticle from them, so the reticle sits at the
-   centre of the screen.
+   the point 100 units along the line of sight from the eye. It writes the yaw, the aim yaw and
+   the aim pitch and their target, and zeroes the yaw rate and the aim yaw offset.
+
+### On the guest: the aim and the lock-on
+
+At `80077CCC`, while the pilot aims along the line of sight (step 5), just before the pilot's
+update calls `fn_800335CC` ("Lock-on", below):
+
+1. It sets the direction (r6) to the unit vector from the gun (r5) to the point 100 units
+   along the line of sight from the eye. The game copies it into the aim direction (+0x36C),
+   and shots go along it.
+2. At `800337F0`, it puts the reticle point at that same point of the line of sight, in place
+   of the gun plus the direction times 30. The reticle, and the lock search's box around it,
+   then sit at the centre of the screen.
+
+The gun is about 1 unit from the line of sight (median of 11,300 frames of the evidence
+recording, `katina-wide2`), and about 5 units in front of the eye. So a shot with no target
+passes within about 1 unit of the line of sight at any distance up to about 200. The game's
+own auto-aim ("Lock-on") still turns the shot to a target in the box.
+
+Before this change, the aim met the line of sight at 30 units, from the pilot's position
+plus 1 up, not from the gun. The reticle point then sat about 13 pixels (about 1.8 degrees)
+below the centre of a 640 × 448 screen, and the box with it. A shot with no target crossed
+the line of sight at 30 units and went farther from it after that.
 
 Because the game's controller follows the pilot's aim, and the pilot faces the camera's way
 while it moves, the game's own result stays close to the free heading. The orbit is then
@@ -196,18 +292,21 @@ small, and the game's framing stays.
   `pose freecamN` lines. A replay applies them at the same reads, so it is exact. A recording
   made with Camera = Free (scripted turns, walking and shooting in versus) replayed with the
   same guest state at every frame.
-- With Camera = Original, the filter returns before it changes the pad, and the guest hook
-  returns before it reads or writes guest memory. The patch at `8003F868` then runs only the
-  instruction it replaces.
+- With Camera = Original, the filter returns before it changes the pad, and the guest hooks
+  return before they read or write guest memory. The patches at `8003F868`, `80077CCC` and
+  `800337F0` then run only the instructions they replace.
+- In netplay, free aim is off (`camera_free()`), so the hooks change nothing there either.
 
 ## Limits
 
 - **Camera collision**: the orbit is applied after the game's controller, so a turned camera
   can go into a wall. The game's own collision, wherever it is, applies only to its own result.
-- **Lock-on and auto-aim** are not handled. Where the game turns the pilot toward a target,
-  the free camera keeps its heading, and the next walk or shot turns the pilot back.
-- **Parallax**: shots come from the pilot, not the eye. They meet the line of sight at 30
-  units. A target much nearer or farther is hit a little off the reticle.
+- **The game's lock rules stay**: a target must be within 80 units (160 when charged), in the
+  box, in clear view of the gun, and need less than 7 degrees of lead ("Lock-on"). A ship that
+  crosses the view fast cannot be locked, with either camera. A lock assist would change
+  the game's rules, so it would be a separate option.
+- **Homing launcher**: not tested. The evidence recording has only the blaster. The launcher
+  goes through the same `fn_800335CC`, so the reticle and the box move the same way.
 - **Dual Stick only**, as above. The game's Invert Y and Controls > Aiming flips apply to the
   C-stick, which Free takes away; the camera has its own inverts.
 - **Gyro** is not read yet. Aiming = Modern's gyro feeds the C-stick, which Free centres;
@@ -242,7 +341,11 @@ small, and the game's framing stays.
   player 1's pilot), `c+<hex>` (from player 1's camera task) or `*<hex>+<hex>` (through the
   word at an address); `<item>#<hex bytes>` prints a range.
 - `SFASSAULT_FREEAIM_SKIP`, `_EVERY` and `_FRAMES` pick the frames; after `_FRAMES` the run
-  ends. `SFASSAULT_FREEAIM_UNTIL=<frame>` ends the run at that submitted frame.
+  ends. `SFASSAULT_FREEAIM_FROM=<frame>` starts the probe at that submitted frame, and
+  `SFASSAULT_FREEAIM_UNTIL=<frame>` ends the run there.
+- `SFASSAULT_FREEAIM_TARGETS=1` adds, for each logged frame, the targets in the pool within
+  400 units and 30 degrees of the line of sight: ID, flags, distance, height, angles off the
+  line of sight, velocity, and `LOCK` on player 1's lock.
 - `SFASSAULT_FREECAM_LOG=1` prints each change of the camera controller in charge.
   `SFASSAULT_FREECAM_CTRL=<hex>` lets the free camera follow one more controller, to try one.
 

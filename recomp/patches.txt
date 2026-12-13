@@ -224,3 +224,9 @@
 # fn_8003F224, the camera task's update, has just copied its controllers' blended result into
 # the task (r30): the eye at +0x40, pitch, yaw and roll at +0x50 to +0x58. The free camera turns it here.
 8003F868 ~C294 { void sfa_freecam_orbit(CPU*); sfa_freecam_orbit(c); } { uint32_t ea = (c->r[30] + (uint32_t)576); double v = LDF32(ea); c->f[1].d = v; c->ps1[1] = v; }
+# fn_80077AF4, the pilot's update, calls fn_800335CC to build its aim direction (from the gun,
+# r5, along r6), the reticle and the lock-on. With the free camera, the aim then comes from the
+# line of sight: sfa_freeaim_lock sets r6, and sfa_freeaim_reticle puts the reticle point (r1+108)
+# on the line of sight, before fn_800335CC projects it and centres its lock search on it.
+80077CCC ~51DC { void sfa_freeaim_lock(CPU*); void sfa_freeaim_lock_done(void); sfa_freeaim_lock(c); c->lr = 0x80077CD0u; fn_800335CC(c); sfa_freeaim_lock_done(); }
+800337F0 ~B81C { void sfa_freeaim_reticle(CPU*); sfa_freeaim_reticle(c); c->r[3] = c->r[1] + (uint32_t)92; }
