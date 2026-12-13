@@ -122,6 +122,8 @@ problems, and the [issues](../../issues) for what's being worked on.
 - The console's own system font, from your own IPL dump ([System font](#system-font))
 - Keyboard and up to four game controllers through SDL, one per port, with remapping, a
   PlayStation-style face-button layout and gyro aiming ([Controls](#controls))
+- Optional sparring bots for versus on foot (Game > Versus), off by default
+  ([versus-bots.md](docs/dev/versus-bots.md))
 
 **Known problems:** in widescreen, some objects at the far left and right edges are missing
 (#94); with the Droid Sans substitute font, system-font text has almost no space between words (#25).
