@@ -3,10 +3,10 @@
 The plan is delay-based lockstep, the way Dolphin's netplay works. Each player runs the game, only
 controller inputs cross the network, and every PC computes the same match. That only works if two
 instances fed the same inputs stay identical. Phase 1 checks this on one PC. This file has the
-results, what has to match at the start, the risks, the design for phase 2, and what phase 2
-built and how it tested.
+results, what has to match at the start, the risks, the design for phase 2, what phases 2
+and 3 built, and how they tested.
 
-## Where it stands (2026-12-11)
+## Where it stands (2026-12-13)
 
 - **Phase 1 is done.** Two instances fed the same inputs stay identical (below). The regression
   check that was left is done too: `tools\regress.ps1 -Route fortuna,title-short -Every 600` is
@@ -14,7 +14,12 @@ built and how it tested.
 - **Phase 2 is done.** Two instances on one PC play versus matches in lockstep over localhost,
   with no desync, also under simulated packet loss and lag. See "Phase 2: what was built" and
   "Phase 2 results" at the end.
-- **Phases 3 and 4** (internet with NAT and room codes, a menu) are still to do.
+- **Phase 3 is built and tested on one PC.** Two PCs play by direct address or a join code
+  (`FOX-XXXX-XXXX`), and the clock keeps real time at 120 fps with shared catch-up jumps. See "Phase 3: two PCs by direct address". A real test on two PCs
+  and two networks is still to do: "What needs a real two-PC test" has the steps.
+- **Phase 4** (a menu with host and join) is still to do. The user chose direct address
+  with a join code first, and no server. Room codes through a hosted server wait until
+  blocked ports prove common.
 
 ## Phase 1 result: two instances stay identical
 
@@ -92,8 +97,8 @@ boot together and see the same world from the first instruction.
 
 | What | Why it matters | How phase 2 gets it |
 |---|---|---|
-| Disc | Every DVD read lands in RAM | SHA-1 of the image (`065341b8575adea00fd0a75e389f135d32840423` for GF7E01 rev 0), compared in the handshake. Cache it: hashing 1.4 GB takes seconds |
-| Build | The recompiled code is the game | A build ID compiled in by CMake: this repo's commit, the gcn-recomp commit, `recomp/*.txt` (patches, HLE, idle) and `main.dol`'s SHA-1. Each player builds from their own disc, so the exe itself won't be byte-identical across compilers. The ID should also carry the compiler and its version: refuse a different ID, and warn on a different compiler |
+| Disc | Every DVD read lands in RAM | Phase 3: a digest of what the game can read (header, apploader, `main.dol`, file table, every file), so .iso and .ciso match. Cached by path, size and time |
+| Build | The recompiled code is the game | Phase 3: a build ID made by CMake from the source (`gcn-recomp/tools/build_id.py`): the fork's runtime and recompiler, this repo's tables, symbols, `src/` and CMake files, `main.dol`'s SHA-1 and the architecture. The compiler is not in it; the handshake notes a different compiler and does not refuse |
 | Memory card | It decides what versus has unlocked (stages, characters, modes), and the game loads its save from it | See "Unlock state" below |
 | RTC | The calendar the game reads; it may seed randomness | The host's start time in the handshake, given to `rtc_set_base()` before boot, as a replay does with its log's `# epoch` |
 | Pads plugged in | The game reads which ports have a controller | Set by the session (one channel per player), not by each PC's USB devices. A replay already ignores live pads completely |
@@ -120,15 +125,16 @@ real card is never touched.
 
 ## Risks for later phases
 
-1. **The clock's catch-up jumps (the main one).** In a live run, when the host falls more than
+1. **The clock's catch-up jumps (the main one).** Phase 3 measured it and built shared jumps:
+   see "Clock jumps" in phase 3. In a live run, when the host falls more than
    4 ms behind real time, virtual time jumps to catch up (`clock_pace` in the fork's
    `cpu.cpp`). How often that happens depends on the host's speed, so two PCs would jump at
    different moments and part within a frame. Waiting for a late remote input would cause
    jumps too, since the guest stands still in real time while it waits. Phase 2 must turn
    catch-up off in netplay, and re-anchor the pacer after each wait (as the menu's pause does)
    rather than catching up. Without catch-up, a slow PC slows the match down for everyone,
-   which is what Dolphin does. Later the jumps could be shared: each input packet would carry
-   the sender's lag, and both sides would make the larger jump at the same SI tick.
+   which is what Dolphin does. Phase 3 shares the jumps: each input carries the sender's lag,
+   and both sides make the smaller jump at the same SI tick.
 2. **Polls are per register read.** The SI reads the live pad on every read of its registers:
    about 9 a frame here (458,513 polls over `fortuna`'s 50,322 frames). Lockstep can't wait on
    each of those. Netplay should latch the pads once per tick of the SI's 120 Hz timer
@@ -145,7 +151,8 @@ real card is never touched.
      can reach infinities and NaNs. Cross-architecture play (a Mac on Apple silicon against a PC) should stay off
      until it's tested.
 4. **Pausing.** The menu's pause is invisible to the guest, but in lockstep a paused player
-   stalls the other. Netplay should send the pause to both and show who paused.
+   stalls the other. Netplay should send the pause to both and show who paused. Done in
+   phase 3.
 5. **Two instances on one PC (phase 2's setup).** Every instance sees every controller and the
    keyboard. Each needs to be told which local device is its player's.
 6. **Free camera and free aim on foot (#117, a known requirement).** Online play must support
@@ -167,11 +174,12 @@ real card is never touched.
    OS firewall then asks the user to allow the program. Phase 3 must do this on purpose and with
    the user's knowledge: say before the first online session that Windows will ask, and why,
    and never open the socket for a session on one PC. Phase 2 binds to 127.0.0.1 for this
-   reason (`--netplay-bind`).
+   reason (`--netplay-bind`). Done in phase 3 (`--netplay-online` and the notice).
 8. **The host's settings text (phase 3).** Over the internet the host can be anyone. The joiner
    must keep taking only its own `AffectsGuest` keys from WELCOME, clamped to their ranges, as
    `apply_logged` in the fork's `runtime/settings.cpp` does today. Any new field that the host
-   sends needs the same limit on the joiner's side.
+   sends needs the same limit on the joiner's side. Done in phase 3 for every field of every
+   packet, and fuzzed.
 
 ## Phase 2 design: two instances on one PC over localhost
 
@@ -316,9 +324,8 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
 
 ### Known limits
 
-- **Pausing.** The F1 menu pauses only the local guest. The other instance then waits and
-  prints `waiting for the other player` every 2 s. After 20 s without packets it stops. The
-  network thread keeps sending while a guest is paused, so a pause alone does not trigger this.
+- **Pausing.** (Phase 2; phase 3 sends the pause to both.) The F1 menu paused only the local
+  guest. The other instance then waited and printed `waiting for the other player` every 2 s.
 - **Scripted input lands within one frame.** The frontend applies `GCN_INPUT` by the submitted
   frame on the main thread, so a press can land one frame late. The press is then sent like any
   other input, so both sides still see the same frame. Only the script's timing against the
@@ -328,7 +335,7 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   off on both sides during a session (`src/free_aim.cpp`). Risk 6 in "Risks for later phases"
   says what online play needs to support it. A replay of a session's input log made with Camera = Free does not match the session.
 - **No window during the handshake.** The host waits for the joiner before it opens its window.
-  Phase 4 adds a menu.
+  All messages before the match go to the console. Phase 4 adds a menu.
 
 ## Phase 2 results
 
@@ -393,3 +400,256 @@ this with the clock's catch-up jumps; netplay turns them off, as the design says
 slows down instead. A netplay session runs as fast as one instance without catch-up. A PC that
 keeps real time in normal play without catch-up jumps also keeps it in netplay. Phase 3 can
 share the jumps between peers (risk 1) if slow PCs need it.
+
+## Phase 3: two PCs by direct address (2026-12-13)
+
+Two players on different PCs and networks play a versus match. The joiner types the host's
+join code (`FOX-XXXX-XXXX`) or address. There is no server. The code holds only the host's
+public address and port, so nothing is looked up. Room codes through a hosted server stay out
+of scope; the user may plan them later if blocked ports prove common. The generic parts are in the fork (`runtime/netplay.cpp`, `runtime/portmap.cpp`,
+`tools/build_id.py`, `tools/fake_router.py`, and "Netplay" in its `docs/diagnostics.md`).
+
+### How to play over the internet
+
+1. Both players build the same version of this repo (the same commit), each from their own
+   disc. The disc can be a .iso or a .ciso.
+2. The host starts the game with `--netplay-host=7000 --netplay-online`. Any free UDP port
+   from 1024 to 65535 is good.
+3. Windows Defender Firewall shows a "Windows Security Alert" window. The game says first, in
+   its console, what Windows asks and why. The host allows the game on Private networks.
+4. The game asks the router to forward the port (UPnP, then NAT-PMP). It prints one of these:
+   - `give player 2 this code:  FOX-XXXX-XXXX`. The host sends the code to player 2 (by
+     chat, for example). The code is the host's public address in another form. It is not a
+     secret, so the host gives it only to player 2.
+   - `the router did not forward the port`. The host forwards UDP port 7000 to the PC address
+     that the message names, in the router's settings.
+   - `the code for player 2 needs your public address`. The router did not give it. The host
+     looks up the public address (the router's status page shows it) and starts again with
+     `--netplay-public=<that address>`. The game then prints the code. The game never asks an
+     outside "what is my IP" service.
+5. Player 2 starts the game with `--netplay-join=FOX-XXXX-XXXX`. The code implies
+   `--netplay-online`. A typo stops the game at once with a clear message, before anything is
+   sent. The firewall asks player 2 too; player 2 allows it.
+6. The host measures the round trip and picks the input delay. Both consoles print
+   `ping <ms>; input delay <n> ticks`, and both windows show it for 8 seconds.
+7. On the same home network, player 2 uses the host's local address (the host prints it too).
+
+### What was built
+
+- **Build ID.** The handshake compares a build ID, not a digest of the executable. CMake makes
+  it at every build with `tools/build_id.py`: a SHA-256 of the fork's `runtime/` and
+  `recomp/` folders and `CMakeLists.txt`, and this repo's `recomp/` tables,
+  `analysis/symbols.txt`, `analysis/rels/`, `src/` and `CMakeLists.txt`, with `main.dol`'s
+  SHA-1 and the architecture (x86-64 or ARM64). Line ends become LF first, so a Windows and a
+  Linux checkout of one commit get one ID, and so does a release ZIP. Docs, tools and
+  settings files are not in it. A mismatch stops the joiner with exit code 5 and a message
+  that names both versions, for example `the host has sfassault-recomp commit f45a600,
+  gcn-recomp commit d845502 (build b8f146ba4e0823e6), the joiner ...`. The version text comes
+  from git (`commit <hash>`, `with local changes` when tracked files differ), or from
+  `VERSION.txt` in a release ZIP.
+- **Is a different compiler safe?** Yes, on x86-64, with a check. Risk 3 holds: the generated
+  code is built with `-ffp-contract=off` and no fast-math, `frsqrte` and `fres` are exact, and
+  the game HLEs no maths. Each operation is one IEEE operation with one correct result on
+  any x86-64 compiler. The compiler and the system are not in the ID; the handshake prints a
+  note when they differ. Two limits stay:
+  - Host code that feeds the guest calls the C library's `pow` (`src/frame_rate.cpp` at
+    120 fps, `src/onfoot_modern.cpp` for the modern on-foot camera curve). Windows (UCRT) and
+    Linux (glibc) can round `pow` differently in the last bit. Two Windows PCs use the same
+    UCRT. A Windows player against a Linux player is not tested. If they part, the state hash
+    stops the match with `desync at frame N`.
+  - x86-64 against ARM64 never plays: the architecture is in the ID (risk 3, NaN payloads).
+- **Disc check.** The digest covers what the game can read from the disc: the header,
+  `bi2.bin`, the apploader, `main.dol`, the file table and every file it names, each with
+  its place on the disc. The filler between files is not in it. So a .iso, a .ciso and a
+  scrubbed image of one disc match, and another revision or region does not. The digest is
+  kept in `saves/netplay/disc-content.txt` by path, size and time. `--netplay-disc-digest=<image>`
+  prints it, so two players can compare before a session.
+- **Network.** `--netplay-online` binds the socket to every address, one socket for IPv4 and
+  IPv6. Without it, both sides bind 127.0.0.1, as in phase 2. `--netplay-join` takes an IPv4
+  address, a host name or `[IPv6]:port`. A joiner given an address that is not on this PC
+  without `--netplay-online` stops and says to add it.
+- **Join code.** `FOX-XXXX-XXXX` holds the host's public IPv4 address with port 7000. Another
+  port makes it longer: `FOX-XXXX-XXXX-XXX`. The characters are base-31 digits with no
+  look-alikes (no 0, O, 1, I or L), and the last one is a check character. A wrong
+  character, a swap of two neighbours or a wrong length is refused with a message that says
+  to check the code with the host. Case and dashes do not matter, and the `FOX-` can be left
+  out. The host prints the code when it knows its public address: from the router's UPnP or
+  NAT-PMP answer, or from `--netplay-public=<IPv4>`. When that address is private
+  (carrier-grade NAT), the host gets no code and a message instead. The prefix comes from
+  `CODE_PREFIX FOX` in `CMakeLists.txt`; the fork's default is `GC`. There is no IPv6 code:
+  a player with IPv6 joins by `[address]:port`. `--netplay-code-test` checks 20,000 codes,
+  every one-character typo and every swap of neighbours.
+- **Port mapping** (`runtime/portmap.cpp`, our own code, no library). The host asks the
+  router with UPnP IGD (an SSDP search, the device description, then `AddPortMapping` on its
+  WANIPConnection or WANPPPConnection service) and then with NAT-PMP (RFC 6886, to the default
+  gateway). The lease is 2 hours (UPnP routers that take only permanent leases get one). The
+  host prints the public address from the router. When the router's public address is itself
+  private (carrier-grade NAT), the host is told that player 2 probably cannot reach it. When
+  no router answers, the message names the UDP port to forward and the PC's local address.
+  `shutdown()`, every stop and a failed handshake remove the mapping; a crash leaves it until
+  the lease ends. `--netplay-no-portmap` skips the router. PCP is not built: most PCP routers
+  answer NAT-PMP too.
+- **Firewall consent (risk 7).** Before the first socket that is not on loopback, the game
+  prints what Windows will ask, why, which choice to make, and where to take the permission
+  away later. It prints this in full the first time (`saves/netplay/firewall-notice.txt`
+  remembers) and in one line after that. A one-PC session and every test bind 127.0.0.1 only.
+- **Untrusted peer (risk 8).** Every field of every packet is checked before use:
+  - packets over 1400 bytes and strings over 1000 bytes are dropped; a damaged packet is not
+    used at all;
+  - a memory card that is not 512 KB, a start time outside 2000 to 2100, a delay outside 1
+    to 30, an input count over 100 and a card chunk over 1 KB are refused;
+  - pad buttons that do not exist are cleared (on both sides, so the logs agree), and a
+    remote pad is always "connected";
+  - remote inputs are kept only within the ring of ticks still to play;
+  - text from the other side (a refusal, a version) is printed as printable ASCII only;
+  - from the host's settings the joiner takes only its own `AffectsGuest` keys, clamped
+    (`apply_logged`, unchanged);
+  - strangers' hellos get at most five refusals a second, and a repeated hello gets the
+    welcome again at most every 100 ms.
+  The other player can still stop a match (a goodbye, a false desync) or send bad inputs for
+  its own player. That is the same as leaving the match.
+- **Delay from the round trip.** After the card, the host sends 20 pings, 25 ms apart (up to
+  64 in 3 s when few come back). The delay is half the median round trip, plus half the gap
+  from the median to the slowest tenth, plus 6 ms, in whole ticks of 8.3 ms, from 1 to 30.
+  Examples: one PC 1 tick, a 30 ms round trip 3 ticks, 60 ms 5 ticks, 100 ms 7 ticks.
+  `--netplay-delay` on the host overrides it. The host sends the delay in START; the joiner
+  confirms. During play every input packet carries the sender's clock and an echo of the
+  other's, so the round trip is measured all the time. The summary line and the window show it.
+- **Pausing (risk 4).** The menu's pause goes to the other side in every input packet (a
+  flag, taken only from a packet newer than the last). Both guests pause while either
+  player's pause is on. Each player can end only their own pause. Both windows show a line
+  at the bottom: `Player 1 paused the game. Only player 1 can resume it.` on the other side,
+  `You (player 1) paused the game for both players.` on the side that paused. The 20 s
+  timeout does not apply while a pause is on; the window says how long no packet has come.
+  `GCN_NETPLAY_PAUSE_AT=<frame>:<seconds>` tests it.
+- **Test switches.** `--netplay-fuzz=<packets>[:<seed>]` fuzzes the packet parser.
+  `--netplay-portmap-test=<port>` maps and removes a port; `tools/fake_router.py` runs it
+  against a fake router on 127.0.0.1. `tools\netplay.ps1 -PauseAt <frame>:<s>` tests the pause;
+  `-Delay 0` (the default now) takes the delay from the ping.
+
+### Clock jumps (risk 1)
+
+Netplay turns the pacer's own catch-up jumps off (phase 2). The question was whether a normal
+PC keeps real time without them, with the default settings (adaptive draw distance on).
+
+- **At 60 fps, yes.** The phase 2 and phase 3 sessions at 60 ran at 99.9 to 100% of real
+  time on both sides, two instances on one PC, also with 10% loss and 30 ms lag.
+- **At 120 fps, no.** A 120 fps session without jumps ran at 96.7% of real time (two
+  instances). One instance replaying its log ran at 98.0% (`--hidden`) and 98.3%
+  (`--headless`), so the renderer is not the cause. The shortfall comes in bursts, in the
+  heavy parts of the match: the pacer re-anchored about 30 times, each after the guest fell
+  100 ms behind, 3.8 s in all. The game then runs slower than real time for a moment.
+  `GCN_CLOCKLOG` now counts these re-anchors and the time they gave up.
+
+So phase 3 adds **shared jumps** (`shared_jump` in the fork's `netplay.cpp`):
+
+1. With its input for tick T, each side sends how far its guest clock is behind its host
+   clock, in ms (0 to 100). Each side measures it when it makes that input, at tick T minus
+   the delay.
+2. At tick T both sides have both numbers, so both make the same choice: a jump by the
+   smaller of the two lags, less the shared jumps made since the numbers were measured. A
+   jump is made only when 4 ms or more is left, as the pacer's own jumps.
+3. The jump is made at the first `clock_pace` after that tick, the same back-edge count on
+   both sides, and goes into the input log like any jump. A replay makes it at the same count.
+
+The smaller lag, not the larger: only a jump that both sides need is made. A side that is
+behind alone (it waited for a late packet) runs unpaced until level, as before. In lockstep a
+slow side holds the other back within the input delay, so a slow PC soon makes both lags grow.
+
+Result, at 120 fps with 10% loss and 30 + 20 ms lag (`p3-120-bad` below): 1,683 shared jumps,
+the same count and the same 16,869 ms on both sides. In the match the guest kept real time:
+20.0 virtual seconds in every 20 host seconds, at 110 to 116 presented frames a second. The
+state hashes and input logs were the same on both sides. An unpaced `--hidden` replay of the
+host's log is SAME as the live run at all 300 frames, so the recorded jumps replay exactly. A jump does not invent a frame: every presented frame is a
+real game update (see "A jump is not a dropped frame" in the fork's `docs/diagnostics.md`).
+
+### Phase 3 results
+
+Each session is `tools\netplay.ps1 -Script vs-katina` with two hidden instances on one PC over
+127.0.0.1 (Windows 11, 2026-12-13), delay from the ping. In every run the two input logs are
+identical and the two state-hash logs are SAME at every frame.
+
+| Run | Frames | Network | Ping, delay | Checks | Result |
+|---|---|---|---|---|---|
+| 60 fps, pause test | 9,000 | localhost | 0.0 ms, 1 tick | 150 | in sync, 100% real time |
+| 60 fps, bad network, 25 s pause | 9,000 | 10% loss, 30 + 20 ms lag | 107.5 ms, 8 ticks | 149 | in sync, 99.9% real time |
+| 120 fps (host's setting), 25 s pause, no shared jumps | 18,000 | localhost | 0.6 ms, 1 tick | 300 | in sync, 96.7% real time |
+| 120 fps, bad network, 15 s pause, shared jumps | 18,000 | 10% loss, 30 + 20 ms lag | 93.9 ms, 8 ticks | 299 | in sync, real time in the match |
+
+- **Pause.** In both paused runs the other side printed `player 1 paused the game` and then
+  `player 1 resumed the game`, and neither side timed out while the pause was on.
+- **Ping under simulated lag.** The handshake's ping (94 to 108 ms) is above the live round
+  trip that the summary line gives (72 ms): `GCN_NETPLAY_LAG` holds every packet, and the
+  ping burst meets the 10% loss too. On a real network the two are closer.
+- **Replays.** An unpaced `--hidden` replay of the shared-jump run's host log is SAME at all
+  300 frames. A `--headless` replay of the same log parts from frame 5,220. A `--headless`
+  replay of the run without shared jumps parts at the same frame, so the shared jumps are not
+  the cause; the headless renderer stub gives the guest something the renderer does not.
+- **Build ID.** A copy of the exe with its build ID changed to `00000000deadbeef` joins and
+  stops with exit code 5 and a message that names both builds.
+- **Disc.** A .iso and a scrubbed .ciso of it (63 blocks of filler dropped) give the same
+  content digest, `54eb023cd081a2a8`. One byte changed inside `main.dol` gives another.
+- **Fuzz.** `--netplay-fuzz` with 2,000,000 packets (seed 7 and 11) and 3,000,000 packets
+  (seeds 1, 2 and 3): no crash, every bound held.
+- **Port mapping.** `tools/fake_router.py`: 6 of 6 cases pass. No test asked the real router
+  anything.
+- **Join codes.** `--netplay-code-test`: 20,000 codes read back, and 5,864,436 typos, swaps
+  and bad codes are all refused.
+
+### What needs a real two-PC test
+
+The tests above ran on one PC over 127.0.0.1. These parts need two PCs on two networks:
+
+- Port mapping on a real router (UPnP or NAT-PMP), the public address it reports, and the
+  removal of the mapping at exit.
+- The fallback message, when the router does not map, and a port forwarded by hand.
+- The Windows Security Alert on both PCs, and the notice before it.
+- Joining by public address, by host name, and (if both have it) by IPv6.
+- The delay chosen from a real round trip, and how the match feels at that delay.
+- Two PCs with different CPUs (Intel and AMD), and builds from two compilers if possible.
+- The pause from each side, and the banner on both screens.
+- A long match on a real network: losses, a short drop of the connection, a 2-hour lease.
+
+#### Steps for the test (a player and a friend)
+
+Before the day:
+
+1. Both players check out the same commit of this repo and build it (`build.bat`), each from
+   their own disc.
+2. Both run `build\sfassault.exe --netplay-disc-digest=rom\<your image>` and compare the
+   16-digit digests by chat. They must be the same. If not, the discs differ.
+3. Both set the same System font (Graphics > Text) and the same aspect ratio.
+
+On the day (the player hosts, the friend joins):
+
+1. The host runs `build\sfassault.exe --netplay-host=7000 --netplay-online` from a console in
+   the project folder.
+2. The host reads the firewall notice and allows the game on Private networks.
+3. The host reads the router lines:
+   - With `give player 2 this code: FOX-...`, the host sends the code to the friend.
+   - With `the router did not forward the port`, the host forwards UDP port 7000 to the
+     address that the message names, in the router's settings. Then the host restarts step
+     1 with `--netplay-public=<the public address from the router's status page>` added,
+     and sends the friend the code it prints.
+4. The friend runs `build\sfassault.exe --netplay-join=FOX-XXXX-XXXX` with the host's code,
+   and allows the firewall. Each player plays with the controller in port 1 of their own PC
+   (the default `--netplay-pad=1`). Once, the friend first types the code with one wrong
+   character: the game must stop at once with `the code has a typo`.
+5. Both read `ping <ms>; input delay <n> ticks` in the console. Write them down.
+6. Play a versus match to its end. Then each player opens the F1 menu once in a match:
+   - The other screen must show `Player <n> paused the game`.
+   - The other player must not be able to resume it.
+   - Closing the menu must resume both.
+7. Play two more matches. One player turns off Wi-Fi for 5 seconds once during a match. The
+   game must wait and then go on (or stop after 20 s with exit code 4).
+8. Close the game on the host. The friend's game must stop too.
+9. The host checks the router's UPnP or port-forwarding page: the mapping named
+   `GameCube netplay (gcn-recomp)` must be gone.
+10. Swap roles and repeat steps 1 to 6 once.
+
+Send these back in the issue (#36), without any files from `saves\` or `build\`:
+
+- The two consoles' `[netplay]` lines, both PCs (copy them as text).
+- The ping and delay, and how the controls felt (lag, stutter).
+- Whether the router mapped the port, and which method (UPnP or NAT-PMP).
+- Any `desync at frame N` line, and the two PCs' CPUs and Windows versions.

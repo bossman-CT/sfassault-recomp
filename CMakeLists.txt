@@ -25,6 +25,7 @@ gcn_add_game(
   NAME sfassault
   TITLE "Star Fox Assault"
   LABEL "sfassault-recomp"
+  CODE_PREFIX FOX   # netplay join codes: FOX-XXXX-XXXX
   DISC_ID GF7E01
   # main.dol of GF7E01 revision 0 (disc SHA-1 065341b8575adea00fd0a75e389f135d32840423)
   DOL_SHA1 ae7201e7acd5a29acc807d7668a856392fd37ff9

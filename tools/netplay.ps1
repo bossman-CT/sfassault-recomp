@@ -2,10 +2,15 @@
 Two instances of the game on this PC, in a netplay session over localhost (issue #36 phase 2,
 docs/dev/netplay.md).
 
-Starts a host (player 1) and a joiner (player 2), hidden, silent and at Idle priority. Each
+Starts a host (player 1) and a joiner (player 2), hidden, silent, at BelowNormal priority and
+with SDL's controller drivers off, so the PC's own controllers play no part. Each
 reads only its own controller port (--netplay-pad): the host port 1, the joiner port 2. A
 GCN_INPUT script per side stands in for the players. Both stop at the same submitted frame
 (GCN_EXIT_AT_FRAME). Then the script compares the two state-hash logs and the two input logs.
+Both bind to 127.0.0.1 only: a test never opens a socket to the network, so the firewall never asks.
+
+-Delay 0 (the default) lets the host pick the input delay from the round trip it measures, as
+an online session does; a number sets it (--netplay-delay).
 
     .\tools\netplay.ps1 -Script vs-katina -ExitAt 9000
     .\tools\netplay.ps1 -Script vs-katina -ExitAt 9000 -Drop 10 -Lag 30 -Jitter 20 -Delay 4
@@ -20,7 +25,7 @@ param(
     [string] $HostInput = '',
     [string] $JoinInput = '',
     [int] $ExitAt = 3600,
-    [int] $Delay = 2,
+    [int] $Delay = 0,         # 0: chosen from the measured round trip
     [int] $Drop = 0,          # percent of outgoing packets each side drops
     [int] $Lag = 0,           # ms each packet is held back
     [int] $Jitter = 0,        # up to this many ms more, at random
@@ -31,6 +36,7 @@ param(
     [switch] $Fast,           # both unpaced: lockstep still holds, the match just runs faster
     [string] $DumpEvery = '', # frame dumps from the host, every so many frames
     [int] $DesyncAt = 0,      # a test of the desync check: the joiner changes a byte of RAM at this frame
+    [string] $PauseAt = '',   # a test of the shared pause: '<frame>:<seconds>', the host pauses there that long
     [string] $Tag = '',
     [int] $TimeoutMin = 30,
     [string] $Exe = 'build\sfassault.exe'   # a copy elsewhere lets a rebuild run meanwhile
@@ -54,10 +60,12 @@ $outAbs = (Resolve-Path $out).Path
 
 $exe = (Resolve-Path $Exe).Path
 $saved = @{}
-foreach ($v in 'SDL_AUDIODRIVER', 'GCN_INPUT', 'GCN_STATE_HASH', 'GCN_EXIT_AT_FRAME', 'GCN_NETPLAY_DROP', 'GCN_NETPLAY_LAG', 'GCN_NETPLAY_DESYNC_AT') {
+$padVars = 'SDL_JOYSTICK_HIDAPI', 'SDL_JOYSTICK_RAWINPUT', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_WGI', 'SDL_DIRECTINPUT_ENABLED'
+foreach ($v in @('SDL_AUDIODRIVER', 'GCN_INPUT', 'GCN_STATE_HASH', 'GCN_EXIT_AT_FRAME', 'GCN_NETPLAY_DROP', 'GCN_NETPLAY_LAG', 'GCN_NETPLAY_DESYNC_AT', 'GCN_NETPLAY_PAUSE_AT') + $padVars) {
     $saved[$v] = [Environment]::GetEnvironmentVariable($v)
 }
 $env:SDL_AUDIODRIVER = 'dummy'
+foreach ($v in $padVars) { [Environment]::SetEnvironmentVariable($v, '0') }
 $env:GCN_EXIT_AT_FRAME = "$ExitAt"
 if ($Drop) { $env:GCN_NETPLAY_DROP = "$Drop" } else { Remove-Item Env:GCN_NETPLAY_DROP -ErrorAction SilentlyContinue }
 if ($Lag -or $Jitter) { $env:GCN_NETPLAY_LAG = "${Lag}:$Jitter" } else { Remove-Item Env:GCN_NETPLAY_LAG -ErrorAction SilentlyContinue }
@@ -66,13 +74,17 @@ $procs = @()
 foreach ($side in 'host', 'join') {
     $env:GCN_INPUT = if ($side -eq 'host') { $HostInput } else { $JoinInput }
     $env:GCN_STATE_HASH = "${Every}:$outAbs\$side-hash.txt"
+    if ($side -eq 'host' -and $PauseAt) { $env:GCN_NETPLAY_PAUSE_AT = $PauseAt } else { Remove-Item Env:GCN_NETPLAY_PAUSE_AT -ErrorAction SilentlyContinue }
     if ($side -eq 'join' -and $DesyncAt) { $env:GCN_NETPLAY_DESYNC_AT = "$DesyncAt" } else { Remove-Item Env:GCN_NETPLAY_DESYNC_AT -ErrorAction SilentlyContinue }
     $log = "$out\$side-inputs"
     if (Test-Path $log) { Remove-Item -Recurse -Force $log }
     if (Test-Path "$out\$side-hash.txt") { Remove-Item "$out\$side-hash.txt" }
     # Settings from a file that isn't there, so this PC's settings.txt plays no part.
     $a = @('--hidden', "--input-log=$log", "--settings=$out\$side-settings.txt")
-    if ($side -eq 'host') { $a += @("--netplay-host=$Port", "--netplay-delay=$Delay", '--netplay-pad=1') }
+    if ($side -eq 'host') {
+        $a += @("--netplay-host=$Port", '--netplay-pad=1')
+        if ($Delay) { $a += "--netplay-delay=$Delay" }
+    }
     else { $a += @("--netplay-join=127.0.0.1:$Port", '--netplay-pad=2') }
     if ($Fast) { $a += '--fast' }
     if ($side -eq 'host' -and $DumpEvery) {
@@ -84,7 +96,7 @@ foreach ($side in 'host', 'join') {
     $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru -WindowStyle Hidden `
         -RedirectStandardError "$out\$side-stderr.txt" -RedirectStandardOutput "$out\$side-stdout.txt"
     $null = $p.Handle  # kept, so that ExitCode can be read after the process ends
-    try { $p.PriorityClass = 'Idle' } catch {}
+    try { $p.PriorityClass = 'BelowNormal' } catch {}
     $procs += $p
     Write-Host "[$side] pid $($p.Id): $($a -join ' ')"
     if ($side -eq 'host') { Start-Sleep -Milliseconds 500 }
@@ -104,6 +116,8 @@ foreach ($i in 0, 1) {
     $code = $procs[$i].ExitCode
     Write-Host "[$side] exit code $code"
     if ($code -ne 0) { $ok = $false }
+    Select-String -Path "$out\$side-stderr.txt" -Pattern '^\[netplay\] ping' -ErrorAction SilentlyContinue |
+        Select-Object -First 1 | ForEach-Object { Write-Host "  $($_.Line)" }
     Select-String -Path "$out\$side-stderr.txt" -Pattern '^\[netplay\]|fatal|desync' -ErrorAction SilentlyContinue |
         Select-Object -Last 6 | ForEach-Object { Write-Host "  $($_.Line)" }
 }
