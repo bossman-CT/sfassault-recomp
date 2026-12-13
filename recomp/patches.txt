@@ -230,3 +230,9 @@
 # on the line of sight, before fn_800335CC projects it and centres its lock search on it.
 80077CCC ~51DC { void sfa_freeaim_lock(CPU*); void sfa_freeaim_lock_done(void); sfa_freeaim_lock(c); c->lr = 0x80077CD0u; fn_800335CC(c); sfa_freeaim_lock_done(); }
 800337F0 ~B81C { void sfa_freeaim_reticle(CPU*); sfa_freeaim_reticle(c); c->r[3] = c->r[1] + (uint32_t)92; }
+
+# Versus bots (issue #155, src/bot_nav.cpp, docs/dev/versus-bots.md). fn_8007871C, the pilot's
+# update, has just set up its frame (r3: the pilot). There, a bot's pilot casts the game's own
+# collision rays (fn_80061F84) to map where it can walk. The rays run in an uncounted region
+# under a write journal, so the game's memory and clock stay as they were.
+80078734 ~8F25 { void sfa_bots_pilot(CPU*); sfa_bots_pilot(c); c->r[31] = c->r[3]; }

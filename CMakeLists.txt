@@ -48,7 +48,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/bug_report.cpp
           ${CMAKE_SOURCE_DIR}/src/update_check.cpp
           ${CMAKE_SOURCE_DIR}/src/free_aim.cpp ${CMAKE_SOURCE_DIR}/src/netplay_checks.cpp
-          ${CMAKE_SOURCE_DIR}/src/versus_bots.cpp
+          ${CMAKE_SOURCE_DIR}/src/versus_bots.cpp ${CMAKE_SOURCE_DIR}/src/bot_nav.cpp
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
 

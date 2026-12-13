@@ -1,4 +1,4 @@
-// Versus sparring bots (issue #153): Game > Versus > Versus bots and Bot skill.
+// Versus sparring bots (issues #153 and #155): Game > Versus > Versus bots and Bot skill.
 //
 // The original game has no computer players: versus needs two to four people. A bot here is a
 // synthetic controller on an empty port. It is one more input source for the port, like a
@@ -16,12 +16,16 @@
 //   There the bot presses A now and then: profile (Guest), character (the port's default) and
 //   handicap. Player 1 picks the rest of the menus, the stage and the number of players, and
 //   presses Start.
-// - On foot (game_mode::of_player). The bot turns toward the nearest opponent and pitches its
-//   aim at it, walks to a middle range (closer to one on another level, and jumps toward one
-//   above it), dodges to the side, and shoots when its aim is close. When walking at the
-//   opponent brings it no closer, it walks at an angle for a while; when it does not move at
-//   all, it jumps and turns away. In a vehicle, paused, or with no pilot it holds the pad
-//   neutral. It plays with the controller setting of its profile (Guest: Single Stick).
+// - On foot (game_mode::of_player). The bot picks a goal: the nearest opponent, or an item
+//   when it has only the blaster or is weak (choose_goal). It walks there on a path that
+//   bot_nav.cpp plans over a map of the stage, made with the game's own collision rays, and
+//   jumps and drops where the path says. With the opponent in sight on its own level it fights
+//   as before: it pitches its aim at the opponent, keeps a middle range, dodges to the side,
+//   and shoots when its aim is close. When it does not move, or gets no closer on its path,
+//   it tells bot_nav, which closes that step. With a picked weapon it shoots that weapon (on
+//   Single Stick a push of the C-stick goes to it). In a vehicle, paused, or with no pilot it
+//   holds the pad neutral. It plays with the controller setting of its profile (Guest: Single
+//   Stick).
 // - Skill changes the reaction delay (how old the opponent positions it acts on are), the aim
 //   error, the fire rate and the aim it needs before it shoots.
 //
@@ -32,6 +36,7 @@
 // Addresses (main.dol, USA GF7E01 revision 0) and the pilot's fields: game_mode.cpp and
 // docs/dev/free-aim.md. See docs/dev/versus-bots.md.
 // SFASSAULT_BOT_LOG=1 prints what each bot sees and does, twice a second.
+#include "bot_nav.h"
 #include "frame_rate.h"
 #include "game_mode.h"
 #include "gx/render.h"
@@ -55,8 +60,8 @@ using game_mode::Mode;
 auto& s_count = settings::slider("game.versus_bots", "Game/Versus", "Versus bots", 0, 0, 3)
                     .help("Computer players for versus, on empty controller ports from port 2. The original game "
                           "has none. Pick the number of players as usual: each bot joins Select Player by itself. "
-                          "Bots fight on foot only: they do not use vehicles or items and do not find their way "
-                          "around walls. Off in online play. 0 plays as the original.");
+                          "Bots fight on foot only: they find their way round the stage and pick up weapons, but do "
+                          "not use vehicles. Off in online play. 0 plays as the original.");
 auto& s_skill = settings::choice("game.bot_skill", "Game/Versus", "Bot skill", {"Easy", "Normal", "Hard"}, 1)
                     .help("How well the bots aim and how quickly they react. Easy reacts late, misses often and "
                           "shoots slowly. Hard reacts quickly and aims well.");
@@ -116,11 +121,13 @@ struct Skill {
     float fire_gap;   // s between shots, on average
     float fire_cone;  // degrees: shoots when its aim is this close
     float turn_gain;  // stick units per degree of aim error
+    float item_range;  // units: the farthest item it goes for
+    float weak;        // health, as a part of full, below which it goes for items
 };
 constexpr Skill kSkills[3] = {
-    {0.50f, 10.0f, 1.10f, 14.0f, 2.0f},  // Easy
-    {0.25f, 5.0f, 0.55f, 9.0f, 3.0f},    // Normal
-    {0.10f, 1.5f, 0.30f, 6.0f, 4.0f},    // Hard
+    {0.50f, 10.0f, 1.10f, 14.0f, 2.0f, 25.0f, 0.25f},  // Easy
+    {0.25f, 5.0f, 0.55f, 9.0f, 3.0f, 40.0f, 0.4f},     // Normal
+    {0.10f, 1.5f, 0.30f, 6.0f, 4.0f, 55.0f, 0.5f},     // Hard
 };
 
 // Units. On its own level it walks closer beyond kFar and backs off within kNear; an opponent
@@ -144,6 +151,7 @@ struct Bot {
     PadState out;
     int fire_hold = 0, fire_wait = 0;
     int jump_hold = 0;
+    int switch_hold = 0, switch_wait = 0;  // a push of the C-stick to the next weapon
     int dodge_hold = 0, dodge_wait = 0, dodge_dir = 1;
     int strafe_wait = 0, strafe_dir = 1;
     int unstick = 0, unstick_dir = 1;
@@ -159,6 +167,24 @@ struct Bot {
     float last_lift = 0.0f, last_pitch = 0.0f;
     int join_wait = 0;
     int log_wait = 0;
+    Vec stuck_from;           // where it was at the last progress check on a path
+    uint32_t spawn_pilot = 0;  // the pilot it last saw, and where that pilot first stood:
+    Vec spawn;                 // it has not moved yet in the countdown
+    bool moved = false;
+    int route_wait = 0;
+    bool route_wait_set = false;
+    float route_best = 0.0f;  // the shortest path length left so far, on this goal
+    int route_since = 0;      // updates since it got shorter
+    int goal_fails = 0;       // failed steps on the way to the opponent
+    int siege = 0;            // updates left fighting from where it is
+    bool sight = false;
+    uint32_t item_goal = 0;  // the item it goes for
+    bool item_close = false;
+    int item_time = 0, item_noway = 0;
+    uint32_t items_done[16] = {};
+    int items_count = 0;
+    int item_type = 0;
+    int heal_type = 0, heal_hp = 0, heal_check = 0;  // an item it took: did its health go up?
 };
 Bot g_bots[4];
 
@@ -179,6 +205,139 @@ float wrap180(float d) {
 }
 
 Vec pilot_pos(uint32_t pilot) { return {peekf(pilot + kPilotPos), peekf(pilot + kPilotPos + 4), peekf(pilot + kPilotPos + 8)}; }
+
+// Where the bot goes: to its opponent, or to an item.
+struct Goal {
+    enum Kind { None, Opponent, Item } kind = None;
+    Vec at;
+};
+// The items: game objects of kind 9 whose update function is fn_80023498. The type is the u16
+// at +0x168 (it indexes a table of 14-byte entries at 0x80223B40), the position at +0x70.
+constexpr uint32_t kItemUpdate = 0x80023498, kItemTable = 0x80223B40;
+constexpr uint8_t kKindItem = 9;
+struct Item {
+    uint32_t obj = 0;
+    Vec at;
+    int type = 0;
+};
+int items(Item* out, int max) {
+    int n = 0;
+    uint32_t t = peek(kTasks);
+    for (int i = 0; t >= 0x80000000u && t < 0x81800000u && i < 2048 && n < max; i++, t = peek(t + 0x18)) {
+        if ((peek(t + 4) >> 24) != kKindItem || peek(t + 0x20) != kItemUpdate) continue;
+        const int type = (int)(peek(t + 0x168) >> 16);
+        // Byte +6 of the type's entry: set for the items that bob and spin, the pickups. Clear
+        // for the rings in the air (type 0x14 on Katina).
+        const uint32_t e = kItemTable + 14u * (uint32_t)type + 6u;
+        if (type > 0x40 || ((peek(e & ~3u) >> (24 - 8 * (e & 3))) & 0xFF) == 0) continue;
+        out[n].obj = t;
+        out[n].at = {peekf(t + 0x70), peekf(t + 0x74), peekf(t + 0x78)};
+        out[n].type = type;
+        n++;
+    }
+    return n;
+}
+
+// The versus stage: the byte at 0x802995E4 (the next byte holds the same), set on Select
+// Stage and kept through the match.
+// On the test card: 0 Katina, 2 Outer Sargasso, 10 Great Fox, 11..13 Simple Maps 1..3.
+constexpr uint32_t kVersusStage = 0x802995E4;
+int versus_stage() { return (int)(peek(kVersusStage) >> 24); }
+
+// The pilot's state: health is the u16 at +0xDE (600 at the start of a life, 60 less for each
+// blaster hit). The word at +0x630 is the weapons: byte +0x632 the slots in use (1: the
+// blaster only), byte +0x633 the item type of the latest pickup. The u16s at +0x21C..+0x226
+// hold the ammo of the picked weapons (the blaster's, at +0x218, is 0xFFFF). Byte +0x201 is
+// 0 while the blaster is in hand (byte +0x200 keeps the last picked weapon's for a while). A pickup does not always put the new weapon in hand: on
+// Single Stick a push of the C-stick goes to the next weapon.
+constexpr uint32_t kPilotHealth = 0xDC, kPilotWeapons = 0x630, kPilotHand = 0x200, kPilotAmmo = 0x21C;
+constexpr int kFullHealth = 600;
+int health(uint32_t pilot) { return (int)(peek(pilot + kPilotHealth) & 0xFFFF); }
+int weapon_slots(uint32_t pilot) { return (int)((peek(pilot + kPilotWeapons) >> 8) & 0xFF); }
+bool blaster_in_hand(uint32_t pilot) { return ((peek(pilot + kPilotHand) >> 16) & 0xFF) == 0; }
+bool has_ammo(uint32_t pilot) {
+    for (uint32_t a = kPilotAmmo; a < kPilotAmmo + 12; a += 4)
+        if (peek(pilot + a)) return true;
+    return false;
+}
+
+// Which item types heal: -1 not known yet, 0 no, 1 yes. The bots learn it when they take an
+// item: a type heals when the taker's health goes up within a second.
+int8_t g_heals[0x41];
+bool g_heals_set = false;
+
+// Where the bot goes: to an item when it has only the blaster (any item), or when it is weak
+// (an item of a type that heals, or that it has not tried yet), else to its opponent. It keeps
+// the item it picked until the item goes (taken), or it gives up on it (12 s, or no way to it
+// for 4 s). An item that it gave up on it leaves alone.
+Goal choose_goal(int port, Bot& b, const Skill& k, uint32_t me, const Vec& pos, bool has_target, const Vec& aim, float best,
+                 const bot_nav::Route& route, int dt, float fps) {
+    if (!g_heals_set) std::fill(std::begin(g_heals), std::end(g_heals), (int8_t)-1), g_heals_set = true;
+    Goal g;
+    if (has_target) g.kind = Goal::Opponent, g.at = aim;
+    const int hp = health(me);
+    if (b.heal_check > 0) {
+        b.heal_check = std::max(0, b.heal_check - dt);
+        if (hp > b.heal_hp) g_heals[b.heal_type] = 1, b.heal_check = 0;
+        else if (b.heal_check == 0 && g_heals[b.heal_type] < 0) g_heals[b.heal_type] = 0;
+    }
+    Item list[64];
+    const int n = items(list, 64);
+    int cur = -1;
+    for (int i = 0; i < n; i++)
+        if (list[i].obj == b.item_goal) cur = i;
+    if (cur < 0 && b.item_goal) {
+        if (g_log)
+            fprintf(stderr, "[bots] port %d: item %08X gone (%s)\n", port + 1, b.item_goal, b.item_close ? "taken" : "away");
+        if (b.item_close) b.heal_type = b.item_type, b.heal_hp = hp, b.heal_check = (int)fps;
+        b.item_goal = 0;
+    }
+    const bool want_weapon = weapon_slots(me) <= 1;
+    const bool weak = hp < (int)(k.weak * (float)kFullHealth);
+    // An opponent close by and in sight: fight first, unless weak.
+    const bool busy = has_target && b.sight && best < kNear && !weak;
+    if (!(want_weapon || weak) || busy) {
+        b.item_goal = 0;
+        return g;
+    }
+    auto wanted = [&](const Item& it) {
+        if (want_weapon) return true;
+        return g_heals[std::clamp(it.type, 0, 0x40)] != 0;
+    };
+    auto given_up = [&](uint32_t o) {
+        for (uint32_t d : b.items_done)
+            if (d == o) return true;
+        return false;
+    };
+    // The clock runs once the bot can move (not in the countdown).
+    if (b.moved) b.item_time += dt;
+    b.item_noway = cur >= 0 && !route.found && b.moved ? b.item_noway + dt : 0;
+    b.item_close = false;
+    if (cur >= 0 && !wanted(list[cur])) cur = -1;
+    if (cur >= 0) {
+        b.item_close = std::hypot(list[cur].at.x - pos.x, list[cur].at.z - pos.z) < 4.5f;
+        if (b.item_time > (int)(12.0f * fps) || b.item_noway > (int)(4.0f * fps)) {
+            if (g_log) fprintf(stderr, "[bots] port %d: gives up on item %08X\n", port + 1, list[cur].obj);
+            b.items_done[b.items_count++ % 16] = list[cur].obj;
+            cur = -1;
+        }
+    }
+    if (cur < 0) {
+        float near = 1e9f;
+        for (int i = 0; i < n; i++) {
+            const float h = std::hypot(list[i].at.x - pos.x, list[i].at.z - pos.z), dy = std::fabs(list[i].at.y - pos.y);
+            if (!given_up(list[i].obj) && wanted(list[i]) && h < k.item_range && dy < 6.0f && h + 2.0f * dy < near) near = h + 2.0f * dy, cur = i;
+        }
+        b.item_goal = cur >= 0 ? list[cur].obj : 0;
+        b.item_type = cur >= 0 ? list[cur].type : 0;
+        b.item_time = 0, b.item_noway = 0;
+        if (cur >= 0 && g_log)
+            fprintf(stderr, "[bots] port %d: goes for item %08X type %d at %.1f %.1f %.1f (health %d, slots %d)\n", port + 1,
+                    list[cur].obj, list[cur].type, list[cur].at.x, list[cur].at.y, list[cur].at.z, hp, weapon_slots(me));
+    }
+    if (cur >= 0) g.kind = Goal::Item, g.at = list[cur].at;
+    return g;
+}
 
 // One decision, once a game update: the pad it holds until the next.
 void decide(int port, Bot& b, uint32_t frame, int dt) {
@@ -201,6 +360,8 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     b.aim_hold = std::max(0, b.aim_hold - dt);
     b.join_wait = std::max(0, b.join_wait - dt);
     b.log_wait = std::max(0, b.log_wait - dt);
+    b.route_wait = std::max(0, b.route_wait - dt);
+    b.siege = std::max(0, b.siege - dt);
 
     const Mode mode = game_mode::of_player(port);
     if (mode != Mode::OnFoot) {
@@ -213,12 +374,15 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         }
         for (auto& ok : b.seen_ok)
             for (bool& o : ok) o = false;
+        bot_nav::request(port, {});
         b.out = p;
         return;
     }
 
     const uint32_t me = peek(kPlayers + kPlayerStride * port);
     const Vec pos = pilot_pos(me);
+    if (me != b.spawn_pilot) b.spawn_pilot = me, b.spawn = pos, b.moved = false;
+    if (!b.moved && std::hypot(pos.x - b.spawn.x, pos.z - b.spawn.z) > 0.5f) b.moved = true;
     const float yaw = (float)(int16_t)(peek(me + kPilotAngles) & 0xFFFF) * (360.0f / 65536.0f);
 
     // The opponents: every other player with a pilot. What it acts on is `react` old.
@@ -240,6 +404,34 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     float turn = 0.0f, forward = 0.0f, side = 0.0f;
     bool fire = false;
     float err = 0.0f, pitch_err = 0.0f;
+
+    // The map (bot_nav.cpp): the way to the goal, and whether the opponent is in sight. The
+    // answer comes from the bot's pilot's update on the guest thread, so it is an update old.
+    const bot_nav::Route last_route = bot_nav::route(port);
+    const Goal goal = choose_goal(port, b, k, me, pos, target >= 0, aim, best, last_route, dt, fps);
+    {
+        bot_nav::Request req;
+        req.pilot = me;
+        req.has_goal = goal.kind != Goal::None;
+        req.goal = {goal.at.x, goal.at.y, goal.at.z};
+        if (target >= 0) req.has_look = true, req.look = {aim.x, aim.y + kChest, aim.z};
+        bot_nav::request(port, req);
+    }
+    const bot_nav::Route route = bot_nav::route(port);
+    const bool nav = route.serial != 0 && route.walk;
+    b.sight = nav ? route.sight : false;
+    // Fight where it stands: the opponent in sight, on about its level and in range, and no
+    // item to fetch. Without a map answer, the old way: straight at it, with blind detours.
+    if (b.goal_fails >= 4) b.siege = updates(15.0f), b.goal_fails = 0;
+    if (target >= 0 && best < kNear) b.goal_fails = 0;
+    // With no way to the opponent (up on a roof it cannot climb, say), it fights from the end
+    // of the path, the nearest point it can reach.
+    // So it does for a while after failing again and again to get to the opponent (the map
+    // can be wrong about a jump).
+    const bool stuck_below = (nav && !route.found && route.left < 4.0f) || (b.siege > 0 && goal.kind == Goal::Opponent);
+    const bool engage = target >= 0 && goal.kind == Goal::Opponent &&
+                        (!nav || stuck_below || (route.sight && std::fabs(aim.y - pos.y) < 4.0f && best < kFar));
+
     if (target >= 0) {
         // The aim wanders about the opponent, up to the skill's error.
         b.wander += 0.05f * b.wander_speed * (float)dt * (60.0f / fps);
@@ -250,7 +442,13 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         const float pitch = (float)(int16_t)(peek(me + kPilotAimPitch) >> 16) * (360.0f / 65536.0f);
         pitch_err = -std::atan2(aim.y + kChest - (pos.y + kChest), std::max(best, 1.0f)) * kDegrees +
                     0.5f * k.aim_error * std::cos(b.wander * 0.7f) - pitch;
+        fire = best < kFireRange && std::fabs(err) < k.fire_cone && std::fabs(pitch_err) < 1.5f * k.fire_cone &&
+               (!nav || route.sight);
+    } else {
+        b.wander = 0.0f;
+    }
 
+    if (engage) {
         // The range it keeps: a middle range on its own level; an opponent on another level is
         // closed in on, so that it can aim at it and jump up to it.
         // So is one it aims at in lock range but cannot lock on for a while: out of sight.
@@ -259,7 +457,7 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         else if (best < kLockRange && std::fabs(err) < 15.0f) b.blind += dt;
         const bool level = std::fabs(aim.y - pos.y) < 4.0f && b.blind < updates(1.5f);
         const float far = level ? kFar : kFarLevel, near = level ? kNear : kNearLevel;
-        const bool approach = best > far;
+        const bool approach = best > far && !stuck_below;
         // No closer after a while of walking at it: something is in the way. Walk at an angle to
         // it, to one side, for longer each time it fails (2.5, 5, then 10 s, to get round a long
         // wall), then try the other side.
@@ -293,11 +491,57 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
             b.jump_hold = updates(0.2f);
             b.jump_wait = updates(1.5f + rnd(b));
         }
-        fire = best < kFireRange && std::fabs(err) < k.fire_cone && std::fabs(pitch_err) < 1.5f * k.fire_cone;
+        b.route_wait = 0, b.route_wait_set = false, b.route_best = 0.0f, b.route_since = 0;
+    } else if (nav) {
+        // Walk the path: turn toward its next point, walk when facing it, jump where the step
+        // climbs. It shoots on the way when the opponent is in sight and its aim happens to be
+        // close.
+        b.progress_wait = 0, b.fails = 0, b.progress_from = 0.0f, b.detour = 0, b.blind = 0;
+        const float dx = route.next.x - pos.x, dz = route.next.z - pos.z;
+        const float steer = std::hypot(dx, dz) > 0.3f ? wrap180(std::atan2(dx, dz) * kDegrees - yaw) : 0.0f;
+        if (std::fabs(steer) > 1.5f) turn = (steer > 0 ? -1.0f : 1.0f) * std::min(80.0f, 12.0f + std::fabs(steer) * 3.0f);
+        forward = std::fabs(steer) < 30.0f ? 80.0f : std::fabs(steer) < 60.0f ? 35.0f : 0.0f;
+        if (route.near && goal.kind == Goal::Opponent && best < kNear) forward = 0.0f;
+        if (route.jump && std::hypot(dx, dz) < 2.6f && std::fabs(steer) < 20.0f && b.jump_wait == 0) {
+            b.jump_hold = updates(0.45f);
+            b.jump_wait = updates(1.0f);
+        }
+        // Hardly moved in a while on the path: the step it was given does not work. Say so, so
+        // that the map tries another way, and turn away a moment.
+        // Moving, but no shorter in a while: going round in a loop. The same.
+        // Not in the countdown: the bot cannot move there.
+        if (!b.moved) b.route_since = 0, b.route_wait = updates(2.5f), b.route_wait_set = false;
+        b.route_since += dt;
+        if (b.route_best == 0.0f || route.left < b.route_best - 2.0f) b.route_best = route.left, b.route_since = 0;
+        else if (route.left > b.route_best + 30.0f) b.route_best = route.left, b.route_since = 0;  // a new goal
+        if (b.route_since > updates(6.0f) && !route.near) {
+            bot_nav::failed(port);
+            b.route_best = route.left, b.route_since = 0;
+            b.goal_fails++;
+        }
+        if (b.route_wait == 0) {
+            if (b.route_wait_set && std::hypot(pos.x - b.stuck_from.x, pos.z - b.stuck_from.z) < 2.5f && !route.near) {
+                bot_nav::failed(port);
+                b.goal_fails++;
+                b.unstick = updates(0.5f);
+                b.unstick_dir = rnd(b) < 0.5f ? -1 : 1;
+                b.jump_hold = updates(0.3f);
+            }
+            b.stuck_from = pos;
+            b.route_wait = updates(2.5f);
+            b.route_wait_set = true;
+        }
+        if (!(b.sight && std::fabs(err) < k.fire_cone)) fire = false;
     } else {
-        b.wander = 0.0f;
         b.progress_from = 0.0f;
         b.blind = 0;
+        // An item, but no way from the map yet: straight at it.
+        if (goal.kind == Goal::Item) {
+            const float steer = wrap180(std::atan2(goal.at.x - pos.x, goal.at.z - pos.z) * kDegrees - yaw);
+            if (std::fabs(steer) > 1.5f) turn = (steer > 0 ? -1.0f : 1.0f) * std::min(80.0f, 12.0f + std::fabs(steer) * 3.0f);
+            forward = std::fabs(steer) < 30.0f ? 80.0f : std::fabs(steer) < 60.0f ? 35.0f : 0.0f;
+            fire = false;
+        }
     }
 
     // Stuck: walking but not moving for half a second -> jump and turn away for a while.
@@ -320,6 +564,16 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         fire = false;
     }
 
+    // Picked weapons: some blast, and in the tests the bot hurt itself with them, close by or
+    // when the shot hit a slope or a wall near it. So it uses one only with the opponent in
+    // clear sight, 25 to 60 units away and on its own level. Closer than 20 units, or more than
+    // 5 units above or below, it changes back to the blaster.
+    const float reach3 = target >= 0 ? std::sqrt((aim.x - pos.x) * (aim.x - pos.x) + (aim.y - pos.y) * (aim.y - pos.y) +
+                                                 (aim.z - pos.z) * (aim.z - pos.z))
+                                     : 1e9f;
+    const bool special_ok = target >= 0 && b.sight && reach3 > 25.0f && reach3 < 60.0f && std::fabs(aim.y - pos.y) < 3.0f;
+    const bool special_bad = target >= 0 && (reach3 < 20.0f || std::fabs(aim.y - pos.y) > 5.0f);
+    if (!blaster_in_hand(me) && !special_ok) fire = false;
     if (fire && b.fire_wait == 0 && b.fire_hold == 0) {
         b.fire_hold = updates(0.07f);
         b.fire_wait = updates(k.fire_gap * (0.7f + 0.6f * rnd(b)));
@@ -393,14 +647,32 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     if (game_mode::controls_of(port) != Controls::SingleStick && game_mode::controls_of(port) != Controls::Unknown)
         b.last_lift = lift;
     if (b.jump_hold) p.buttons |= PAD_Y;
+    // Change weapons: to a picked weapon with ammo left when it may use it, back toward the
+    // blaster when it should not (each push goes to the next weapon). Only Single Stick has the
+    // C-stick free for that.
+    b.switch_wait = std::max(0, b.switch_wait - dt);
+    if (b.switch_hold) {
+        b.switch_hold = std::max(0, b.switch_hold - dt);
+        p.cstick_x = axis(100.0f);
+    } else if (b.switch_wait == 0 && game_mode::controls_of(port) == Controls::SingleStick && weapon_slots(me) > 1 &&
+               (blaster_in_hand(me) ? has_ammo(me) && special_ok : special_bad)) {
+        b.switch_hold = updates(0.1f);
+        b.switch_wait = updates(1.0f);
+        p.cstick_x = axis(100.0f);
+    }
 
     if (g_log && b.log_wait == 0) {
         b.log_wait = updates(0.5f);
         fprintf(stderr,
-                "[bots] frame %u port %d pos %.1f %.1f %.1f yaw %.0f target %d at %.1f %.1f %.1f dist %.1f err %.1f "
-                "pitch %.1f lock %08X pad %04X %02X %02X\n",
-                frame, port + 1, pos.x, pos.y, pos.z, yaw, target + 1, aim.x, aim.y, aim.z, target >= 0 ? best : 0.0f, err,
-                pitch_err, peek(kLocks + kLockStride * port), p.buttons, p.stick_x, p.stick_y);
+                "[bots] frame %u stage %d port %d pos %.1f %.1f %.1f yaw %.0f target %d at %.1f %.1f %.1f dist %.1f err %.1f "
+                "pitch %.1f lock %08X pad %04X %02X %02X | %s goal %d next %.1f %.1f %.1f%s%s left %.1f found %d sight %d "
+                "cells %d rays %d | hp %d weapons %08X hand %08X ammo %08X %08X %08X %08X\n",
+                frame, versus_stage(), port + 1, pos.x, pos.y, pos.z, yaw, target + 1, aim.x, aim.y, aim.z, target >= 0 ? best : 0.0f, err,
+                pitch_err, peek(kLocks + kLockStride * port), p.buttons, p.stick_x, p.stick_y,
+                engage ? "fight" : nav ? "walk" : "blind", (int)goal.kind, route.next.x, route.next.y, route.next.z,
+                route.jump ? " jump" : "", route.drop ? " drop" : "", route.left, route.found, route.sight, route.cells,
+                route.rays, health(me), peek(me + kPilotWeapons), peek(me + kPilotHand), peek(me + 0x218), peek(me + 0x21C), peek(me + 0x220),
+                peek(me + 0x224));
     }
     b.out = p;
 }
@@ -416,14 +688,20 @@ void filter(int port, PadState& p) {
             g_menu = versus_menu();
             if (g_menu.present) g_versus = true;
             else if (game_mode::front_end() != game_mode::FrontEnd::Other) g_versus = false;
+            // The menus between matches: the next match may be on another stage.
+            if (g_menu.present || !g_versus) bot_nav::reset();
         } else {
+            if (g_versus) bot_nav::reset();
             // Not watched now, so forget it: bots turned on again later (in the story, say)
             // wait for the versus menus.
             g_versus = false;
         }
     }
     if (port == 0 || p.connected || g_assigned >= want || !g_versus || netplay::wanted()) {
-        if (port > 0) g_bots[port].started = false;
+        if (port > 0 && g_bots[port].started) {
+            g_bots[port].started = false;
+            bot_nav::request(port, {});
+        }
         return;
     }
     g_assigned++;
