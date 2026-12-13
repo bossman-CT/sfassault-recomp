@@ -116,6 +116,10 @@ constexpr uint32_t kPilotAimPitchTo = 0x1E6;
 constexpr uint32_t kPilotAimYawOffset = 0x1E8;
 // The update function of the camera controller that follows a pilot on foot.
 constexpr uint32_t kFollowUpdate = 0x80041250;  // fn_80041250
+// The distance from the eye at which the aim meets the line of sight. Shots leave the gun,
+// about 1 unit off the line of sight, so they pass within about 1 unit of the line at any
+// distance up to twice this.
+constexpr double kConverge = 100.0;
 
 uint32_t peek(uint32_t a) {
     uint32_t v = 0;
@@ -291,6 +295,8 @@ struct Guest {
     double heading = 0;  // the camera's heading, in the pilot's terms (units)
     double pitch = 0;    // the camera's tilt (units, negative down)
     uint32_t ctrl_update = 0;
+    uint32_t cam = 0;       // the camera task, while the free camera follows the pilot
+    bool aiming = false;    // the pilot aims along the line of sight this frame
 };
 Guest g_guest[4];
 
@@ -357,6 +363,8 @@ extern "C" void sfa_freecam_orbit(CPU* c) {
     if (!want) {
         // Turns made while the camera cannot follow are dropped, not saved up for later.
         g.active = false;
+        g.aiming = false;
+        g.cam = 0;
         g_live[player] = false;
         std::lock_guard<std::mutex> l(g_lock);
         g_pending[player] = Pending();
@@ -385,14 +393,15 @@ extern "C" void sfa_freecam_orbit(CPU* c) {
     orbit(cam, pilot, wrap((int64_t)heading + 0x8000 - yaw), tilt);
     g_heading[player] = heading;
     g_live[player] = true;
+    g.cam = cam;
 
     // The pilot: turned to the camera's way while it walks or shoots (Aim = Free: always),
     // aiming at the point at the centre of the screen.
-    if (s_aim.get() != 1 && v[2] == 0.0f) return;
+    g.aiming = s_aim.get() == 1 || v[2] != 0.0f;
+    if (!g.aiming) return;
     const double ex = peekf(cam + kCamEye), ey = peekf(cam + kCamEye + 4), ez = peekf(cam + kCamEye + 8);
     const double fy = std::sin(tilt * kUnit), fh = std::cos(tilt * kUnit);
     const double fx = -std::sin((heading + 0x8000) * kUnit) * fh, fz = -std::cos((heading + 0x8000) * kUnit) * fh;
-    constexpr double kConverge = 30.0;  // the distance the shots meet the line of sight at
     const double qx = ex + fx * kConverge - peekf(pilot + kPilotPos), qz = ez + fz * kConverge - peekf(pilot + kPilotPos + 8);
     const double qy = ey + fy * kConverge - (peekf(pilot + kPilotPos + 4) + 1.0);
     const int32_t aim_yaw = wrap(std::lround(std::atan2(qx, qz) / kUnit));
@@ -403,6 +412,73 @@ extern "C" void sfa_freecam_orbit(CPU* c) {
     poke16(pilot + kPilotAimYawOffset, 0);
     poke16(pilot + kPilotAimPitch, aim_pitch);
     poke16(pilot + kPilotAimPitchTo, aim_pitch);
+}
+
+namespace free_aim {
+namespace {
+
+// The camera task's line of sight: the eye and a unit vector along the view.
+struct Sight {
+    double ex, ey, ez, fx, fy, fz;
+};
+Sight sight_of(uint32_t cam) {
+    const int32_t pitch = (int32_t)peek(cam + kCamPitch), yaw = (int32_t)peek(cam + kCamYaw);
+    const double fh = std::cos(pitch * kUnit);
+    return {peekf(cam + kCamEye), peekf(cam + kCamEye + 4), peekf(cam + kCamEye + 8),
+            -std::sin(yaw * kUnit) * fh, std::sin(pitch * kUnit), -std::cos(yaw * kUnit) * fh};
+}
+
+// The reticle point for the lock search that sfa_freeaim_lock set up, while it runs.
+struct Reticle {
+    bool on = false;
+    double x = 0, y = 0, z = 0;
+};
+Reticle g_reticle;
+
+}  // namespace
+}  // namespace free_aim
+
+// The patch at 80077CCC, in fn_80077AF4 (the pilot's update), just before it calls
+// fn_800335CC, which builds the aim direction, the reticle and the lock-on from the gun (r5)
+// and a direction (r6). While the pilot aims along the free camera's line of sight, the
+// direction becomes the one from the gun to the point kConverge along the line of sight, and
+// the reticle point moves to that point (sfa_freeaim_reticle), so the reticle and the lock
+// search's box sit at the centre of the screen. With Camera = Original, it returns at once.
+extern "C" void sfa_freeaim_lock(CPU* c) {
+    using namespace free_aim;
+    g_reticle.on = false;
+    if (!camera_free()) return;
+    const uint32_t pilot = c->r[30];
+    int player = -1;
+    for (int i = 0; i < 4; i++)
+        if (peek(kPlayers + kPlayerStride * i) == pilot) player = i;
+    if (player < 0) return;
+    const Guest& g = g_guest[player];
+    if (!g.aiming || !is_object(g.cam)) return;
+    const Sight s = sight_of(g.cam);
+    const double px = s.ex + s.fx * kConverge, py = s.ey + s.fy * kConverge, pz = s.ez + s.fz * kConverge;
+    const double dx = px - peekf(c->r[5]), dy = py - peekf(c->r[5] + 4), dz = pz - peekf(c->r[5] + 8);
+    const double n = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (n < 1e-3) return;
+    pokef(c->r[6], dx / n);
+    pokef(c->r[6] + 4, dy / n);
+    pokef(c->r[6] + 8, dz / n);
+    g_reticle = {true, px, py, pz};
+}
+
+// After that call: the reticle point is only for that one search.
+extern "C" void sfa_freeaim_lock_done(void) { free_aim::g_reticle.on = false; }
+
+// The patch at 800337F0, in fn_800335CC, after it has put the reticle point (r1+108) at the
+// gun plus the aim direction times the reticle distance, before it projects it onto the
+// screen. The lock search's box is centred there.
+extern "C" void sfa_freeaim_reticle(CPU* c) {
+    using namespace free_aim;
+    if (!g_reticle.on) return;
+    g_reticle.on = false;
+    pokef(c->r[1] + 108, g_reticle.x);
+    pokef(c->r[1] + 112, g_reticle.y);
+    pokef(c->r[1] + 116, g_reticle.z);
 }
 
 // --- A developer's probe, for docs/dev/free-aim.md ---
@@ -427,6 +503,7 @@ const uint32_t g_every = std::max<uint32_t>(1, env_num("SFASSAULT_FREEAIM_EVERY"
 const uint32_t g_limit = env_num("SFASSAULT_FREEAIM_FRAMES", 0);
 const uint32_t g_skip = env_num("SFASSAULT_FREEAIM_SKIP", 0);
 const uint32_t g_until = env_num("SFASSAULT_FREEAIM_UNTIL", 0);  // a frame: the run ends there
+const uint32_t g_from = env_num("SFASSAULT_FREEAIM_FROM", 0);    // a frame: the probe starts there
 uint32_t g_seen = 0;
 std::vector<Item> g_items = [] {
     std::vector<Item> v;
@@ -462,12 +539,44 @@ std::vector<Item> g_items = [] {
     return v;
 }();
 
+// SFASSAULT_FREEAIM_TARGETS=1 (with the probe on): each logged frame, the lockable objects in
+// the game's target pool (docs/dev/free-aim.md, "Lock-on"): ID, flags, distance from the
+// pilot, height above it, the angles off the camera's line of sight (right and up), and its
+// velocity (units a second). LOCK marks player 1's lock.
+void log_targets(uint32_t frame, uint32_t pilot) {
+    const uint32_t pool = peek(0x802A65A0), count = peek(0x802A65A8) >> 16, cam = g_camera[0];
+    if (!is_object(pool) || !is_object(cam) || !is_object(pilot) || count > 300) return;
+    const double px = peekf(pilot + kPilotPos), py = peekf(pilot + kPilotPos + 4), pz = peekf(pilot + kPilotPos + 8);
+    const double ex = peekf(cam + kCamEye), ey = peekf(cam + kCamEye + 4), ez = peekf(cam + kCamEye + 8);
+    const int32_t pitch = (int32_t)peek(cam + kCamPitch), yaw = (int32_t)peek(cam + kCamYaw);
+    const double fh = std::cos(pitch * kUnit), fx = -std::sin(yaw * kUnit) * fh, fy = std::sin(pitch * kUnit),
+                 fz = -std::cos(yaw * kUnit) * fh;
+    const uint32_t lock = peek(0x802B2530);
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t e = pool + 0xA0 * i, obj = peek(e);
+        if (!is_object(obj) || peek(e + 4) != peek(obj)) continue;
+        const uint32_t flags = peek(obj + 200) >> 16;
+        const double tx = peekf(e + 0x40), ty = peekf(e + 0x44), tz = peekf(e + 0x48);
+        const double dist = std::sqrt((tx - px) * (tx - px) + (ty - py) * (ty - py) + (tz - pz) * (tz - pz));
+        if (dist > 400 && peek(obj) != lock) continue;
+        // The angles off the line of sight: to the right (yaw) and up (pitch), in degrees.
+        const double dx = tx - ex, dy = ty - ey, dz = tz - ez;
+        const double h_t = std::atan2(-dx, -dz), h_f = std::atan2(-fx, -fz);
+        double ah = std::remainder(h_f - h_t, 2 * kPi) * 180 / kPi;
+        const double av = (std::atan2(dy, std::hypot(dx, dz)) - std::asin(std::clamp(fy, -1.0, 1.0))) * 180 / kPi;
+        if ((std::fabs(ah) > 30 || std::fabs(av) > 30) && peek(obj) != lock) continue;
+        fprintf(stderr, "[target] %u id %X flags %04X dist %.1f up %.1f right %.1f above %.1f vel %.2f %.2f %.2f%s\n", frame,
+                peek(obj), flags, dist, ty - py, ah, av, peekf(e + 0x90), peekf(e + 0x94), peekf(e + 0x98),
+                peek(obj) == lock ? " LOCK" : "");
+    }
+}
+
 void log_frame(uint32_t frame) {
     if (g_until && frame >= g_until) {
         fflush(stderr);
         std::_Exit(0);
     }
-    if (g_items.empty() || game_mode::of_player(0) != game_mode::Mode::OnFoot) return;
+    if (g_items.empty() || frame < g_from || game_mode::of_player(0) != game_mode::Mode::OnFoot) return;
     const uint32_t n = g_seen++;
     if (n < g_skip || (n - g_skip) % g_every) return;
     const uint32_t pilot = peek(kPlayers);
@@ -488,6 +597,7 @@ void log_frame(uint32_t frame) {
     }
     line += '\n';
     fwrite(line.data(), 1, line.size(), stderr);
+    if (getenv("SFASSAULT_FREEAIM_TARGETS")) log_targets(frame, pilot);
     if (g_limit && n >= g_skip + g_limit) {
         fflush(stderr);
         std::_Exit(0);
