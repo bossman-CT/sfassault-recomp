@@ -119,6 +119,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] On foot and in the Landmaster: a Modern button layout (triggers shoot and aim or boost,
       Y / Triangle changes weapons on foot) and a button choice for each action, off by default,
       with Dual Stick (#141, [onfoot-controls.md](dev/onfoot-controls.md))
+- [ ] Versus bots (#50). Step 1 is done: optional sparring bots on foot, 0 to 3, Easy to Hard
+      (Game > Versus; #153, [versus-bots.md](dev/versus-bots.md)). Still to do: stage routes,
+      items, vehicles, netplay and teams
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
