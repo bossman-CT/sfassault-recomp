@@ -416,6 +416,10 @@ void filter(int port, PadState& p) {
             g_menu = versus_menu();
             if (g_menu.present) g_versus = true;
             else if (game_mode::front_end() != game_mode::FrontEnd::Other) g_versus = false;
+        } else {
+            // Not watched now, so forget it: bots turned on again later (in the story, say)
+            // wait for the versus menus.
+            g_versus = false;
         }
     }
     if (port == 0 || p.connected || g_assigned >= want || !g_versus || netplay::wanted()) {
