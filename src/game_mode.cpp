@@ -27,7 +27,7 @@
 namespace game_mode {
 namespace {
 
-constexpr uint32_t kPlayers = 0x802A2B60, kPlayerStride = 0x48;
+constexpr uint32_t kPlayers = 0x802A2B60, kPlayerStride = 0x48, kPlayerRide = 0x14;
 constexpr uint32_t kPaused = 0x80386B04, kRunning = 0x8038593C;
 constexpr uint32_t kPilotUpdate = 0x8007871C, kWingArwingUpdate = 0x80055A4C;
 constexpr uint32_t kObjKind = 0x04, kObjUpdate = 0x20, kPilotVehicle = 0x100, kPilotControls = 0x134;
@@ -67,6 +67,16 @@ Controls controls_of(int player) {
     case 2: return Controls::DualStick;
     default: return Controls::Unknown;
     }
+}
+
+// The player's entry in the table at 0x802A2B60 has, in the top byte of its +0x14 word, 1 while
+// the game offers a vehicle (its "Press Z / Ride" prompt over the vehicle) and 0 otherwise.
+// Found in mission 2's recording (issue #162): 0 until the pilot walked up to the Landmaster the
+// game sends, 1 from then (the prompt faded in a few frames later) until the pilot got in, and
+// 0 in the Landmaster. Only read on foot: elsewhere it is no offer of the player's.
+bool vehicle_in_reach(int player) {
+    if (of_player(player) != Mode::OnFoot) return false;
+    return (peek(kPlayers + kPlayerStride * player + kPlayerRide) >> 24) != 0;
 }
 
 const char* name(Controls c) {

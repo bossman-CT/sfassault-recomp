@@ -236,3 +236,18 @@
 # collision rays (fn_80061F84) to map where it can walk. The rays run in an uncounted region
 # under a write journal, so the game's memory and clock stay as they were.
 80078734 ~8F25 { void sfa_bots_pilot(CPU*); sfa_bots_pilot(c); c->r[31] = c->r[3]; }
+
+# The Landmaster's aim (issue #163, src/landmaster_aim.cpp, docs/dev/frame-rate.md). fn_8002D590,
+# its update, moves the turret's pitch (+0x2E4) and its aim to the side (+0x2E8) by a constant
+# times the input block's Y (+0x1C0) and X (+0x1BC) once a frame, with no time step: at 120 the
+# pitch moved four times as fast a second. (The aim to the side took the game's other branch in
+# every test, which sets it from the stick directly; this step is fixed the same way for when
+# it is taken.) sfassault_lm_step scales each step by the step scale
+# (the vertical aim speed too), keeping the fraction the truncation drops; the game's own fma at
+# its own rate and speed 1.
+8002DCEC ~AD78 { void sfassault_lm_step(CPU*, int, int, int, int, int, int); sfassault_lm_step(c, 0, 3, 2, 0, 31, 1); }  # pitch
+8002DDC8 ~3381 { void sfassault_lm_step(CPU*, int, int, int, int, int, int); sfassault_lm_step(c, 0, 3, 2, 0, 31, 0); }  # aim to the side
+# fn_8002FDD0 builds the input block from the processed C-stick: its X times a constant into
+# +0x1BC (the turret's aim to the side, set from it directly in the tests) and +0x1B0 (the hull's
+# turn). The horizontal aim speed scales the hull's turn; the turret's reach to the side stays.
+8002FFDC ~FDF1 { void sfassault_lm_input_mul(CPU*, int, int, int); sfassault_lm_input_mul(c, 0, 1, 0); }  # +0x1B0

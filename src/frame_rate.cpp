@@ -34,7 +34,9 @@
 // SFASSAULT_FRAMELOG_PEEK adds guest memory to each line (write_peeks, below).
 // SFASSAULT_FPS_MULT=2 or 4 holds that multiple of the game's rate wherever 120 applies,
 // instead of following the game's rate: 2 is how 120 ran before the game's 30 fps scenes
-// went to 4.
+// went to 4. SFASSAULT_FPS_MULT_FROM=<frame> holds it only from that guest frame on, so a
+// route recorded at 120 replays as recorded and plays on at the multiple (a 30 fps scene at
+// 60, say).
 //
 // See docs/dev/frame-rate.md for what is covered and what is not.
 #include "runtime.h"
@@ -60,6 +62,8 @@ auto& s_rate = settings::choice("graphics.frame_rate", "Graphics/Display", "Fram
 bool g_forced;         // SFASSAULT_FPS=120
 uint64_t g_forced_at;  // SFASSAULT_FPS_AT, in time-base ticks
 int g_forced_mult;     // SFASSAULT_FPS_MULT: 2 or 4 whatever the game's rate, 0 to follow it
+uint32_t g_forced_mult_from;  // SFASSAULT_FPS_MULT_FROM: the frame it starts at (0: from the start)
+uint32_t g_guest_frame;       // the guest frame on_frame last saw
 FILE* g_frame_log;
 int g_mult = 1;        // how many times the game's own rate it runs at now: 1, 2 or 4
 
@@ -261,7 +265,7 @@ void set_mult(int m) {
 bool in_menus();
 int want_mult(bool on) {
     if (!on || in_menus()) return 1;
-    if (g_forced_mult) return g_forced_mult;
+    if (g_forced_mult && g_guest_frame >= g_forced_mult_from) return g_forced_mult;
     return g_fps_known && g_fps_game <= 30 ? 4 : 2;
 }
 
@@ -319,6 +323,7 @@ void on_frame(uint32_t frame) {
         input_replay_by_time(true);
     }
     first = false;
+    g_guest_frame = frame;
     fps_check();
     const bool on = g_forced ? now_ticks() >= g_forced_at : s_rate.get() == 1;
     const int want = want_mult(on);
@@ -344,6 +349,7 @@ struct FrameRate {
         g_forced = e && atoi(e) == 120;
         if (const char* at = getenv("SFASSAULT_FPS_AT")) g_forced_at = (uint64_t)(atof(at) * TB_FREQ);
         if (const char* m = getenv("SFASSAULT_FPS_MULT")) g_forced_mult = atoi(m) == 2 || atoi(m) == 4 ? atoi(m) : 0;
+        if (const char* f = getenv("SFASSAULT_FPS_MULT_FROM")) g_forced_mult_from = (uint32_t)strtoul(f, nullptr, 10);
         if (const char* path = getenv("SFASSAULT_FRAMELOG")) g_frame_log = fopen(path, "w");
         if (const char* p = getenv("SFASSAULT_FRAMELOG_PEEK")) parse_peeks(p);
         settings::on_guest_frame(on_frame);
