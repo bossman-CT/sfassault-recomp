@@ -10,6 +10,13 @@
 //   presses) are bots. A controller plugged in later takes its port back, and the bot moves up.
 //   Bots take ports only from the versus menus to the next title or main menu, so the story
 //   and the title see no extra controller whatever the setting says.
+// - CPU players on Select Player (issue #159). N is the versus session's own count: the
+//   setting gives it when the versus menus open, and on Select Player player 1's R adds a CPU
+//   to the next empty panel and L removes the last one. The game does nothing with Z, L or R
+//   there. The presses are read from the pad the guest read (pad_polled), which the input log
+//   records, so a replay counts the same. The count lasts until the title or the main menu.
+//   The port draws a "CPU" tag over each CPU's panel and a hint on the next empty one
+//   (menu::labels).
 // - Joining. The versus menus are one task of m2.rel (module 6, update at 0x6918 into the
 //   module's code). Like the title's task (game_mode.cpp) it keeps the screen it shows in the
 //   byte at +0x50 and a 1 at +0x88 while that screen takes input. Screen 0x07 is Select Player.
@@ -40,7 +47,9 @@
 #include "frame_rate.h"
 #include "game_mode.h"
 #include "gx/render.h"
+#include "hw/pad.h"
 #include "input_ports.h"
+#include "menu.h"
 #include "mmu.h"
 #include "netplay.h"
 #include "settings.h"
@@ -51,6 +60,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -59,9 +70,11 @@ using game_mode::Mode;
 
 auto& s_count = settings::slider("game.versus_bots", "Game/Versus", "Versus bots", 0, 0, 3)
                     .help("Computer players for versus, on empty controller ports from port 2. The original game "
-                          "has none. Pick the number of players as usual: each bot joins Select Player by itself. "
-                          "Bots fight on foot only: they find their way round the stage and pick up weapons, but do "
-                          "not use vehicles. Off in online play. 0 plays as the original.");
+                          "has none. This is the number at the start of each versus session; on Select Player, "
+                          "player 1's R adds one and L removes one, until the title or the main menu. Each bot "
+                          "joins Select Player by itself. Bots fight on foot only: they find their way round the "
+                          "stage and pick up weapons, but do not use vehicles. Off in online play. 0 plays as the "
+                          "original until you add one.");
 auto& s_skill = settings::choice("game.bot_skill", "Game/Versus", "Bot skill", {"Easy", "Normal", "Hard"}, 1)
                     .help("How well the bots aim and how quickly they react. Easy reacts late, misses often and "
                           "shoots slowly. Hard reacts quickly and aims well.");
@@ -78,6 +91,9 @@ constexpr uint32_t kLocks = 0x802B2530, kLockStride = 0x20;
 constexpr uint32_t kModules = 0x800030C8, kTasks = 0x802B2900;
 constexpr uint32_t kMenusModule = 6, kVersusMenuUpdate = 0x6918;
 constexpr uint8_t kSelectPlayer = 0x07;
+// The number of players chosen on Number of Players (2 to 4): the byte at 0x802995FA, in the
+// versus block with the stage (versus_stage). Select Player shows a panel for each.
+constexpr uint32_t kVersusPlayers = 0x802995FA;
 
 uint32_t peek(uint32_t a) {
     uint32_t v = 0;
@@ -93,6 +109,7 @@ float peekf(uint32_t a) {
 // The versus menus' task: whether it runs, and whether it shows Select Player and takes input.
 struct VersusMenu {
     bool present = false, select_player = false;
+    uint32_t task = 0;
 };
 VersusMenu versus_menu() {
     VersusMenu v;
@@ -104,6 +121,7 @@ VersusMenu versus_menu() {
     for (int n = 0; t >= 0x80000000u && t < 0x81800000u && n < 512; n++, t = peek(t + 0x18)) {
         if (peek(t + 0x20) != code + kVersusMenuUpdate) continue;
         v.present = true;
+        v.task = t;
         v.select_player = peek(t + 0x88) == 1 && (peek(t + 0x50) >> 24) == kSelectPlayer;
         break;
     }
@@ -111,6 +129,17 @@ VersusMenu versus_menu() {
 }
 // Read once an update, at port 1's turn in the filter.
 VersusMenu g_menu;
+// Each player's step on Select Player: the byte at +0x2DF + 0x3C x player of the menus' task.
+// 1 choosing the profile, 3 the character, 8 the handicap, 10 ready; B from ready gives 12,
+// and B from 12 gives 3. Other values come between them. B on the profile leaves Select
+// Player for Select Stage, whoever presses it. Found by comparing RAM dumps while ports 1 to 4
+// pressed A and B on the screen.
+constexpr uint32_t kPanelStep = 0x2DF, kPanelStride = 0x3C;
+int panel_step(int port) {
+    if (!g_menu.task) return 0;
+    const uint32_t a = g_menu.task + kPanelStep + kPanelStride * (uint32_t)port;
+    return (int)((peek(a & ~3u) >> (24 - 8 * (a & 3))) & 0xFF);
+}
 // From the versus menus to the next title or main menu: while bots may take ports. Elsewhere
 // (the story, the title) no port is touched, whatever the setting says.
 bool g_versus;
@@ -166,6 +195,7 @@ struct Bot {
     int pitch_sign = 1, pitch_wrong = 0;  // +1: pushing up raises the pitch value (aims lower)
     float last_lift = 0.0f, last_pitch = 0.0f;
     int join_wait = 0;
+    int leave_hold = 0, leave_wait = 0, leave_time = 0, leave_from = 0;  // a CPU removed on Select Player, stepping back
     int log_wait = 0;
     Vec stuck_from;           // where it was at the last progress check on a path
     uint32_t spawn_pilot = 0;  // the pilot it last saw, and where that pilot first stood:
@@ -678,26 +708,109 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
 }
 
 int g_assigned;  // bots given a port in this update
+// The versus session's CPU players: the setting when the versus menus open, then player 1's
+// R and L on Select Player. 0 outside a session.
+int g_cpus = 0;
+int g_cpus_setting = -1;  // the setting g_cpus last took, to follow a change made in the menu
+uint16_t g_p1_held = 0;   // player 1's buttons as the guest last read them
+bool g_had_bots = false;
+// Ports (bits) at the last update: those a controller or a script holds, and the bots'.
+uint8_t g_taken = 0, g_taken_next = 0, g_bot_ports = 0, g_bot_ports_next = 0;
+
+int versus_players() {
+    const int n = (int)((peek(kVersusPlayers & ~3u) >> (24 - 8 * (kVersusPlayers & 3))) & 0xFF);
+    return std::clamp(n, 2, 4);
+}
+// Panels on Select Player with no controller: the most CPU players that can join.
+int free_panels() {
+    int n = 0;
+    for (int port = 1; port < versus_players(); port++)
+        if (!(g_taken >> port & 1)) n++;
+    return n;
+}
+
+// Once an update, at port 1's turn: the session, and player 1's R and L on Select Player.
+void session() {
+    g_assigned = 0;
+    g_taken = g_taken_next, g_taken_next = 0;
+    g_bot_ports = g_bot_ports_next, g_bot_ports_next = 0;
+    const bool was = g_versus;
+    if (netplay::wanted()) {
+        g_versus = false;
+    } else {
+        g_menu = versus_menu();
+        if (g_menu.present) g_versus = true;
+        else if (game_mode::front_end() != game_mode::FrontEnd::Other) g_versus = false;
+    }
+    const int setting = s_count.get();
+    if (!g_versus) g_cpus = 0, g_cpus_setting = -1;
+    else if (!was || setting != g_cpus_setting) g_cpus = setting, g_cpus_setting = setting;
+    const uint16_t held = pad_polled(0).buttons;
+    const uint16_t pressed = held & (uint16_t)~g_p1_held;
+    g_p1_held = held;
+    if (g_versus && g_menu.select_player && (pressed & (PAD_R | PAD_L))) {
+        // A count above the free panels (from the setting) acts from what the panels show.
+        const int room = free_panels(), shown = std::min(g_cpus, room);
+        if ((pressed & PAD_R) && shown < room) g_cpus = shown + 1;
+        else if ((pressed & PAD_L) && !(pressed & PAD_R) && shown > 0) g_cpus = shown - 1;
+        if (g_log) fprintf(stderr, "[bots] frame %u: %d CPU players (%d free panels)\n", gx::g_frames_submitted.load(), g_cpus, room);
+    }
+    if (g_log && g_menu.select_player) {
+        static int last[4] = {-1, -1, -1, -1};
+        for (int i = 0; i < 4; i++) {
+            const int s = panel_step(i);
+            if (s != last[i]) fprintf(stderr, "[bots] frame %u: player %d step %d\n", gx::g_frames_submitted.load(), i + 1, s), last[i] = s;
+        }
+    }
+    // Forget the map in the menus between matches: the next match may be on another stage.
+    // Not watched when no bots play, so that the setting at 0 changes nothing.
+    const bool bots = g_versus && g_cpus > 0;
+    if ((bots && g_menu.present) || (!bots && g_had_bots)) bot_nav::reset();
+    g_had_bots = bots;
+}
 
 void filter(int port, PadState& p) {
     if (port < 0 || port > 3) return;
-    const int want = s_count.get();
-    if (port == 0) {
-        g_assigned = 0;
-        if (want > 0 && !netplay::wanted()) {
-            g_menu = versus_menu();
-            if (g_menu.present) g_versus = true;
-            else if (game_mode::front_end() != game_mode::FrontEnd::Other) g_versus = false;
-            // The menus between matches: the next match may be on another stage.
-            if (g_menu.present || !g_versus) bot_nav::reset();
-        } else {
-            if (g_versus) bot_nav::reset();
-            // Not watched now, so forget it: bots turned on again later (in the story, say)
-            // wait for the versus menus.
-            g_versus = false;
+    if (port == 0) session();
+    if (port > 0 && p.connected) g_taken_next |= (uint8_t)(1u << port);
+    // A CPU removed on Select Player first steps its panel back to the profile with B, so
+    // that the panel is empty again, as one that nobody joined. The game leaves a panel as it
+    // is when its controller goes.
+    if (port > 0 && !p.connected && g_assigned >= g_cpus && g_versus && !netplay::wanted() && g_bots[port].started &&
+        g_menu.select_player) {
+        Bot& b = g_bots[port];
+        const uint32_t frame = gx::g_frames_submitted.load();
+        if (frame != b.frame) {
+            const int dt = (int)std::min<uint32_t>(frame - b.frame, 8);
+            const float fps = frame_rate::target() ? (float)frame_rate::target() : 60.0f;
+            b.frame = frame;
+            b.out = PadState();
+            b.out.connected = true;
+            b.leave_hold = std::max(0, b.leave_hold - dt);
+            b.leave_wait = std::max(0, b.leave_wait - dt);
+            b.leave_time += dt;
+            const int step = panel_step(port);
+            // B only on a step that it takes back, never on the profile; held a moment (a
+            // press of one update was not taken), then a pause.
+            // It lets go once the step changes, so that B is never held on the profile.
+            if (step != b.leave_from) b.leave_hold = 0;
+            if (b.leave_wait == 0 && (step == 3 || step == 8 || step == 10 || step == 11 || step == 12)) {
+                b.leave_hold = std::max(1, (int)std::lround(0.1f * fps));
+                b.leave_wait = (int)(0.5f * fps);
+                b.leave_from = step;
+            }
+            if (b.leave_hold) b.out.buttons = PAD_B;
+            if ((step <= 1 && b.leave_hold == 0 && b.leave_wait < (int)(0.3f * fps)) || b.leave_time > (int)(4.0f * fps)) {
+                if (g_log) fprintf(stderr, "[bots] frame %u port %d: left (step %d)\n", frame, port + 1, step);
+                b.started = false;
+                bot_nav::request(port, {});
+                return;
+            }
         }
+        p = b.out;
+        return;
     }
-    if (port == 0 || p.connected || g_assigned >= want || !g_versus || netplay::wanted()) {
+    if (port == 0 || p.connected || g_assigned >= g_cpus || !g_versus || netplay::wanted()) {
         if (port > 0 && g_bots[port].started) {
             g_bots[port].started = false;
             bot_nav::request(port, {});
@@ -705,8 +818,10 @@ void filter(int port, PadState& p) {
         return;
     }
     g_assigned++;
+    g_bot_ports_next |= (uint8_t)(1u << port);
     Bot& b = g_bots[port];
     const uint32_t frame = gx::g_frames_submitted.load();
+    b.leave_hold = 0, b.leave_wait = 0, b.leave_time = 0;  // added again while it stepped back
     if (!b.started) {
         b = Bot();
         b.started = true;
@@ -723,5 +838,46 @@ void filter(int port, PadState& p) {
 }
 
 const bool g_added = (input_ports::add_filter(filter), true);
+
+// The tags on Select Player, in the guest picture's pixels (640 x 448). The panels are 152
+// wide, from y 63 to 407: the header (Player N) at the top, under it the row that shows the
+// profile's name once chosen, then the box with the choices and the character. Their left
+// edges for 2, 3 and 4 players were measured in frame dumps.
+constexpr float kPanelLeft[3][4] = {{114, 379}, {49, 244, 436}, {12, 167, 323, 478}};
+constexpr float kPanelWidth = 152, kNameRow = 100, kTagRow = 133, kFootRow = 393;
+constexpr uint32_t kPlayerColor[4] = {0xFFD02018, 0xFF2850E0, 0xFFE8D020, 0xFF20C040};
+
+void cpu_labels(std::vector<menu::Label>& out) {
+    if (!g_versus || !g_menu.select_player || netplay::wanted()) return;
+    const int n = versus_players();
+    int free_port = -1, last_bot = -1;
+    for (int port = 1; port < n; port++) {
+        if (g_bot_ports >> port & 1) last_bot = port;
+        // The next free panel, once empty: a panel that a removed CPU left keeps its choices
+        // until it has stepped back to the profile.
+        else if (!(g_taken >> port & 1) && free_port < 0) free_port = panel_step(port) == 1 ? port : 0;
+    }
+    auto centre = [&](int port) { return kPanelLeft[n - 2][port] + kPanelWidth / 2; };
+    static const char* const kSkillName[3] = {"Easy", "Normal", "Hard"};
+    for (int port = 1; port < n; port++) {
+        if (!(g_bot_ports >> port & 1)) continue;
+        menu::Label l;
+        l.x = centre(port), l.y = kTagRow, l.size = 15;
+        l.text = std::string("CPU - ") + kSkillName[std::clamp(s_skill.get(), 0, 2)];
+        l.back = 0xD8101820u, l.edge = kPlayerColor[port];
+        out.push_back(l);
+    }
+    menu::Label hint;
+    hint.size = 11, hint.color = 0xFFD0D0D0u, hint.back = 0xB0000000u;
+    if (free_port > 0) {
+        hint.x = centre(free_port), hint.y = kNameRow, hint.text = "R: add CPU";
+        out.push_back(hint);
+    }
+    if (last_bot >= 0) {
+        hint.x = centre(last_bot), hint.y = kFootRow, hint.text = "L: remove CPU";
+        out.push_back(hint);
+    }
+}
+const bool g_labels_added = (menu::labels(cpu_labels), true);
 
 }  // namespace
