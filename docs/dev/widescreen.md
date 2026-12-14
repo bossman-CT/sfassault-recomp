@@ -79,6 +79,19 @@ else stays centred at its own proportions. In missions:
   on the list of centred textures (see the markers, below), so the whole box stays centred.
   The left cap is not on the list: it crosses the split, and the portrait lies on it. A listed
   draw is never a panel, so listing the left cap would move the portrait out;
+- the talk box's portrait keeps its full width. The game draws the speaker's head into the
+  EFB's top-left corner (x 0 to 69, y 0 to 65: a backing quad and the head model, through a
+  viewport of that size), then copies that rect to a texture and clears it. The box shows
+  the texture. In most frames a 160x160 copy comes first, so the portrait's draws are an
+  off-screen pass of their own and were left as drawn. In some cutscene frames of missions
+  1, 2 and 10 (the box of #100) the portrait comes right after the frame's first, full-frame
+  draws, with no copy between, so gcn-recomp took its draws for HUD draws. They lie wholly
+  in the left outer half, so they were anchored and narrowed to 3/4 of the rect, and the
+  last quarter of the texture stayed black: a black bar about 11 pixels wide at the
+  portrait's right edge, in an 853x448 frame (issue #164). gcn-recomp now leaves as drawn
+  the draws just before a clearing copy of part of the frame that lie inside its rect, as
+  it does an off-screen pass. The same rule leaves the 160x160 pass as drawn when it comes
+  first; no frame checked showed a change from that;
 - the pause menu stays whole. In mission 2, on foot, the game draws its panel at the left
   of the 4:3 frame (x 16 to 184), with the map to its right; in mission 1's Arwing stages
   it is in the middle, with no map. The panel crosses the split, so it stays centred. The
