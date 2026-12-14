@@ -1,6 +1,6 @@
 # Versus sparring bots
 
-Issues #153 and #155, the first steps of #50. The original game has no computer players:
+Issues #153, #155 and #159, the first steps of #50. The original game has no computer players:
 versus needs two to four people. This adds an optional sparring bot that fights on foot,
 finds its way round the stage and picks up weapons. The code is `src/versus_bots.cpp` (the
 bot) and `src/bot_nav.cpp` (the map and the paths).
@@ -9,6 +9,10 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
 
 - **Settings:** Game > Versus > **Versus bots** (0 to 3, default 0) and **Bot skill** (Easy,
   Normal, Hard; default Normal). In `settings.txt`: `game.versus_bots` and `game.bot_skill`.
+  The setting is the number of bots at the start of each versus session.
+- **On Select Player** (#159): player 1's **R** adds a CPU player to the next empty panel,
+  and **L** removes the last one. On the keyboard: **W** and **Q**. See "CPU players on
+  Select Player".
 - **Ports:** with N bots, the first N ports from port 2 that have no controller and no
   scripted presses are bots. A bot port reads as connected. A controller that you connect
   later takes its port back, and the bot moves to the next free port.
@@ -52,7 +56,49 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
   The reaction delay is the age of the opponent positions that the bot acts on. The aim error
   is how far its aim wanders from the opponent.
 
-With 0 bots the input filter does nothing, so Original play stays exact.
+With 0 bots the input filter does nothing, so Original play stays exact. It only reads guest
+memory, to see the versus menus, so that R on Select Player can add a bot.
+
+## CPU players on Select Player
+
+Issue #159. You add and remove bots on the game's own Select Player screen, without the menu.
+
+- **Buttons:** player 1's R adds a CPU player to the next empty panel. L removes the last
+  CPU player. On the keyboard (port 1's default keys), R is W and L is Q. The game does
+  nothing with Z, L or R on this screen: frame dumps with each pressed on the profile, the
+  character and the handicap step are identical to frame dumps without the press. X, Y,
+  the D-pad and the stick all have a use there.
+- **Panels:** the game shows a panel for each player of the number chosen on Number of
+  Players (2 to 4). Number of Players does not need the controllers to be connected. A
+  panel with no controller waits on the profile step, so the match cannot start. R adds a
+  CPU only while a panel without a controller is free.
+- **The count:** the setting gives the number when the versus menus open. R and L change it
+  for this versus session only. The title or the main menu ends the session, and the next
+  session starts from the setting again. A change of the setting in the menu during a
+  session replaces the count. R and L do not change `settings.txt`. This keeps the saved
+  setting as a known start, and you do not need the menu to play against fewer bots once.
+- **Joining:** a new CPU joins as a bot from the setting does: Guest profile, the port's
+  default character, no handicap.
+- **Leaving:** the game keeps a panel's choices when its controller goes. So a removed CPU
+  first presses B until its panel is back on the profile step, then lets its port go. It
+  presses B only on the character, handicap and ready steps, because B on the profile step
+  takes Select Player back to Select Stage. After 4 s it lets go in any case. A removal
+  takes about 1 s from ready.
+- **The tag:** the port draws "CPU - Normal" (the bot skill) at the top of each CPU's panel,
+  in a box with the player's color. "R: add CPU" shows in the name row of the next empty
+  panel, and "L: remove CPU" at the foot of the last CPU's panel. The tags are drawn by the
+  port's overlay (`menu::labels` in gcn-recomp) over the picture, so they are not in the
+  game's frames, in frame dumps or in replays' frames. They follow the picture at 4:3, at
+  16:9 and at all window sizes. Select Player is shown 4:3 at 16:9 (its frames have no 3D
+  scene across them), with bars at the sides.
+- **Replays:** the presses are read from the pad that the guest read (`pad_polled`), which
+  the input log records. The bots' own pads are in the log too. So a replay gives the same
+  frames whatever the setting is, and with the setting above 0 it also shows the same tags.
+- **Netplay:** no CPU players, and R and L do nothing.
+- **The CPU's character:** player 1 cannot choose it yet. It needs the character's index
+  in the panel data, a control that the game does not use on the character step (Z is
+  free), and a bot that waits on the character step and presses left and right to it. That
+  is a task of its own, with a test for each character: a follow-up of #50.
 
 ## How it works
 
@@ -148,6 +194,18 @@ main.dol, USA GF7E01 revision 0:
 | `0x80061F84` | The collision ray (see "Navigation") |
 | `0x8007871C` | The pilot's update, r3 the pilot |
 
+**Select Player's panels** (#159):
+
+| Address | What |
+|---|---|
+| `0x802995FA` | Byte: the number of players chosen on Number of Players (2 to 4). In the versus block with the stage (`0x802995E4`). Found by comparing RAM dumps of 2, 3 and 4 player runs |
+| menus' task +0x2DF + 0x3C × player | Byte: the player's step on Select Player. 1 the profile, 3 the character, 8 the handicap, 10 ready, then 11 a moment later. B from 11 gives 12, B from 12 gives 8, B from 8 gives 3, B from 3 gives 1. B on 1 leaves Select Player. Other values come between them. Found by comparing RAM dumps while ports 1 to 4 pressed A and B |
+
+The panels' left edges in the 640 x 448 picture, from frame dumps: 114 and 379 for 2
+players; 49, 244 and 436 for 3; 12, 167, 323 and 478 for 4. Each panel is 152 pixels wide,
+from y 63 to 407. The header (Player N) is at the top, the profile's name row at y 88 to 112,
+and the box with the choices and the character from y 118.
+
 **The versus menus** are one task of m2.rel (module 6). Its update function is at 0x6918 into
 the module's code section. The task runs from VS Mode to the start of the match. Like the
 title's task (`game_mode::front_end`), it keeps the screen in the byte at +0x50 and a 1 at
@@ -231,6 +289,23 @@ the bot locked on player 1, and -1 while a wall was between them.
 5. A match where the bot takes a weapon: in the log, the weapons word changes (byte +0x632
    to 2), and the ammo word of that weapon goes down to 0. The frames show the weapon's
    ammo counter.
-6. Replay a bot match's recording (`saves\inputs\<stamp>`) with bots at 0
+6. CPU players on Select Player. `vs-players` is the `vs-katina-dual` route cut at frame 3700,
+   before Number of Players (`# end 34113 3700`). From it, 4 players (two downs), the
+   setup, the stage and the vehicle, then R twice, L twice and R once:
+
+   ```powershell
+   $env:GCN_DUMP_WINDOW = '1'
+   $env:GCN_INPUT = '3715:SD:5,3735:SD:5,3750:A:5,3903:A:5,4051:A:5,4203:A:5,4460:R:5,4500:R:5,4800:L:5,5000:L:5,5200:R:5'
+   .\build\sfassault.exe --replay=saves\routes\vs-players --hidden --fast --scale=1 --window=960x720 --dump-dir=build\cpu --dump-every=20 2> cpu.txt
+   ```
+
+   The `window_<n>.png` files show the tags. With `SFASSAULT_BOT_LOG=1` the log has each
+   count change, each player's step, and each removed CPU's B presses and its exit. Also
+   try `--aspect=16:9` and other window sizes.
+7. A match with a CPU that R added: from `vs-katina-select` (2 players), press R, then A
+   three times and Start (`4420:R:5,4450:A:5,4520:A:5,4590:A:5,4700:START:5`). Replay the
+   recording with `--set=game.versus_bots=0` and compare the frames: in the test, 261 of
+   261 frames from 4400 to 7000 were identical.
+8. Replay a bot match's recording (`saves\inputs\<stamp>`) with bots at 0
    (`--set=game.versus_bots=0`) and the same dump arguments, and compare the frames with
    `tools\frame_diff.py`. They are identical.
