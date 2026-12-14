@@ -23,6 +23,8 @@ is specific to this game.
 | Versus matches, split screen at 2, 3 and 4 players | 16:9 | each player's view is widened on its own (below) |
 
 A game that switches between a 2D screen and a 3D one switches between 4:3 and 16:9 with it.
+When that change falls on lit frames, the window shows black and the new picture fades in
+(see "Changes of aspect around the briefing" below).
 
 ## Mission briefing
 
@@ -45,6 +47,49 @@ narrowed, so the setting does nothing. `GCN_WIDE_SCENE_SCISSOR=2` turns it off, 
 Checked: the recording of the mission 2 briefing, dumped every 3 s at 16:9 and 4:3 before and
 after. The 4:3 frames are the same, byte for byte. At 16:9 the frames with a hand past the old
 edge show it whole, and the rest are the same, byte for byte.
+
+### Changes of aspect around the briefing (issue #167)
+
+Module 9 (`m5.rel`) runs the first loading screen ("searching for targets"), the briefing and
+the second loading screen ("Now loading"). The loading screens are 2D only, so they are 4:3.
+The briefing is 16:9. The loading screens are about 400 small 2D tiles and single letters, so
+showing them wide would tear them at the anchor split or stretch them. They stay 4:3.
+
+The aspect changed on lit frames in two places, and the picture jumped in width on screen:
+
+- the first loading screen turns into the briefing's frame with no black frame between them,
+  and the frame changed to 16:9 when the briefing's 3D window came in;
+- at the briefing's end its 3D window goes away while its 2D frame closes, and the frame
+  changed to 4:3 there.
+
+The other changes fall on black frames: the results screen to the first loading screen, and
+the second loading screen to the mission.
+
+`src/widescreen.cpp` turns on gcn-recomp's aspect fade (`gx::render_set_aspect_fade(0.2f)`).
+At a change of the shown aspect, gcn-recomp reads back a small probe of the frame before and
+of the new frame. When both are lit, the new frame is shown black and the picture fades in
+over 0.2 s of game time. A change next to a black frame shows as before. Only the window's
+picture changes: the game, its timing and the frame dumps do not. At 4:3 no frame is wide, so
+nothing fades. `GCN_ASPECT_FADE=0` turns it off, to compare, and stderr logs each change as
+`[aspect] frame <n>`.
+
+The briefing runs at 30 frames a second, so the fade is six frames. In the user's recording
+(16:9, frame rate 120) the log shows these changes from the results screen to the mission:
+
+| Frame | To | Frames before and after | Fade |
+|---|---|---|---|
+| 120023 | 4:3 | black, black | no |
+| 123484 | 16:9 | lit, lit | yes |
+| 124785 | 4:3 | lit, lit | yes |
+| 125313 | 16:9 | black, black | no |
+
+The fortuna route shows the same at the mission 1 briefing (frames 2751 and 3943), and a
+change from a lit frame to a black one at frame 16449, with no fade. The katina route has one
+change, on black frames.
+
+A rule that kept a 2D frame wide while it showed the last wide frame's backdrop was tried
+first. It moved the change at the briefing's end about 30 frames later, to the next lit
+frame, so it did not remove the jump. It was dropped.
 
 ## Split screen (versus)
 

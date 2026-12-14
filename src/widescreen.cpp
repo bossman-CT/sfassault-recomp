@@ -38,6 +38,12 @@
 // scissor across 90% of the frame or more now stays as drawn (render_set_wide_scene_scissor),
 // on the window's inner edges. Missions draw their scene with a scissor across the whole EFB,
 // which moves with nothing either way.
+// The briefing is wide, and the 2D screens before and after it (the loading screens, the
+// briefing's own frame as it opens and closes) are 4:3. The aspect changed on lit frames
+// there, so the picture jumped in width while on screen (issue #167). A change on lit
+// frames now shows a black frame, and the new picture fades in over 0.2 s
+// (render_set_aspect_fade). Changes next to a black frame, such as at a mission's start,
+// show as before. At 4:3 the aspect never changes, so nothing fades.
 // See docs/dev/widescreen.md.
 #include "gx/render_gl.h"
 
@@ -62,6 +68,7 @@ struct WidescreenHud {
         gx::render_set_wide_anchor(0.5f);
         gx::render_set_wide_split_views(true);
         gx::render_set_wide_scene_scissor(0.9f);
+        gx::render_set_aspect_fade(0.2f);
         gx::render_set_wide_centred_textures(kSceneMarkers, sizeof(kSceneMarkers) / sizeof(kSceneMarkers[0]));
     }
 } s_widescreen_hud;
