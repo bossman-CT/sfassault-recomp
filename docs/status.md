@@ -119,6 +119,10 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] On foot and in the Landmaster: a Modern button layout (triggers shoot and aim or boost,
       Y / Triangle changes weapons on foot) and a button choice for each action, off by default,
       with Dual Stick (#141, [onfoot-controls.md](dev/onfoot-controls.md))
+- [x] With a Modern layout or a moved vehicle action, a hint names the real button to get into
+      and out of a vehicle (#162, [onfoot-controls.md](dev/onfoot-controls.md))
+- [x] The Landmaster's aim: the turret's pitch at the original speed at 120 fps, and a
+      horizontal and a vertical aim speed, 1 by default (#163, [frame-rate.md](dev/frame-rate.md))
 - [ ] Versus bots (#50). Step 1 is done: optional sparring bots on foot, 0 to 3, Easy to Hard
       (Game > Versus; #153, [versus-bots.md](dev/versus-bots.md)). Step 2 is done: the bots
       find their way round the stage on a map made with the game's collision rays, and pick

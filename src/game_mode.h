@@ -24,6 +24,10 @@ enum class Controls { Unknown, SingleStick, DualStick, RButtonRun };
 Controls controls_of(int player);
 const char* name(Controls c);
 
+// Whether the game offers the player a vehicle to get into now: the pilot is on foot and near
+// enough to one that the game shows its "Press Z / Ride" prompt (issue #162).
+bool vehicle_in_reach(int player);
+
 // The front end's screen, while it takes input: the title ("Press Start") or the main menu
 // after it (Single Mode, VS Mode, Options, Bonus Game). Other for anything else, the menus
 // behind the main menu and the moments a screen comes or goes included.

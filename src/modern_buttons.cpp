@@ -29,6 +29,11 @@
 #include "settings.h"
 #include "gx/render.h"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
 namespace {
 
 // The controller's controls an action can be on, in the choices' order after "Layout".
@@ -274,5 +279,80 @@ void filter(int port, PadState& p) {
 }
 
 const bool g_filtered = (input_ports::add_filter(filter), true);
+
+// ---- The vehicle's button, shown (issue #162) ----
+//
+// The game's prompt over a vehicle says "Press Z" and the game says nothing about getting out,
+// so with Modern (or the vehicle action moved) the player can't tell which button does it. While
+// a scheme is in force, the port says it in a hint line over the game: "X: get in" while the game
+// offers a vehicle on foot (game_mode::vehicle_in_reach, the game's own "Press Z" state), and
+// "X: get out" for a few seconds after getting into the Landmaster. The names are those printed
+// on the port's controller (Xbox or PlayStation), or both families' with none known; on port 1
+// the keyboard's key for the game's Z is added. It only draws: the game and the pad are as
+// they were, so replays and netplay are untouched. With Original and no action moved, nothing
+// is in force and nothing shows. SFASSAULT_HINTLOG=1 prints the hint each time it changes.
+
+// The names controls.txt gives each control, for input_ports::source_label.
+const char* const kSourceName[kControls] = {nullptr, "south", "east",  "west", "north",
+                                            "lb",    "rb",    "lt",    "rt",   "l3",
+                                            "r3",    "touchpad"};
+const char* const kChoiceName[] = CONTROL_CHOICES;  // [c + 1]: the name for both families
+
+// The controls an action is on, as the player's controller names them ("X", "Square", "X / Square").
+std::string buttons_for(int port, const Resolved& res, int action) {
+    std::string out;
+    for (Control c : res.on[action]) {
+        if (c == kNone) continue;
+        if (!out.empty()) out += " or ";
+        out += input_ports::controller_type(port) >= 0
+                   ? input_ports::source_label(port, std::string("gamepad ") + kSourceName[c])
+                   : kChoiceName[c + 1];
+    }
+    if (out.empty()) return out;
+    if (port == 0)  // the keyboard drives port 1 and keeps the game's buttons: its key for Z
+        for (const std::string& s : input_ports::sources(0, "Z", true)) {
+            out += ", " + input_ports::source_label(0, s);
+            break;
+        }
+    return out;
+}
+
+constexpr double kExitHintSeconds = 4.0;
+
+const char* vehicle_hint() {
+    static std::string text;
+    static game_mode::Mode last[4];
+    static double entered[4];
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    text.clear();
+    for (int port = 0; port < 4; port++) {
+        const game_mode::Mode m = game_mode::of_player(port);
+        if (m == game_mode::Mode::Landmaster && last[port] != m) entered[port] = now;
+        if (m != game_mode::Mode::None) last[port] = m;  // the pause screen keeps the time
+        const Scheme* s = in_force(port);
+        std::string line;
+        if (s == &g_foot && game_mode::vehicle_in_reach(port)) {
+            const std::string b = buttons_for(port, resolve(g_foot, port), kVehicle);
+            if (!b.empty()) line = b + ": get in";
+        } else if (s == &g_tank && now - entered[port] < kExitHintSeconds) {
+            const std::string b = buttons_for(port, resolve(g_tank, port), 4);  // Get out
+            if (!b.empty()) line = b + ": get out";
+        }
+        if (line.empty()) continue;
+        if (!text.empty()) text += "\n";
+        if (port > 0) text += "Player " + std::to_string(port + 1) + ": ";
+        text += line;
+    }
+    static const bool log = getenv("SFASSAULT_HINTLOG") != nullptr;  // for tests: each change
+    static std::string logged;
+    if (log && text != logged) {
+        logged = text;
+        fprintf(stderr, "[sfassault] hint at frame %u: %s\n", gx::g_frames_submitted.load(),
+                text.empty() ? "(none)" : text.c_str());
+    }
+    return text.empty() ? nullptr : text.c_str();
+}
+
+const bool g_hint = (menu::hint(vehicle_hint), true);
 
 }  // namespace

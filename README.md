@@ -254,6 +254,16 @@ button. Both work with the game's **Dual Stick** controller setting (Options > U
 your player > Controller Setting). The Arwing, the pause screen and the menus keep their
 buttons, and the keyboard keeps its keys.
 
+The game's prompt over a vehicle always says "Press Z". With Modern, or with the vehicle action
+moved, the port shows the real button at the bottom right while you can get in ("X: get in",
+or "Square: get in" on a PlayStation controller), and for a few seconds after you get into the
+Landmaster ("X: get out"). With Original nothing shows.
+
+**Landmaster aim speed** (**Controls > Landmaster > Aiming**): **Horizontal aim speed** and
+**Vertical aim speed**, from 0.25 to 2 times the game's speed, 1 (the original) by default. The
+turret's up and down aim now moves at the original speed at every frame rate; before, it moved
+four times as fast at 120 fps.
+
 `sfassault.exe --list-controls` shows each controller's name and what each button is
 called. With DS4Windows running, the game can see your DS4 twice (the DS4 and the Xbox pad
 DS4Windows makes), on two ports. Close DS4Windows, or have it hide the DS4. With DS4Windows

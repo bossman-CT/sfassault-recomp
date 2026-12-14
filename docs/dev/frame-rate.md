@@ -56,6 +56,9 @@ frames. These environment variables are for testing:
   line of the frame log. `*<addr>` first reads the address that `<addr>` holds. For
   example, `*802A2B60:400` gives player 1's pilot object.
 - `SFASSAULT_FPS_MULT=2` (or 4) holds the multiple at that value, outside the menus.
+- `SFASSAULT_FPS_MULT_FROM=<frame>`, with it, holds the multiple only from that guest frame
+  on. A route recorded at 120 then replays as recorded and plays on at 2×: a 30 fps scene
+  at 60 (#163).
 
 The game's log (stderr) says when its frames per second or its pacers' retrace count
 change: `[sfassault] game fps 30 (shown 60), 0 retraces a frame`.
@@ -332,6 +335,54 @@ an RTX 4090. The table gives frames a second over each second of virtual time.
 - This agrees with the user's live play: 120 holds at 2× but not at 8×.
 - An unpaced, hidden replay has no wait for the display. Live play can be a little slower.
 
+## The Landmaster (#163)
+
+The user found the Landmaster's aim too fast at 120. Method: a recording of mission 2 at
+the 120 setting, cut just after Fox gets into the Landmaster (frame 15330). From there the
+replay plays on at 30 (`--set=graphics.frame_rate=60`: the game's own rate, since the scene
+runs at 30), at 60 (`SFASSAULT_FPS_MULT=2`, `SFASSAULT_FPS_MULT_FROM`) and at 120, with
+scripted C-stick pushes timed in seconds (`GCN_INPUT`). The Landmaster's object is logged
+every frame (`SFASSAULT_FRAMELOG_PEEK`). The pushes: full right for 3 s, right at 40 for
+3 s, full up and full down for 1.5 s each, right at 25 for 3 s. Rates are degrees a
+second.
+
+| | 30 | 60 | 120 |
+|---|---|---|---|
+| Hull turn, full right | 83 | 78 | 81 |
+| Hull turn, right at 40 | 37 | 40 | 40 |
+| Hull turn, right at 25 | 20 | 20 | 20 |
+| Turret pitch, full down, before the fix | 60 | 118 | 229 |
+| Turret pitch, full down, after the fix | 60 | 60 | 59 |
+
+- **The hull's turn already goes by the time step.** The C-stick's X turns the hull, and
+  its rate per second is the same at every rate, within the measurement's spread.
+- **The turret's pitch did not.** The update (`fn_8002D590`, the Landmaster's update
+  function) moves the pitch (`+0x2E4`, from -15 to 45 degrees) by a constant times the
+  input block's Y (`+0x1C0`) once a frame, with no time step. The pitch took the same steps
+  at every rate, so at 120 (four times the game's 30) it moved four times as fast a second.
+  This is what felt too fast.
+- **The turret's aim to the side** (`+0x2E8`, 30 degrees each way) has a step of the same
+  kind, but in every test the game took its other branch, which sets the aim from the stick
+  directly. A follower (`+0x2F0`) turns the turret toward that aim at a rate that goes by the
+  time step: the same per second at every rate.
+- **The fix:** the two steps (`8002DCEC`, `8002DDC8`) are scaled by the step scale
+  (`sfassault_lm_step`, `src/landmaster_aim.cpp`). The game truncates the pitch to a whole
+  number each frame. At a quarter of the step that would drop more of a slow push, so the
+  helper keeps the dropped fraction for the next frame. At the game's own rate it computes
+  what the game computes.
+- **Not the same:** the game smooths the C-stick once a frame. At 120 the pitch reaches its
+  full rate in about a quarter of the original's 0.15 s. The rate it reaches is the same.
+
+**Controls > Landmaster > Aiming** adds a horizontal and a vertical aim speed, 0.25 to 2,
+1 (the original) by default. The vertical speed scales the pitch's step. The horizontal
+speed scales the input block's X that turns the hull (`+0x1B0`, `8002FFDC`). It leaves the
+turret's aim to the side (`+0x1BC`) alone: scaling that would shorten the turret's reach,
+not slow it. Both are settings the guest reads, so they are logged in the input log and a
+replay uses the recording's values. Measured with both at 0.5: the pitch at 30 and 29.5
+(30 and 120 fps), the hull at 42, 19 and 10 for full, 40 and 25 at both rates: half the
+speed. At 1.5: the pitch at 87, the hull at 1.5 times at 40 and 25, and 1.4 times at a full
+push, where the hull's own top turn rate limits it.
+
 ## Not covered yet
 
 - **Menus and briefing at 120.** They run at the original rate instead. At 120 the menus'
@@ -356,8 +407,8 @@ an RTX 4090. The table gives frames a second over each second of virtual time.
     pilot changed speed more slowly, and its jumps were lower. The fix corrects both.
   - That test did not reach hits and damage. A replay of a mission at 60 against 120 can
     show any remaining drift.
-- **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster,
-  and the Arwing in mission 2.
+- **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster's
+  movement (its aim is checked, above), and the Arwing in mission 2.
 - **Sound.** It is driven by time and should be unaffected, but no 120 fps run has been
   listened to (all runs were silent).
 

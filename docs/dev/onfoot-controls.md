@@ -59,7 +59,7 @@ main.dol addresses (so the same in every scene):
 
 | Address | What |
 |---|---|
-| `0x802A2B60` + 0x48 × player | +0: the player's pilot object (`PILOT(FOX)` and so on). The same object while the pilot sits in a vehicle |
+| `0x802A2B60` + 0x48 × player | +0: the player's pilot object (`PILOT(FOX)` and so on). The same object while the pilot sits in a vehicle. +0x14, its top byte: 1 while the game offers a vehicle to get into (its "Press Z / Ride" prompt), else 0 (#162) |
 | `0x802A6620` + 0xA0 × player | +0: the object the player's camera follows (the pilot or vehicle in versus, a camera object of its own in a story mission); +0x10: its yaw as a 3×4 matrix (yaw = atan2(m[0], m[2])) |
 | `0x80386B04`, `0x8038593C` | the game is paused: the first set, the second clear |
 
@@ -287,6 +287,37 @@ helper, not committed, steered the pilot there. From its end (frame 8500):
   plays on from `vs-katina-tank`, itself a play-on, parts from its recording at a clock jump:
   that is #52 (the route's clock jumps are not all carried into the new recording), not the
   button mapping.
+
+## The vehicle's button (#162)
+
+The game's prompt over a vehicle says "Press Z / Ride", and the game does not say how to get
+out. With Modern, X / Square gets in and out, so the prompt names the wrong button. While a
+Modern layout or a moved vehicle action is in force (the same test as the mapping's), the
+port shows the real button in a hint line at the bottom right (`menu::hint`,
+`src/modern_buttons.cpp`):
+
+- On foot, while the game offers a vehicle: "X: get in". The player's entry in the table at
+  `0x802A2B60` has 1 in the top byte of its +0x14 word then. Found in a recording of mission
+  2 by dumping the guest's memory (`GCN_RAM_DUMP_AT`) before, during and after the prompt:
+  it is 0 until Fox walks up to the Landmaster the game sends, 1 from then (the prompt fades
+  in a few frames later) until he gets in, and 0 in the Landmaster
+  (`game_mode::vehicle_in_reach`).
+- In the Landmaster: "X: get out", for 4 seconds after getting in.
+- The button is named as on the port's controller ("X" on an Xbox pad, "Square" on a
+  PlayStation one, `input_ports::source_label`), or "X / Square" with no controller type
+  known. On port 1 the keyboard's key for the game's Z follows, since the keyboard keeps the
+  game's buttons: "X / Square, D key: get in". Other players' lines start with "Player 2:"
+  and so on.
+- With Original and no action moved, nothing shows. The hint only draws: the game and the
+  pad are untouched, so replays and netplay are too. `SFASSAULT_HINTLOG=1` prints the hint
+  each time it changes.
+
+Tested from a cut of that recording (frame 13800, the game already offering the Landmaster),
+with no controller and `GCN_INPUT`'s `Gx` (the controller's X): with both layouts at Modern,
+"X / Square, D key: get in" showed from frame 13760, the frame the byte turned 1. X got in,
+and "get out" showed. A second X got out. With Original nothing showed, and X did not get
+in (it is the barrier there). Not tested: an Arwing in versus (the same byte is expected to
+cover it), a real controller's names.
 
 ## Testing without the story
 
