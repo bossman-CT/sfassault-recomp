@@ -167,6 +167,12 @@ For testing:
 - A replay makes its recording's catch-up jumps and sleeps whenever the build is faster than
   the recording, so its frame rate is the recording's. To see what a PC can do, replay by time
   (`GCN_REPLAY_BY_TIME=1`): it makes no jumps, and a late frame then slows the game instead.
+  A long recording can part from itself that way; gcn-recomp's `GCN_REPLAY_FREE_JUMPS=1`
+  keeps the replay by poll (exact) and moves the pacer with each jump, so the jump is not
+  slept out.
+- `SFASSAULT_DRAW_DISTANCE_FROM=<guest frame>`, with `SFASSAULT_DRAW_DISTANCE`, holds the
+  distance at Original before that frame. A test of a stretch late in a recording then gets
+  there sooner; the replay stays in step, since the extra drawing changes no guest state.
 
 ### Measured
 
@@ -195,6 +201,63 @@ against the same frames at a fixed 4x. The two differ in 0 to 5,178 pixels of 38
 differing pixels go on, off and on again over three dumps. The objects marked for the extra
 distance came back within 30 frames of leaving 1.8 times a second with the option on, against
 2.6 at a fixed 4x (camera movement at the edge of the range).
+
+### Mission 3
+
+Mission 3, the space battle (issue #165), from the user's recording (submitted frames
+124,800-143,511), 16:9, 120, internal scale 4, on the same PC. The flight is guest frames
+130,500-133,600 and the pause menu 133,600-136,000. Runs replay by poll with
+`GCN_REPLAY_FREE_JUMPS=1` and `SFASSAULT_DRAW_DISTANCE_FROM=124800`.
+
+Cause. At 8x the render thread spent about 8 ms of each flight frame, and the guest waited
+for it. The second pass was not the cause: it costs 0.5-0.9 ms a frame here
+(`docs/dev/second-pass.md`). About 7-7.7 ms of the 8 ms was one call: the `glReadPixels` of
+the EFB depth snapshot that the game's depth peeks need, about once a frame. On NVIDIA's
+threaded driver that call waits until the driver's thread has done every call before it, and
+more drawing makes the wait longer. The Windows profiler put 77% of the render thread in it.
+
+Fix (gcn-recomp, `docs/graphics.md`, "Depth peeks"). A transform-feedback pass writes the
+snapshot straight into the pixel buffer, with no `glReadPixels`. The pixel buffers stay
+mapped (persistent, coherent), so no `glMapBufferRange` waits either. The snapshots are the
+same values: `GCN_PEEK_VERIFY=1` compared 3,600 snapshots of the flight with the old path and
+found 0 that differ.
+
+Results, paced 8x with Adaptive off and `GCN_STALLS`:
+
+- the read went from 7.1-7.7 ms a frame to 0 ms;
+- the render thread went from about 8 ms a frame to about 0.5 ms;
+- the profiler's render thread CPU time over 25 s went from 9.9-11.2 s to 2.6 s.
+
+Presented frames, paced (by-poll replays present at most about 102 frames a second in the
+flight on this PC even at Original, because the replay has its own hitches; the display takes
+at most about 116):
+
+| Run | Before | After |
+|---|---|---|
+| 8x, option off, flight: average, slowest second, 10th percentile | 100.4, 69, 74 | 100.3, 79, 88 |
+| 8x, option on, flight: average; share of frames below the top factor | 115.3; 22.1% | 115.6; 16.0% |
+| 8x, option on, whole mission: share below the top factor | 14.7% | 8.7% |
+| 4x, option on, flight: average, slowest second; share below the top factor | 113.7, 89; 88.4% | 113.5, 101; 50.4% |
+| 4x, option on, whole mission: share below the top factor | 54.8% | 35.4% |
+
+The option-on runs are without `GCN_STALLS`, which writes a log line each frame. Original
+(1x), option off, after: 101.9, 91, 99 in the flight.
+
+Unpaced throughput (guest frames a second, flight / pause, option off, 2 runs where shown):
+
+| Distance | Before | After |
+|---|---|---|
+| 8x | 214.0 / 247.9, 209.9 / 245.3 | 210.0 / 244.6, 203.5 / 239.6 |
+| 4x | 183.9 / 232.3 * | 224.1 / 275.2 |
+| 1x | 260.0 / 311.6 *, 264.3 / 324.1 | 219.8 / 263.7 *, 250.5 / 270.1 |
+
+\* While other tests ran on the PC. The same build varies by 2-3% between quiet runs. Wall
+time also grew from run to run in a series (586 s to 664 s over three 1x runs), so a series
+drifts. Unpaced, the GPU is not held back by the display, the read does not wait long, and
+the fix shows no gain at 8x. At 1x the after build was slower, also with the old read path
+(`GCN_PEEK_READPIXELS=1`: 225.1 / 275.2), while `main` gave 268.2 / 324.0. In that mode the
+after build makes the same GL calls as before, so the cause is not known. Paced at 120 the
+after build still gets 101.9 at 1x, the replay's ceiling.
 
 ## Testing
 

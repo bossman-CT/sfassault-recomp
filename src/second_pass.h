@@ -38,4 +38,19 @@ bool logging();
 // its own lines; the game's own pass must write the same ones at every setting.
 FILE* trace();
 
+// SFASSAULT_PASS_TIMES=1: host time spent in the pass's parts, printed per guest frame every 120
+// frames, for finding where the extra drawing's cost goes (docs/dev/second-pass.md).
+enum Timer : int { kTimePass, kTimeJournalBegin, kTimeJournalEnd, kTimeCallbacks, kTimeFlush2, kTimeWalk, kTimeShadow, kTimerCount };
+bool timing();
+uint64_t now_ns();
+void time_add(Timer t, uint64_t ns);
+struct Timed {
+    Timer t;
+    uint64_t t0;
+    explicit Timed(Timer which) : t(which), t0(timing() ? now_ns() : 0) {}
+    ~Timed() {
+        if (t0) time_add(t, now_ns() - t0);
+    }
+};
+
 }  // namespace second_pass

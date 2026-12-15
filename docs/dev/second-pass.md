@@ -126,6 +126,12 @@ Windows profiler (`GCN_PROFILE`, gcn-recomp `docs/diagnostics.md`) on an unpaced
   is about 450 KB behind and the guest waits about 0.6 ms for it.
 - Draw distance Original takes about 30% off the host time of a heavy stretch.
 
+Mission 3 in the Arwing at 8x (issue #165), paced, with `SFASSAULT_PASS_TIMES=1`: the pass costs
+0.5-0.9 ms of host time a frame (journal begin about 0.18 ms, journal end 0.17 ms, the callbacks
+0.2-0.6 ms, the second flush 0.27 ms, the shadow evaluations about 0.05 ms for 400-700 calls),
+and 1.6 ms in the pause menu, where 48 objects are marked. That was not what made the flight
+slow: see `docs/dev/draw-distance.md`, "Mission 3".
+
 ## Checking it
 
 - `SFASSAULT_SECOND_PASS_LOG=1` prints, every 600 frames, the least free room in the buffer and
@@ -133,6 +139,10 @@ Windows profiler (`GCN_PROFILE`, gcn-recomp `docs/diagnostics.md`) on an unpaced
   redone), the frames in which the guard held back extra drawing, the passes undone, the
   segments kept, the splices that found their link changed (0 so far), and how often the pipe
   was diverted and the divert refused (0 so far).
+- `SFASSAULT_PASS_TIMES=1` prints, every 120 guest frames, the host time per frame between
+  frames and in the pass's parts: the whole pass, making the journal and ending it, the
+  callbacks, the second flush, the queue walk and the shadow evaluations of the share
+  functions, each with how many times a frame it ran.
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. With the P lines filtered out, two runs at different settings

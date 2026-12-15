@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "settings.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -121,6 +122,30 @@ struct Log {
         });
     }
 } s_log;
+
+// SFASSAULT_PASS_TIMES=1 (second_pass.h): the parts' host time per guest frame.
+uint64_t s_time_ns[second_pass::kTimerCount], s_time_count[second_pass::kTimerCount];
+struct Times {
+    Times() {
+        if (!getenv("SFASSAULT_PASS_TIMES")) return;
+        settings::on_guest_frame([](uint32_t frame) {
+            static uint64_t last_ns, last_frame;
+            const uint64_t now = second_pass::now_ns();
+            if (!last_ns) { last_ns = now; last_frame = frame; return; }
+            if (frame < last_frame + 120) return;
+            const double n = double(frame - last_frame);
+            static const char* names[] = {"pass", "journal begin", "journal end", "callbacks", "flush2", "walk", "shadow"};
+            fprintf(stderr, "[pass times] f%u per frame: interval %.3f ms", frame, (now - last_ns) / 1e6 / n);
+            for (int i = 0; i < second_pass::kTimerCount; i++) {
+                fprintf(stderr, ", %s %.3f ms (%.1f)", names[i], s_time_ns[i] / 1e6 / n, s_time_count[i] / n);
+                s_time_ns[i] = s_time_count[i] = 0;
+            }
+            fputc('\n', stderr);
+            last_ns = now;
+            last_frame = frame;
+        });
+    }
+} s_times;
 
 // The second pass runs the marked objects' callbacks on a copy of the CPU.
 CPU s_pass2_cpu;
@@ -318,9 +343,11 @@ void pipe_restore(uint32_t fill) {
 }
 
 bool s_walk_diverted;
+uint64_t s_walk_t0;
 void walk_enter(int half) {
     if (s_walk_extra) return;
     s_walk_extra = true;
+    s_walk_t0 = second_pass::timing() ? second_pass::now_ns() : 0;
     s_walk_fill = g_gp_len;
     clock_uncounted_begin();
     s_walk_diverted = gp_divert_begin();  // before the swap: the game's partial line is handed over first
@@ -348,6 +375,7 @@ void walk_leave() {
     s_saved_bytes.clear();
     clock_uncounted_end();
     s_walk_extra = false;
+    if (s_walk_t0) second_pass::time_add(second_pass::kTimeWalk, second_pass::now_ns() - s_walk_t0);
 }
 bool s_flush2;
 
@@ -526,6 +554,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         s_far_count = first;
         return;
     }
+    second_pass::Timed timed_pass(second_pass::kTimePass);
     // The second pass, on a copy of the CPU as fn_8003CA20 leaves it, its frame still there.
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;
@@ -543,13 +572,17 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     bool undo = false, too_much = false;
     const uint32_t fill = g_gp_len;
     const uint32_t wptr_before = pi_fifo_wptr();
-    mem_journal_begin(nullptr, 0);
+    {
+        second_pass::Timed t(second_pass::kTimeJournalBegin);
+        mem_journal_begin(nullptr, 0);
+    }
     clock_uncounted_begin();
     const bool diverted = gp_divert_begin();
     // The pass's own room in place of the game's.
     mem_w32(state + 8, s_arena_cur[half]);
     mem_w32(top_at, s_arena_top[half]);
     s_pass2 = true;
+    const uint64_t callbacks_t0 = second_pass::timing() ? second_pass::now_ns() : 0;
     for (int i = first; i < s_far_count; i++) {
         const uint32_t object = s_far[i].object;
         const uint32_t callback = mem_r32(object + 44);
@@ -577,6 +610,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         }
     }
     s_pass2 = false;
+    if (callbacks_t0) second_pass::time_add(second_pass::kTimeCallbacks, second_pass::now_ns() - callbacks_t0);
     if (s_trace.on()) fprintf(s_trace.f, "G %u %u %08X %08X %d%c", fill, g_gp_len, wptr_before, pi_fifo_wptr(), diverted ? 1 : 0, '\n');
     if (diverted) gp_divert_end();
     else pipe_restore(fill);
@@ -595,7 +629,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         s_extra_count[1] = extra_before[1];
         clock_uncounted_end();
         s_journal_pages += mem_journal_pages();
-        mem_journal_end();
+        {
+            second_pass::Timed t(second_pass::kTimeJournalEnd);
+            mem_journal_end();
+        }
         s_far_count = first;
         s_undone_passes++;
         if (s_trace.on()) fprintf(s_trace.f, "U %d%c", too_much ? 1 : 0, '\n');
@@ -609,7 +646,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         fprintf(stderr, "[draw diff] room %08X-%08X%c", cur_after, top_after, '\n');
         s_diff.report(s_far + first, s_far_count - first);
     }
-    mem_journal_end_undone(record_undone, &redo);
+    {
+        second_pass::Timed t(second_pass::kTimeJournalEnd);
+        mem_journal_end_undone(record_undone, &redo);
+    }
     s_far_count = first;
     if (s_trace.on())
         fprintf(s_trace.f, "T %d room %08X %08X state %08X cur %08X top %08X%c", half, cur_after, top_after, state,
@@ -689,6 +729,7 @@ extern "C" void sfassault_flush_done(CPU* c) {
         fprintf(s_trace.f, "C %d %d %d %u %u\n", s_pass2 ? 1 : 0, s_flush2 ? 1 : 0, s_extra_count[0] + s_extra_count[1],
                 mem_r32(kSortList[0]), mem_r32(kSortList[1]));
     if (s_flush2 || s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
+    second_pass::Timed timed_flush(second_pass::kTimeFlush2);
     const int half = mem_r32(kHalfIndex) & 1;
     Queues before;
     before.take();
@@ -779,4 +820,15 @@ bool second_pass::room_for_more() {
     return room;
 }
 bool second_pass::logging() { return getenv_log(); }
+bool second_pass::timing() {
+    static const bool on = getenv("SFASSAULT_PASS_TIMES") != nullptr;
+    return on;
+}
+uint64_t second_pass::now_ns() {
+    return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+void second_pass::time_add(Timer t, uint64_t ns) {
+    s_time_ns[t] += ns;
+    s_time_count[t]++;
+}
 FILE* second_pass::trace() { return !s_pass2 && s_trace.on() ? s_trace.f : nullptr; }
