@@ -95,12 +95,20 @@ struct Label {
 
 // For testing: SFASSAULT_DRAW_DISTANCE=<1 to 9> draws at that step whatever the setting or a
 // replay's log says, to compare a recording's frames at another distance.
+// SFASSAULT_DRAW_DISTANCE_FROM=<guest frame> holds it at Original before that frame, so a
+// test of a stretch late in a recording reaches it sooner (the extra drawing changes no guest
+// state, so the replay stays in step).
+uint32_t s_guest_frame;
 float forced() {
     static const float v = [] {
         const char* e = getenv("SFASSAULT_DRAW_DISTANCE");
         return e ? (float)atof(e) : 0.0f;
     }();
-    return v;
+    static const uint32_t from = [] {
+        const char* e = getenv("SFASSAULT_DRAW_DISTANCE_FROM");
+        return e ? (uint32_t)strtoul(e, nullptr, 10) : 0u;
+    }();
+    return v > 0.0f && s_guest_frame < from ? 1.0f : v;
 }
 
 // The slider's factor: the most the second pass draws to.
@@ -198,6 +206,7 @@ void load_replayed() {
 }
 
 void adapt(uint32_t guest_frame) {
+    s_guest_frame = guest_frame;
     Adaptive& d = s_adapt;
     const double top = max_factor();
     const uint32_t fps = frame_rate::target();
@@ -342,6 +351,7 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     // own share (its distance, its view), and the call itself sees the wide view.
     wide_cull::SavedView view;
     const bool widened = wide && !pass2 && wide_cull::widen_view(&view);
+    second_pass::Timed timed(second_pass::kTimeShadow);
     s_shadow = true;
     const uint64_t count = g_vcount;
     fn(&s_copy);
