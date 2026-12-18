@@ -96,6 +96,29 @@ project folder prevents this.
 input in `saves\inputs\`, and your own IPL dump in `saves\IPL.bin` if you have one
 ([System font](#system-font)).
 
+**Continue a save from Dolphin or a console:** in the game, press F1 and open
+**Game > Save data**. Click **Browse...**, choose the save, and click **Import**. The game
+restarts with the save on its memory card. You can choose:
+
+- a `.gci` file, for example from Dolphin's GCI folder
+  (`Documents\Dolphin Emulator\GC\USA\Card A\`) or from its Memory Card Manager,
+- a GCI folder (type its path in the field),
+- a whole Dolphin memory card, for example `Documents\Dolphin Emulator\GC\MemoryCardA.USA.raw`,
+- a `.gcs` or `.sav` file.
+
+The import copies only Star Fox Assault's save and leaves out other games' saves. Before it
+writes, it makes a backup of your card, `saves\memcard_a.<date>-<time>.backup.raw`. If your
+card has a Star Fox Assault save already, the game asks before it replaces it. To import from
+the command line, close the game first, then run this in the project folder:
+
+```powershell
+.\build\sfassault.exe "--import-save=C:\Path\To\01-GF7E-starfox.dat.gci"
+```
+
+If your card has a save already, add `--force` to replace it. **Export** on the same page, or
+`--export-save=<folder>` on the command line, writes your save as a `.gci` file
+(`saves\export\` from the menu), which Dolphin's Memory Card Manager can import.
+
 **Add it to Steam:** in Steam, **Games > Add a Non-Steam Game to My Library > Browse**,
 pick `build\sfassault.exe`, and add it. Then right-click it, **Properties**, and set
 **Start In** to the project folder (for example `"C:\Games\sfassault-recomp\"`, quotes

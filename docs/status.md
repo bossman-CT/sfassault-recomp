@@ -139,6 +139,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
+- [x] Import a save from Dolphin or a console (.gci, .gcs, .sav, a GCI folder or a raw card of
+      any size; only this game's saves) and export it to .gci: Game > Save data, or
+      `--import-save=<file>` and `--export-save=<folder>` (#171)
 - [ ] Texture packs: load HD replacement textures, including existing Dolphin packs
 - [ ] Mod loader for audio and other asset replacements
 - [ ] Speedrun tools: in-game timer and mission splits
