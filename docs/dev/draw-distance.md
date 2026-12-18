@@ -295,6 +295,13 @@ Cause, in two parts:
   the second of waiting before growth. After a real cut the factor so stayed near Original for
   10 s and more: at frame 82090 it was 1.37.
 
+Where the frame time goes (`GCN_STALLS`, `SFASSAULT_PASS_TIMES`; before the change, paced 8x,
+option on, frames 80,400-82,500): the second pass costs 0.13-0.97 ms a guest frame (its
+callbacks 0.01-0.66 ms, the shadow evaluations about 0.04 ms). In most 60-frame windows the
+guest waits 1.7-4.9 ms a frame at draw-done, and the transform stage waits 5.3-7.7 ms on the
+render queue; in the heavy stretch the guest also waits up to 1.4 ms at the token read. So the
+cost is on the render side, from drawing the extra models, not the second pass itself.
+
 Change: the ships have their own share, which adaptive cuts only once the scenery is back at
 Original (Ships last, above), and lateness must last 0.15 s before adaptive sheds (Shedding,
 above).
