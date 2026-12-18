@@ -223,9 +223,28 @@ per port, or for one kind of controller:
   sensitivity, dead zone, smoothing, invert and an optional hold-to-aim button.
 - **A second player on the keyboard:** `[port 2]` with `connected = always` and some keys.
 
+**Modern or Original on foot and in the Landmaster.** A new player starts with the Modern
+controls: no `settings.txt` and no memory card in `saves\` yet. Modern is:
+
+- **Controls > On foot**: Aiming Modern, Camera Free and Aim Free (the right stick turns the
+  camera, and shots go to the screen centre).
+- **Controls > On foot > Buttons** and **Controls > Landmaster > Buttons**: Layout Modern (the
+  tables below).
+- **Controls > Aiming**: up looks up when you aim on foot and in the Landmaster.
+
+The first time you are on foot or in the Landmaster, a hint at the bottom right says so, once.
+Modern needs the game's **Dual Stick** controller setting (Options > User Settings > your
+player > Controller Setting). With another setting, the game's own controls stay, and the hint
+tells you where to change it.
+
+To go back to the GameCube controls: F1, then **Controls > Presets > Original**. **Controls >
+Presets > Modern** sets Modern again. Each setting also stays on its own page. A player who
+already has a `settings.txt` or a memory card keeps the controls they have: the new defaults
+are for new players only, and a recording replays with the settings it was recorded with.
+
 **On foot** (the menu, F1: **Controls > On foot > Buttons**): **Layout = Modern** gives the
-controller a current shooter's buttons while you are on foot. Original, the default, keeps the
-game's buttons.
+controller a current shooter's buttons while you are on foot. Original keeps the game's
+buttons.
 
 | Action | Modern (Xbox / PlayStation) | Original (positional layout) |
 |---|---|---|

@@ -79,7 +79,9 @@ foreach ($side in 'host', 'join') {
     $log = "$out\$side-inputs"
     if (Test-Path $log) { Remove-Item -Recurse -Force $log }
     if (Test-Path "$out\$side-hash.txt") { Remove-Item "$out\$side-hash.txt" }
-    # Settings from a file that isn't there, so this PC's settings.txt plays no part.
+    # Settings from an empty file, so this PC's settings.txt plays no part. Empty, not missing:
+    # a missing file is a player's first start, which gives new players other controls (#173).
+    Set-Content -Encoding ascii "$out\$side-settings.txt" '# empty: every setting at its default'
     $a = @('--hidden', "--input-log=$log", "--settings=$out\$side-settings.txt")
     if ($side -eq 'host') {
         $a += @("--netplay-host=$Port", '--netplay-pad=1')
