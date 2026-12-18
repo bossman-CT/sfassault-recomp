@@ -128,6 +128,12 @@ shrinks while that happens:
   factor drops the farthest models first, and the game fades a model out over the last fifth
   of its range, so a model at the edge fades out rather than pops. Widescreen culling, the
   other user of the second pass, is not touched.
+- **Ships last** (issue #176). Actors and scenery have a share each. The actors are the objects
+  whose draw callback is `fn_80055918`: the wingmen's and Star Wolf's fighters. One level,
+  from 2 down to 0, sets both: the scenery's share is the level minus 1, and the actors' share
+  is the level up to 1. So adaptive cuts the scenery (asteroids, the base, exhaust trails, the
+  far part of laser beams) back to Original first, and only then the ships. An object's class
+  comes from its callback in both passes, so it is marked and drawn with the same factor.
 - **The measure.** The presented frame time (when each swap returned, gcn-recomp's
   `latency::last_presented`), smoothed over about 0.12 s with each frame counted once and at
   most twice the budget, so one slow frame (a shader build) moves it little. The budget is
@@ -137,11 +143,14 @@ shrinks while that happens:
   second at 120), and that is not lateness. The best starts at 1.1 times 1/rate and follows the
   smoothed frame time down only, over about 2 s. Guest virtual time is no measure: it holds the
   console's timing whatever the PC does.
-- **Shedding.** When the smoothed frame time is more than 5% over the budget, the share falls
-  at 0.6 a second, up to four times faster the later the frames are.
+- **Shedding.** When the smoothed frame time is more than 5% over the budget for 0.15 s, the
+  level falls at 0.6 a second, up to four times faster the later the frames are. A shorter
+  time over holds the level. One late frame of about 15 ms or more lifts the smoothed time
+  over the 5% for a few frames only, and such frames come about twice a second in the mission
+  3 space battle even at Original.
 - **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
-  show; only lateness does. After a second on time the share grows back, at 0.2 a second up to
-  a ceiling 0.1 below the share where it was late before, and at 0.04 a second above it. A
+  show; only lateness does. After a second on time the level grows back, at 0.2 a second up to
+  a ceiling 0.1 below the level where it was late before, and at 0.04 a second above it. A
   heavy scene so settles a little below its limit instead of swinging across it. Five seconds
   with no lateness clear the ceiling.
 - **Not measured.** Unpaced runs (`--fast`) have no budget and draw at the slider's value. A gap
@@ -157,10 +166,14 @@ draw distance at Original, where the option does nothing.
 For testing:
 
 - `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame: the guest frame, the latest
-  presented frame and its swap time (ns), the smoothed frame time (ms), the share, the ceiling,
-  the factor, and the objects marked for the extra distance (count, then addresses).
-- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's factor for each guest frame, whatever
-  the option or the pace. An unpaced run of the same replay then dumps a paced run's frames
+  presented frame and its swap time (ns), the smoothed frame time (ms), the level (0 to 2), the
+  ceiling, the scenery's factor, the actors' factor, and the objects marked for the extra
+  distance (count, then `object:callback` pairs).
+- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors for each guest frame,
+  whatever the option or the pace. A log written by hand can so draw one class far and the
+  other at Original.
+- `SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated>` replaces the list of actor
+  callbacks, to see what a callback draws. An unpaced run of the same replay then dumps a paced run's frames
   exactly, without the dumps' cost changing what was chosen.
 - gcn-recomp's `GCN_FAST_UNTIL=<seconds>` runs unpaced up to that virtual time and paced
   after it, to test a stretch late in a recording at the real pace.
@@ -258,6 +271,51 @@ the fix shows no gain at 8x. At 1x the after build was slower, also with the old
 (`GCN_PEEK_READPIXELS=1`: 225.1 / 275.2), while `main` gave 268.2 / 324.0. In that mode the
 after build makes the same GL calls as before, so the cause is not known. Paced at 120 the
 after build still gets 101.9 at 1x, the replay's ceiling.
+
+### Mission 3: Star Wolf's fighters (issue #176)
+
+The user saw Star Wolf's fighters "appear late" at 8x with the option on. Leon is about 390
+units out at frame 82090 of the user's recording `20261215-152547`, and the game's range there
+is about 100-130 units, so he needs about 4x. Runs: paced replay by poll with
+`GCN_REPLAY_FREE_JUMPS=1`, `GCN_FAST_UNTIL=640`, guest frames 76,000-96,000 (172 s), 16:9, 120,
+internal scale 4, 8x from the log. Another session's unpaced replay ran on the PC during each
+of these runs.
+
+Cause, in two parts:
+
+- **A real cut that takes the ships too.** At frames 81,186-81,290 the extra drawing makes
+  frames of 10.5-12 ms for about half a second (at Original that stretch is on time). Adaptive
+  then cut the one share for everything, and the fighters, the farthest objects that matter,
+  went first. What the second pass adds there is mostly scenery and effects: per frame at 8x,
+  14.5 objects with the generic model callback (`fn_80072658`), 10.7 exhaust trails and far
+  laser beams (`fn_800D6B24`), 3.7 mission-module objects, and 0.9 fighters (`fn_80055918`).
+- **No recovery.** Single late frames of 15 ms or more come about twice a second, even at
+  Original (319 frames over 12 ms in 171 s). One such frame lifted the smoothed frame time over
+  the 5% limit, which lowered the ceiling to just below the level of that moment and restarted
+  the second of waiting before growth. After a real cut the factor so stayed near Original for
+  10 s and more: at frame 82090 it was 1.37.
+
+Where the frame time goes (`GCN_STALLS`, `SFASSAULT_PASS_TIMES`; before the change, paced 8x,
+option on, frames 80,400-82,500): the second pass costs 0.13-0.97 ms a guest frame (its
+callbacks 0.01-0.66 ms, the shadow evaluations about 0.04 ms). In most 60-frame windows the
+guest waits 1.7-4.9 ms a frame at draw-done, and the transform stage waits 5.3-7.7 ms on the
+render queue; in the heavy stretch the guest also waits up to 1.4 ms at the token read. So the
+cost is on the render side, from drawing the extra models, not the second pass itself.
+
+Change: the ships have their own share, which adaptive cuts only once the scenery is back at
+Original (Ships last, above), and lateness must last 0.15 s before adaptive sheds (Shedding,
+above).
+
+| Run | Scenery factor: 8x, below 4x | Ships' factor: 8x, min | Frame 82090 | Presented: average, slowest second, 10th percentile |
+|---|---|---|---|---|
+| Original (1x) | - | - | 1.00 | 115.5, 104, 114 |
+| 8x, option on, before | 24.4%, 26.1% | same as scenery | 1.37 | 114.4, 96, 110 |
+| 8x, option on, after | 71.9%, 9.2% | 98.3%, 7.57 | 1.82 / ships 8.00 | 114.1, 97, 110 |
+
+This PC presents at most about 117 frames a second in these runs. The frame rate is the same
+before and after: the cost was the scenery, and the scenery is still cut. In the heavy stretch
+(frames 81,200-81,290) the scenery factor still falls from 8 to 1 while the smoothed frame
+time is 9.6-10.7 ms, and the ships' factor dips only to 7.7 at its end.
 
 ## Testing
 
