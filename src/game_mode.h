@@ -28,6 +28,11 @@ const char* name(Controls c);
 // enough to one that the game shows its "Press Z / Ride" prompt (issue #162).
 bool vehicle_in_reach(int player);
 
+// Whether the player's pilot looks through its weapon's scope now (the game's X turns it on and
+// off). Unknown when the player is not on foot (issue #178).
+enum class Scope { Unknown, Off, On };
+Scope scope_of(int player);
+
 // The front end's screen, while it takes input: the title ("Press Start") or the main menu
 // after it (Single Mode, VS Mode, Options, Bonus Game). Other for anything else, the menus
 // behind the main menu and the moments a screen comes or goes included.

@@ -15,8 +15,8 @@
 // - In the Landmaster: R shoots, X, A and B boost, Y hovers, Z gets out, L fixes the alignment
 //   and, pushed hard with the stick to a side, rolls.
 // The D-pad changes maps and Start pauses in both. Modern on foot adds one action of its own,
-// Aim: the scope while the button is held, made from X pressed when the button goes down and
-// again when it comes up.
+// Aim: the scope while the button is held, made from X pressed when the button goes down with
+// the scope off and when it comes up with the scope on (issue #178).
 //
 // How it reaches the game: the mapping is given to the controller's buttons through
 // input_ports::set_gamepad_map, and Aim's presses of X are added in a pad filter. Both only
@@ -217,15 +217,22 @@ const bool g_mapped = (input_ports::set_gamepad_map(map_for), true);
 
 // ---- Aim, on foot: the scope while held ----
 //
-// The game's X turns the scope on and off. Aim presses X when its button goes down and again
-// when it comes up, so the scope is on while the button is held. With a weapon without a
-// scope, X does nothing (seen in versus with the blaster). The pilot's byte at +0x1FA, which
-// the game's first-person view reads, was looked at as a scope flag and is not one (it is set
-// when the pilot is made and stepped 0 to 4 by a level module), so the presses go by the
-// button alone.
+// The game's X turns the scope on and off. Aim makes it a hold: when its button goes down, Aim
+// presses X if the scope is off, and when it comes up, Aim presses X if the scope is on. It reads
+// the scope's state from the game (game_mode::scope_of: the pilot's byte at +0x3A2), so a press
+// never turns the scope the wrong way (issue #178). The game can close the scope by itself
+// while the button is held, for example when the pilot is hit. Aim then presses X again, every
+// kRetry frames, until the scope is on again (once the pilot can aim again) or kReaimTries
+// presses did nothing. A press of X by the player (the scope action on another button, the
+// mouse's right button) or a change of weapon (the game's A) ends that: the player chose.
+// With a weapon without a scope, X does nothing (seen in versus with the blaster), so a press
+// that does not turn the scope on is not tried again.
 
-constexpr int kPulse = 2;   // game frames X is held for one press
-constexpr int kSettle = 2;  // game frames it is let go before another
+constexpr int kPulse = 2;        // game frames X is held for one press
+constexpr int kSettle = 2;       // game frames it is let go before another
+constexpr int kRetry = 12;       // game frames from one press to the next for one goal
+constexpr int kReleaseTries = 3; // presses to close the scope when the button comes up
+constexpr int kReaimTries = 20;  // presses to open it again after the game closed it
 
 bool held(const input_ports::Raw& r, Control c) {
     if (c == kNone) return false;
@@ -235,28 +242,41 @@ bool held(const input_ports::Raw& r, Control c) {
     return r.buttons >> i & 1;
 }
 
+enum class Goal { None, On, Off };
+
 struct Aim {
-    bool was = false;     // the button was held
-    int pulse = 0;        // game frames left of a press of X
-    int settle = 0;       // game frames left before another
-    bool queued = false;  // the button came up (or went down) during a press: one more
-    uint32_t frame = 0;   // the game frame last worked out
+    bool was = false;        // the button was held
+    bool owned = false;      // Aim's button holds the scope on now
+    Goal goal = Goal::None;  // what Aim's presses are to do
+    int tries = 0;           // presses left for the goal
+    int pulse = 0;           // game frames left of a press of X
+    int settle = 0;          // game frames left before another
+    int wait = 0;            // game frames left before the next press for the goal
+    uint32_t frame = 0;      // the game frame last worked out
 };
 Aim g_aim[4];
 
 void filter(int port, PadState& p) {
     if (port < 0 || port > 3) return;
     Aim& s = g_aim[port];
-    const Scheme* scheme = in_force(port);
-    const Resolved res = scheme == &g_foot ? resolve(g_foot, port) : Resolved{};
-    if (res.on[kAim][0] == kNone || !p.connected) {
+    if (!p.connected || resolve(g_foot, port).on[kAim][0] == kNone) {
         s = Aim();
+        return;
+    }
+    const Scheme* scheme = in_force(port);
+    if (scheme != &g_foot) {
+        // Not on foot now (the pause screen, a cutscene, a vehicle). The button's state and
+        // whether it holds the scope are kept, so a button let go meanwhile closes the scope
+        // when the pilot is back.
+        s.goal = Goal::None;
+        s.pulse = s.settle = s.wait = 0;
         return;
     }
     input_ports::Raw r;
     input_ports::raw(port, r);
     bool now = false;
-    for (Control c : res.on[kAim]) now = now || held(r, c);
+    for (Control c : resolve(g_foot, port).on[kAim]) now = now || held(r, c);
+    const bool own_x = (p.buttons & PAD_X) || (r.mouse && (r.mbuttons & 4));
     // Once a game frame, since the game reads the pad once a frame.
     const uint32_t frame = gx::g_frames_submitted.load();
     if (frame != s.frame) {
@@ -266,13 +286,40 @@ void filter(int port, PadState& p) {
         } else if (s.settle > 0) {
             s.settle--;
         }
+        if (s.wait > 0) s.wait--;
+        const game_mode::Scope scope = game_mode::scope_of(port);
+        if (own_x || (p.buttons & PAD_A)) {  // the player's own toggle or a change of weapon
+            s.owned = false;
+            s.goal = Goal::None;
+        }
         if (now != s.was) {
             s.was = now;
-            s.queued = !s.queued;  // down and up again within one press cancel out
+            s.goal = now ? Goal::On : Goal::Off;
+            s.tries = now ? 1 : kReleaseTries;
+            s.wait = 0;
+            if (!now) s.owned = false;
         }
-        if (s.queued && s.pulse == 0 && s.settle == 0) {
-            s.queued = false;
-            s.pulse = kPulse;
+        if (s.pulse == 0 && s.settle == 0 && scope != game_mode::Scope::Unknown) {
+            if (s.goal == Goal::On && scope == game_mode::Scope::On) {
+                s.goal = Goal::None;
+                s.owned = true;
+            } else if (s.goal == Goal::Off && scope == game_mode::Scope::Off) {
+                s.goal = Goal::None;
+            } else if (s.goal == Goal::None && s.owned && now && scope == game_mode::Scope::Off) {
+                s.goal = Goal::On;  // the game closed it while the button is held
+                s.tries = kReaimTries;
+                s.wait = 0;
+                s.owned = false;
+            }
+            if (s.goal != Goal::None && s.wait == 0) {
+                if (s.tries > 0) {
+                    s.tries--;
+                    s.pulse = kPulse;
+                    s.wait = kRetry;
+                } else {
+                    s.goal = Goal::None;
+                }
+            }
         }
     }
     if (s.pulse > 0) p.buttons |= PAD_X;
