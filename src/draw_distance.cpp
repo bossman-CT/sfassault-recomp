@@ -128,6 +128,17 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // 1 + (max - 1) x share. It is worked out once a guest frame (adapt), so the game's own pass
 // (which marks objects) and the second pass (which draws them) use the same value.
 //
+// Actors and scenery have a share each (issue #176). The actors are the ships, which are few,
+// small and cheap to draw again, but they are what the player looks for: in the mission 3 space
+// battle Star Wolf's fighters fight 200 to 400 units out, at 2 to 4 times the game's range. The
+// scenery (asteroids, debris, the base's parts, shots) is most of what the second pass draws.
+// One level, from 2 down to 0, sets both: scenery is shed first (its share is level - 1), and
+// the actors' share falls only once the scenery is back at Original (it is the level up to 1).
+// So the frame rate is protected as before, but the ships stay at the slider's distance unless
+// drawing no extra scenery at all is still too slow. An object is an actor by its draw callback
+// (is_actor), the same in both passes, so the factor an object is marked with is the one it is
+// drawn with.
+//
 // The measure is the presented frame time (latency::last_presented), smoothed over about
 // kTau with each frame counted once, so a single slow frame (a shader build, a load) moves it
 // by one frame's worth, and a frame counts at most twice the budget. A paced run on time
@@ -140,7 +151,10 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // follows the smoothed frame time down only, slowly (kBestTau), so a brief burst of fast frames
 // after a late one does not lower it.
 //
-// - Late (smoothed frame time more than kLate over the budget): shed, faster the later. Lower
+// - Late (smoothed frame time more than kLate over the budget for kLateFor): shed, faster the
+//   later. A shorter time over holds the level: single late frames come about twice a second
+//   in the mission 3 space battle even at Original (issue #176), and each one used to lower the
+//   ceiling and restart kHold, so the level stayed low for many seconds after a real cut. Lower
 //   factors drop the farthest models first, and the game fades a model out over the last fifth
 //   of its range, so a model at the edge fades rather than pops.
 // - On time for kHold: grow back, quickly to a little below where it was late before
@@ -151,28 +165,53 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 constexpr double kTau = 0.12;        // s, smoothing of the frame time
 constexpr double kClamp = 2.0;       // the most one frame counts, times 1/rate
 constexpr double kLate = 1.05;       // frame time over budget that sheds
+constexpr double kLateFor = 0.15;    // s it must last first: one late frame is not lateness
 constexpr double kOnTime = 1.02;     // frame time over budget below which it may grow
 constexpr double kBestMax = 1.1;     // where the best starts, times 1/rate
 constexpr double kBestTau = 2.0;     // s
-constexpr double kShed = 0.6;        // share a second shed when just late; up to 4x that
+constexpr double kShed = 0.6;        // level a second shed when just late; up to 4x that
 constexpr double kHold = 1.0;        // s on time before growing
-constexpr double kGrowFast = 0.2;    // share a second below the ceiling
-constexpr double kGrowSlow = 0.04;   // share a second above it
-constexpr double kMargin = 0.1;      // the ceiling, below the share that was late
+constexpr double kGrowFast = 0.2;    // level a second below the ceiling
+constexpr double kGrowSlow = 0.04;   // level a second above it
+constexpr double kMargin = 0.1;      // the ceiling, below the level that was late
 constexpr double kForget = 5.0;      // s
 constexpr int64_t kGap = 100000000;  // ns
+constexpr double kLevels = 2.0;      // the level's top: scenery's share above 1, the actors' below
 
 struct Adaptive {
-    double share = 1.0, ceiling = 1.0;
+    double level = kLevels, ceiling = kLevels;
     double ema_ms = 0.0, best_ms = 0.0;
     uint32_t fps = 0;
     uint32_t frame = 0;
     int64_t at = 0;
     int64_t late_at = 0, grow_from = 0;
+    int64_t over_since = 0;  // when the frame time last went over kLate; 0 while under
     bool late = false;
-    double factor = 1.0;  // this guest frame's
+    double factor = 1.0, actor_factor = 1.0;  // this guest frame's, for scenery and for actors
     bool started = false;
 } s_adapt;
+
+// The actors (above): objects whose draw callback is one of these. The fighters' callback
+// (fn_80055918) draws the wingmen's and Star Wolf's fighters.
+// SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated> replaces the list, for testing.
+std::vector<uint32_t> s_actor_callbacks = {0x80055918u};
+struct ActorsFromEnv {
+    ActorsFromEnv() {
+        const char* e = getenv("SFASSAULT_ADAPTIVE_ACTORS");
+        if (!e) return;
+        s_actor_callbacks.clear();
+        for (char* end; *e; e = *end ? end + 1 : end) {
+            const unsigned long v = strtoul(e, &end, 16);
+            if (end == e) break;
+            if (v) s_actor_callbacks.push_back((uint32_t)v);
+        }
+    }
+} s_actors_from_env;
+bool is_actor(uint32_t object) {
+    if (!object) return false;
+    const uint32_t callback = mem_r32(object + 44);  // as fn_8003CA20 reads it
+    return std::find(s_actor_callbacks.begin(), s_actor_callbacks.end(), callback) != s_actor_callbacks.end();
+}
 
 FILE* adaptive_log() {
     static FILE* f = [] {
@@ -184,22 +223,27 @@ FILE* adaptive_log() {
 std::vector<uint32_t> s_marked;  // for the log: objects marked for the extra distance this frame
 
 // For testing: SFASSAULT_ADAPTIVE_REPLAY=<a log written by SFASSAULT_ADAPTIVE_LOG> uses the
-// factor that log has for each guest frame, whatever the option or the pace. A paced run's
+// factors that log has for each guest frame, whatever the option or the pace. A paced run's
 // choices can then be dumped frame by frame in an unpaced run of the same replay, without the
 // dumps' cost changing them.
-std::vector<double> s_replayed;  // by guest frame; 0 where the log has none
+struct Replayed {
+    double factor = 0.0, actor_factor = 0.0;  // 0 where the log has none
+};
+std::vector<Replayed> s_replayed;  // by guest frame
 void load_replayed() {
     const char* path = getenv("SFASSAULT_ADAPTIVE_REPLAY");
     FILE* f = path ? fopen(path, "r") : nullptr;
     if (!f) return;
-    char line[256];
+    static char line[1 << 16];  // a line lists the objects marked that frame
     while (fgets(line, sizeof line, f)) {
         unsigned frame, pf;
         long long at;
-        double ema, share, ceiling, factor;
-        if (sscanf(line, "%u %u %lld %lf %lf %lf %lf", &frame, &pf, &at, &ema, &share, &ceiling, &factor) != 7) continue;
-        if (frame >= s_replayed.size()) s_replayed.resize(frame + 1, 0.0);
-        s_replayed[frame] = factor;
+        double ema, level, ceiling, factor, actor_factor;
+        if (sscanf(line, "%u %u %lld %lf %lf %lf %lf %lf", &frame, &pf, &at, &ema, &level, &ceiling, &factor,
+                   &actor_factor) != 8)
+            continue;
+        if (frame >= s_replayed.size()) s_replayed.resize(frame + 1);
+        s_replayed[frame] = {factor, actor_factor};
     }
     fclose(f);
     fprintf(stderr, "[sfassault] adaptive draw distance: %zu frames from %s\n", s_replayed.size(), path);
@@ -214,7 +258,7 @@ void adapt(uint32_t guest_frame) {
     int64_t at;
     latency::last_presented(&frame, &at);
     if (!s_adaptive.get() || top <= 1.0 || clock_scale() <= 0 || !fps) {
-        d.share = d.ceiling = 1.0;
+        d.level = d.ceiling = kLevels;
         d.ema_ms = 0.0;
         d.late = false;
         d.fps = 0;
@@ -234,32 +278,44 @@ void adapt(uint32_t guest_frame) {
             if (d.ema_ms < d.best_ms)
                 d.best_ms = std::max(rate_ms, d.best_ms + (d.ema_ms - d.best_ms) * (1.0 - std::exp(-frames_s / kBestTau)));
             const double r = d.ema_ms / d.best_ms;
-            if (r > kLate) {
-                if (!d.late) d.ceiling = std::max(0.0, d.share - kMargin);
+            if (r > kLate && !d.over_since) d.over_since = at;
+            if (r <= kLate) d.over_since = 0;
+            if (r > kLate && at - d.over_since < (int64_t)(kLateFor * 1e9)) {
+                // Over, but not for long yet: hold. One late frame (a hitch that comes at
+                // Original too) lifts the smoothed time over kLate for a few frames only.
+            } else if (r > kLate) {
+                if (!d.late) d.ceiling = std::max(0.0, d.level - kMargin);
                 d.late = true;
-                d.share -= kShed * frames_s * std::min(1.0 + (r - kLate) * 10.0, 4.0);
+                d.level -= kShed * frames_s * std::min(1.0 + (r - kLate) * 10.0, 4.0);
                 d.late_at = d.grow_from = at;
             } else {
                 d.late = false;
                 if (r < kOnTime && at - d.grow_from > (int64_t)(kHold * 1e9)) {
-                    if (at - d.late_at > (int64_t)(kForget * 1e9)) d.ceiling = 1.0;
-                    d.share += (d.share < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
+                    if (at - d.late_at > (int64_t)(kForget * 1e9)) d.ceiling = kLevels;
+                    d.level += (d.level < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
                 }
             }
-            d.share = std::clamp(d.share, 0.0, 1.0);
+            d.level = std::clamp(d.level, 0.0, kLevels);
         }
     }
     d.frame = frame;
     d.at = at;
     // Unlimited (hidden, for tests) shrinks from 8x.
-    d.factor = d.share >= 1.0 ? top : 1.0 + (std::min(top, (double)kShownMax) - 1.0) * d.share;
+    const auto factor_at = [top](double share) {
+        return share >= 1.0 ? top : 1.0 + (std::min(top, (double)kShownMax) - 1.0) * share;
+    };
+    d.factor = factor_at(std::clamp(d.level - 1.0, 0.0, 1.0));
+    d.actor_factor = factor_at(std::clamp(d.level, 0.0, 1.0));
     d.started = true;
     static const bool replaying = (load_replayed(), !s_replayed.empty());
-    if (replaying && guest_frame < s_replayed.size() && s_replayed[guest_frame] > 0.0) d.factor = s_replayed[guest_frame];
+    if (replaying && guest_frame < s_replayed.size() && s_replayed[guest_frame].factor > 0.0) {
+        d.factor = s_replayed[guest_frame].factor;
+        d.actor_factor = s_replayed[guest_frame].actor_factor;
+    }
     if (FILE* f = adaptive_log()) {
-        fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %zu", guest_frame, frame, (long long)at, d.ema_ms, d.share,
-                d.ceiling, d.factor, s_marked.size());
-        for (uint32_t o : s_marked) fprintf(f, " %X", o);
+        fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %.3f %zu", guest_frame, frame, (long long)at, d.ema_ms, d.level,
+                d.ceiling, d.factor, d.actor_factor, s_marked.size());
+        for (uint32_t o : s_marked) fprintf(f, " %X:%X", o, mem_r32(o + 44));  // object:its draw callback
         fputc('\n', f);
         s_marked.clear();
     }
@@ -269,8 +325,12 @@ struct Adapt {
     Adapt() { settings::on_guest_frame(adapt); }
 } s_adapt_hook;
 
-// What the extra drawing goes to this frame: the slider's factor, or less with the option on.
-double factor() { return s_adapt.started ? s_adapt.factor : max_factor(); }
+// What the extra drawing goes to this frame, for the object whose callback is running: the
+// slider's factor, or less with the option on.
+double factor() {
+    if (!s_adapt.started) return max_factor();
+    return is_actor(second_pass::current_object()) ? s_adapt.actor_factor : s_adapt.factor;
+}
 
 // Free extra drawing. The game's own draw pass runs exactly as on the console: every read of
 // the distance gives the game's own value, so it draws and pays for what it always did. The
