@@ -2,6 +2,15 @@
 # and remove the # in front of the lines you want. With no controls.txt, or with every line
 # commented out, the defaults below apply.
 #
+# The game's menu (F1) does most of this without editing the file:
+#   Controls > Players  shows which controller is which player, shakes one so you can tell
+#                       (Identify), and moves a controller to another player for this session.
+#   Controls > Remap    changes each player's controls: pick Change, then press the button,
+#                       key or mouse button to use. It saves your choices at the end of this
+#                       file, between the "menu: begin" and "menu: end" lines, and leaves the
+#                       rest of the file alone. Edit those lines by hand only with the game closed.
+#   Controls > Controller  face-button layout, gyro and rumble strength for every port.
+#
 # Ports. Each game controller gets its own port, 1 to 4, in the order you connect them.
 # A port keeps its controller until you unplug it, and a controller you plug back in gets
 # its old port if that's free. The keyboard is always on port 1, with the first
@@ -44,8 +53,13 @@
 #A = gamepad circle
 #B = gamepad cross
 #X = gamepad square
-# "none" takes a GameCube control's default away:
+# "none" takes a GameCube control's default controller button away, "key none" its default key:
 #Z = none
+#Z = key none
+# The keyboard works the same way: a GameCube control you bind from a key or a mouse button
+# loses its default key, and a key you bind loses its default job.
+#A = key Space
+#B = mouse right
 #
 # GameCube controls: A B X Y Z L R start dpad_up dpad_down dpad_left dpad_right,
 #   stick_x stick_y cstick_x cstick_y (a whole axis), stick_up stick_left... (one way)
@@ -56,6 +70,7 @@
 #                     leftx lefty rightx righty (up and right positive; add + or - for one
 #                     direction: lefty+), lefttrigger righttrigger
 #   key <name>        a key: X, Return, Space, "Left Shift"
+#   mouse <button>    left, middle, right, x1, x2 (the side buttons)
 #   "<device>" button <n> / hat <n> up / axis <n>   any joystick, by the name
 #                     --list-controls prints (a wheel, pedals...)
 # Options after a source: deadzone <0 to 1>, gain <n>, threshold <0 to 1>, invert.
