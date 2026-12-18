@@ -197,15 +197,46 @@ stick moves, the right stick aims (or turns the camera, with Camera = Free).
   button or trigger are left out; the keyboard, the sticks and other devices' lines stay.
 - The pause screen has no mode (game_mode.h), so it keeps the usual buttons: A confirms there
   with either layout.
-- Aim presses X when its button goes down and again when it comes up (two game frames each,
-  with two frames between). The pilot's byte at +0x1FA, which the game's first-person view
-  reads, was looked at as a scope flag and is not one: the pilot's set-up writes it, and a
-  level module steps it from 0 to 4. So Aim goes by the button alone, and if the game closes
-  the scope while Aim is held (a weapon change, say), letting go opens it again.
+- Aim reads the scope's state from the game (`game_mode::scope_of`, below). When its button
+  goes down, Aim presses X if the scope is off. When the button comes up, Aim presses X if the
+  scope is on, up to three times. A press is two game frames of X, with two frames between
+  presses and 12 frames between the tries for one goal.
+- When the game closes the scope while Aim is held (the pilot is hit or falls), Aim presses X
+  again every 12 frames, up to 20 times, until the scope is on again. So the scope comes back
+  once the pilot can aim again. A press of the game's X by the player (the scope action on a
+  button, the mouse's right button) or a change of weapon (the game's A) stops this.
+- Before #178, Aim went by the button alone. If the game closed the scope while the button
+  was held, the press on release opened it again, and it stayed on with no button held.
+- Outside the scheme (the pause screen, a cutscene, a vehicle), Aim keeps the button's state.
+  A button let go there closes the scope when the pilot is back on foot.
+- The mouse's right button gives the game X while it is held (`onfoot_modern.cpp`,
+  `free_aim.cpp`): one click is one toggle, as the game's X is. A toggle has no state of its
+  own to lose, so it needs no check: after a hit, the next click opens the scope.
 - Nothing here writes to the game. The mapping and Aim's presses change only the pad on its
   way to the game, so the input log records them: replays are exact, and netplay, which
-  exchanges pads, needs nothing. None of the settings is `AffectsGuest` for that reason.
+  exchanges pads, needs nothing. None of the settings is `AffectsGuest` for that reason. Aim
+  reads guest memory only on the side that owns the controller, and the pad it makes is the
+  one both sides get.
 - With Original and every action at Layout, nothing is in force and the pad is as before.
+
+### The scope's state (#178)
+
+The pilot's word at +0x3A0 holds its view. Its byte at +0x3A2 is 1 while the scope is on and 0
+otherwise. Found in a story playthrough with the sniper rifle, with the pilot's first 0x800
+bytes logged each frame (`SFASSAULT_FRAMELOG_PEEK=*802A2B60:800`):
+
+| Word at +0x3A0 | When |
+|---|---|
+| `02020000` | a new pilot (the start of a mission, after a life is lost) |
+| `00020100` | the scope is on: one frame after a press of X opened it |
+| `02000000` | the scope is off: one frame after a press of X closed it |
+| `03000000` | the game closed the scope by itself (the pilot was knocked off a ledge) |
+
+The frame dumps showed the scope's view with `00020100` and the normal view with `02000000`.
+The camera's controller changed at the same frames (`SFASSAULT_FREECAM_LOG`): `80041E90` with
+the scope, `80041250` without. The pilot's byte at +0x1FA, which the game's first-person view
+reads, is not a scope flag: the pilot's set-up writes it, and a level module steps it from 0
+to 4.
 
 ### Tests
 
@@ -227,7 +258,32 @@ A scripted press shorter than one frontend update (one or two submitted frames l
 versus run) can come and go between the pad's reads, so a filter that reads `Raw` may miss
 it; a held button does not.
 
-Not tested: a weapon with a scope (none in the versus route), and a real controller.
+Not tested: a real controller.
+
+#### The scope with Aim (#178)
+
+Cody's story playthrough of 2026-12-18, Modern on foot, has the stuck scope: he aimed with the
+sniper rifle, Fox was knocked off a ledge (the game closed the scope), the mission restarted,
+and later the press on release of LT opened the scope with no button held. The tests replay
+that recording cut at a frame, with `--set=controls.onfoot.buttons=modern`, `GCN_INPUT`'s
+`Glt` holding LT, `GCN_EXIT_AT_FRAME` to stop, and the word at pilot +0x3A0 logged each frame
+(`SFASSAULT_FRAMELOG_PEEK=*802A2B60:3A4`). The input log of each run shows Aim's presses.
+
+- The stuck case. The recording cut at frame 85445, where Fox has the sniper rifle again; LT
+  held from frame 83300 (before the fall) to 85450. Before the fix, letting go pressed X and
+  the scope opened and stayed on to the end of the run (frame 85700), with the scope's view
+  in the frame dumps. With the fix, letting go pressed nothing and the scope stayed off.
+- The fall. The recording cut at 83140, LT held 83160 to 83260: the press opened the scope,
+  the fall closed it, and Aim tried again every 12 frames while LT was held. The game took no
+  X during the fall. After the restart (with the blaster), LT down pressed X once and letting
+  go pressed nothing.
+- No hit. The recording cut at 77200, with the sniper rifle: LT held for 40 frames opened the
+  scope when it went down and closed it when it came up, and a tap of 4 frames opened and
+  closed it. An earlier hold, where the game did not take X, pressed X once and nothing on
+  release.
+
+Not tested: a hit that closes the scope and keeps the weapon (Aim then opens it again), and the
+mouse's right button (its code is unchanged).
 
 ## Buttons in the Landmaster (#141)
 

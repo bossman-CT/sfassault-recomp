@@ -31,6 +31,7 @@ constexpr uint32_t kPlayers = 0x802A2B60, kPlayerStride = 0x48, kPlayerRide = 0x
 constexpr uint32_t kPaused = 0x80386B04, kRunning = 0x8038593C;
 constexpr uint32_t kPilotUpdate = 0x8007871C, kWingArwingUpdate = 0x80055A4C;
 constexpr uint32_t kObjKind = 0x04, kObjUpdate = 0x20, kPilotVehicle = 0x100, kPilotControls = 0x134;
+constexpr uint32_t kPilotView = 0x3A0;
 constexpr uint8_t kKindArwing = 6, kKindLandmaster = 7;
 
 bool is_object(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u && (a & 3) == 0; }
@@ -77,6 +78,18 @@ Controls controls_of(int player) {
 bool vehicle_in_reach(int player) {
     if (of_player(player) != Mode::OnFoot) return false;
     return (peek(kPlayers + kPlayerStride * player + kPlayerRide) >> 24) != 0;
+}
+
+// The pilot's word at +0x3A0 holds its view: the byte at +0x3A2 is 1 while the scope is on and 0
+// otherwise. Found in Cody's playthrough of 2026-12-18 (issue #178), with the sniper rifle on
+// foot: each press of X changed the word one frame later, to 00020100 with the scope's view on
+// the screen and to 02000000 with the normal view, and the camera's controller changed with it
+// (80041E90 with the scope, 80041250 without). When the game closed the scope by itself, with
+// no press, the word went to 03000000. A new pilot starts at 02020000.
+Scope scope_of(int player) {
+    if (of_player(player) != Mode::OnFoot) return Scope::Unknown;
+    const uint32_t pilot = peek(kPlayers + kPlayerStride * player);
+    return (peek(pilot + kPilotView) >> 8 & 0xFF) == 1 ? Scope::On : Scope::Off;
 }
 
 const char* name(Controls c) {
