@@ -319,6 +319,36 @@ and "get out" showed. A second X got out. With Original nothing showed, and X di
 in (it is the barrier there). Not tested: an Arwing in versus (the same byte is expected to
 cover it), a real controller's names.
 
+## Modern for new players (#173)
+
+Players did not know that the port has a Modern scheme, so a new player now starts with it
+(`src/modern_default.cpp`):
+
+- **Who is new.** A first start: no settings file when the settings are read
+  (`settings::on_first_start` in gcn-recomp), and no memory card (`saves\memcard_a.raw`) either.
+  A v0.2.0 player who never opened the menu has no `settings.txt` but has a card, and keeps
+  the game's controls. A `--replay` run is never a first start.
+- **What they get.** Aiming Modern, Camera Free, Aim Free, both button layouts Modern, and
+  `controls.onfoot.flip_y` and `controls.landmaster.flip_y` on (up looks up, with the game's
+  Invert Y Axis at its default YES). These are the values the user plays with. They go into
+  the new `settings.txt`, so the next start reads them from there.
+- **The defaults stay Original.** A `settings.txt` without control lines keeps its meaning.
+  A replay starts every AffectsGuest setting (Camera, Aim) at its default and takes the
+  recording's values, and a recording from before #173 has them all at frame 0. The other
+  settings change only the pad, which the input log records. So old recordings replay as
+  before. Netplay is as before: the host's AffectsGuest values, and no free camera.
+- **The hint.** `controls.modern_hint` (not in the menu) is `pending` after a first start.
+  The first time a player is on foot or in the Landmaster, the hint line shows "Controls:
+  Modern" and where Original is, for 10 seconds, and the value becomes `shown`. With a
+  controller setting other than Dual Stick it says that Modern needs Dual Stick. A fresh
+  memory card's profiles and Guest are Single Stick, so a new player sees that one first.
+  If the player already chose Original, nothing shows.
+- **Controls > Presets.** Modern and Original set all of the values above together, and put
+  every moved action back on its layout's button.
+
+`tools\netplay.ps1` now gives each side an empty settings file, not a missing one, so its
+runs are no first start.
+
 ## Testing without the story
 
 Every recording so far is mission 1, which is all Arwing. Versus starts on foot: two
