@@ -3,6 +3,7 @@
 What the port does to the game's sound between the voices and the speakers, what this game
 asks of the DSP, and how the changes for issue #47 were measured. Names, numbers and
 descriptions only: no game code, no disassembly, no audio. Captures stay outside the repo.
+Issue #172 added the loudness measurements, the compressor and the sound groups (below).
 
 ## What the game asks for
 
@@ -97,6 +98,126 @@ pull request for the run).
 
 Cost, on this PC: the output step takes 82 ms of CPU per minute of audio (0.14% of a core),
 and Enhanced 31 ms per minute per voice it resamples.
+
+## Loudness (issue #172)
+
+Players said that the start of the game is very loud. These measurements use the 32 kHz mix
+as the DMA plays it (`GCN_AIDWAV`), over the `fortuna` route (boot, title, briefing, mission
+1), and the levels script in the hand-over notes. LUFS is the BS.1770 integrated loudness;
+"short-term max" is the loudest 3 s.
+
+### The compressor that the port did not apply
+
+The game turns on the AX library's compressor (`AXSetCompressor`). The library then sends
+AX command 0x12 in every frame, with a threshold of 32768, a release of 10 frames and the
+library's gain table. On the console, a frame whose main mix goes over full scale is faded
+down to -4.1 dB and then faded back up over 10 frames. The fork's AX HLE skipped the
+command, so the port played those stretches up to 4 dB louder than the console, and
+clipped them. Over `fortuna` the compressor acts on 27,106 frames (135 s of 850 s), most
+of them in the briefing and in the mission.
+
+The fork now applies it, with the table from guest memory, as the console's ucode and
+Dolphin's AX HLE do. This changes Original toward the console. Over the first 850 s of
+`fortuna`:
+
+| | Before | After |
+| --- | --- | --- |
+| Clipped samples (at full scale) | 817,249 | 70,150 |
+| Integrated loudness | -8.5 LUFS | -10.5 LUFS |
+| Short-term max | -2.9 LUFS | -5.7 LUFS |
+| True peak (4x oversampled) | +0.73 dBTP | +0.43 dBTP |
+| 4x-oversampled samples over full scale | 1,502,525 | 119,847 |
+
+By part of the route (route time; the route skips the opening movie with Start at about
+17 s). Each cell is integrated loudness, short-term max and clipped samples:
+
+| Part | Before | After |
+| --- | --- | --- |
+| Boot, logos, start of the movie (0-17 s) | -11.3 LUFS, -12.2, 86 | the same |
+| Title and menus (17-105 s) | -10.9 LUFS, -7.2, 3,186 | -11.6 LUFS, -9.0, 35 |
+| Briefing (105-190 s) | -5.6 LUFS, -2.9, 265,126 | -8.3 LUFS, -5.8, 28,604 |
+| Start of mission 1 (190-330 s) | -6.8 LUFS, -2.9, 260,841 | -9.0 LUFS, -5.7, 25,179 |
+
+Up to the compressor's first action (37.12 s into the route) the new build's mix is byte
+for byte the old one's.
+
+The clipping that is left is the console's too: the compressor needs one frame to react,
+and a mix more than 4.1 dB over full scale still clips after it.
+
+### The loud start is the game's own mix
+
+With no buttons pressed, the game plays its opening movie after the logos. Its sound is a
+44.1 kHz PCM16 stream mixed at full scale: about -10.4 dB RMS, with peaks at 0 dBFS, while
+the title music is at about -15 to -17 dB RMS. Dolphin (HLE, Null video, no audio output,
+its own audio dump) plays the same movie at the same level: over the 38 s of the movie the
+two correlate at 0.989, and their RMS is the same to 0.01 dB in every 5 s window. So that
+loud start is the game's own mix, not a port fault. Dolphin was compared only over the
+boot and the movie, because it cannot replay the port's routes.
+
+The 32-to-48 kHz step after the mix can add a small inter-sample overshoot (the true peak
+above) and clamp it. This is less than 0.5 dB, at the places that clip anyway.
+
+### Voices
+
+- Speech is 4-bit DSP ADPCM at 16 kHz (pitch ratio 0.5 at the mixer's 32 kHz), so it holds
+  nothing above 8 kHz. This is how it is stored on the disc. Enhanced (above) gives the best
+  that the port can do with it.
+- Each line is mixed twice. It goes to the main mix and to the AuxA bus, whose level moves
+  the portraits' mouths ([lip-sync.md](lip-sync.md)). The game's AuxA callback leaves the
+  bus unchanged, so the AX mixes the same speech back in 10 ms later: the speech's
+  autocorrelation has a peak of 0.43 at 10.0 ms, a copy at about -4 dB. That is a comb
+  filter, heard as a hollow, "compressed" voice. The delay comes from the guest's own aux
+  buffers, so the console very likely does the same; this was not compared on hardware or
+  in Dolphin. An option to take the copy out is left to #47.
+
+## Sound groups: Music, Effects and Voices (issue #172)
+
+Audio > Volume has Music, Effects and Voices sliders under Master volume. The fork scales
+each group in what the device plays only (see `gcn-recomp` `docs/diagnostics.md`, "Sound
+groups"); `src/sound_groups.cpp` says which voice is in which group. A census of every sound
+over `fortuna` (`GCN_AXVOICES`) shows that the sound library marks the kinds itself:
+
+| Group | Voices | How they are told apart |
+| --- | --- | --- |
+| Voices | 62 lines over the route, 16 kHz ADPCM, played one after another | the only voices with AuxA bits in their mixer control |
+| Music | the `/bgm` streams, two looping voices per track (one left, one right); the movies' 44.1 kHz PCM16 stream | looping, hard left or hard right, no aux sends |
+| Effects | everything else, about 2,600 sounds | both sides, most with an AuxB send (the reverb) |
+
+What each aux bus adds back into the main mix follows the groups that send to it: AuxA
+carries only speech, AuxB only effects. Checks over `fortuna`:
+
+- At 100% each, the mix is byte for byte the mix without the groups: nothing of them runs.
+  `tools\regress.ps1` reports the routes the same.
+- With one group at 0%, what it takes away, as RMS over each part (dBFS):
+
+  | Part | Whole mix | Music 0% takes | Effects 0% takes | Voices 0% takes |
+  | --- | --- | --- | --- | --- |
+  | Boot and movie (0-17 s) | -20.6 | -20.6 (all of it) | nothing | nothing |
+  | Title and menus (17-105 s) | -15.4 | -18.8 | -28.9 | -18.4 |
+  | Briefing (105-190 s) | -10.1 | -18.4 | -11.7 | -18.1 |
+  | Start of mission 1 (190-330 s) | -10.4 | -13.9 | -13.9 | -20.5 |
+
+- The three parts taken away add up to the whole mix: what is left is at -62 dBFS RMS
+  where the mix does not clip (rounding), and at -46 dBFS over the whole route (the
+  console's clipping, which is not linear). So every sound is in exactly one group.
+
+## Even out loudness (issue #172)
+
+Audio > Volume > Even out loudness, off by default, is a slow compressor (threshold -24 dBFS,
+3:1, 20 ms down and 500 ms up, then +4 dB) and a limiter at -1 dBFS, after the whole mix and
+before Master volume. It adds no delay. Measured at the device, in real time, over the first
+330 s of `fortuna`:
+
+| Part | Off: LUFS, loudest 3 s, peak | On: LUFS, loudest 3 s, peak |
+| --- | --- | --- |
+| Boot and movie (0-17 s) | -11.3, -12.2, 0.0 dBFS | -16.5, -17.5, -1.0 dBFS |
+| Title and menus (17-105 s) | -11.6, -9.0, 0.0 dBFS | -16.5, -14.6, -2.2 dBFS |
+| Briefing (105-190 s) | -8.3, -5.8, 0.0 dBFS | -15.1, -14.1, -1.9 dBFS |
+| Start of mission 1 (190-330 s) | -9.0, -5.7, 0.0 dBFS | -15.6, -14.3, -4.0 dBFS |
+| Clipped samples (330 s) | 53,904 | 0 |
+
+The parts are 3.3 LU apart without it and 1.4 LU apart with it. It plays about 6 dB
+quieter overall: turn Master volume or the system's volume up to match.
 
 ## Listening test
 
