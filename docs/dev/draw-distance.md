@@ -317,6 +317,27 @@ before and after: the cost was the scenery, and the scenery is still cut. In the
 (frames 81,200-81,290) the scenery factor still falls from 8 to 1 while the smoothed frame
 time is 9.6-10.7 ms, and the ships' factor dips only to 7.7 at its end.
 
+### Mission 4
+
+Mission 4 (issue #175), from the user's recording, 4:3. At 2x and 8x the far cliffs, towers
+and base showed dark, with hard edges, where Original shows grey haze. The haze is not GX fog:
+it is hundreds of grey billboards near the camera, drawn late in the game's sorted list. The
+second pass linked its models after them, so the models covered the haze. Now each added model
+goes where the game would put it (`docs/dev/second-pass.md`, "Why the place matters").
+
+Results, frame dumps against Original (`SFASSAULT_DRAW_DISTANCE_FROM=100000`):
+
+- Frame 127603 at 8x: pixels that differ by more than 24 levels went from 34.81% to 0.17%. The
+  mean difference went from 31.16 to 0.32 levels. Dark pixels (below 60) went from 340,671 to
+  2,982 (Original: 2,985).
+- Frames 127601-127611 at 8x: 0.16-0.28% differ by more than 24 levels after the fix.
+- Frames 115561 and 116129: the haze now covers the far cliffs as in Original. 8x adds far snow
+  particles and more of the far tower, inside the haze.
+- Draw distance 1: frames 127601-127603 are byte for byte the frames from before the fix.
+- State hash every 600 frames to frame 193,200: the same at 1x, 2x and 8x at all 322 lines.
+- Pass cost over the mission, unpaced: the queue walk 0.06 ms a frame at 2x and 0.34 ms at 8x.
+  The whole pass is 0.81 ms and 2.37 ms. No pass was undone, no splice missed, none refused.
+
 ## Testing
 
 - `tools/regress.ps1` (held at Original with `SFASSAULT_DRAW_DISTANCE=1` unless you set it) matches the baselines recorded before the setting

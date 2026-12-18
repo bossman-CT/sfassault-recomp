@@ -43,26 +43,47 @@ draws themselves.
    callbacks draw only what the game's own pass didn't.
 3. **The queues.** The nodes the pass hangs in the game's four queues lie in its room, but the
    links to them would lie in the game's memory (the link word of a queue's last node, a
-   queue's head). So when the pass is done, the nodes it added to each queue are kept as a
-   segment (from the first to the last, and the node they hang from: the queue's tail before
-   the pass, or its head if it was empty), and the journal puts the queues back. When the walk
-   of the queues begins (8017522C), every segment is spliced in where the pass put it, between
-   its anchor and whatever the game has hung from the anchor since; when the walk is done
-   (80175260), the links are put back.
-4. **The sort lists.** Most models add an entry to one of two sort lists (0x802FBA80,
-   0x802FBAC0), which `fn_80176C74` sorts and links into the queues; the game resets the lists
-   (`fn_80176690`) and flushes them many times a frame, between its layers. In the pass the
-   flush links nothing (hooked on entry at 80176C74) and a reset (80176690) first keeps the
-   entries: the pass's entries are all kept aside, and when the game's own `fn_80176C74` next
-   returns (80176D4C) they are linked by running it again on them alone, uncounted, under a
-   journal. Their packets lie in the pass's room; the links into the queues become segments,
-   as above, and the journal puts the rest back.
+   queue's head). So after each object's callback, the nodes it added to each queue are kept
+   as a segment (from the first to the last, and the node they hang from: its anchor), and
+   at the pass's end the journal puts the queues back. The anchor is where that queue ended
+   when the game's own pass had run the same callback (noted at 8003CA64 for each marked
+   object), or its head if it was empty then: the walk comes to the object's nodes where it
+   would have come to the game's. When the walk of the queues begins (8017522C), every
+   segment is spliced in at its anchor, before whatever the game has hung from the anchor
+   since; when the walk is done (80175260), the links are put back. Segments with the same
+   anchor are one run, in the order they were made.
+4. **The sort lists.** Most models add an entry (a sort key and a packet of queue nodes) to
+   one of two sort lists (0x802FBA80, 0x802FBAC0). `fn_80176C74` sorts list 0 by key, smallest
+   first, and list 1, largest first, and appends their packets in that order to queue 1. The
+   game resets the lists (`fn_80176690`) and flushes them many times a frame, between its
+   layers. In the pass the flush links nothing (hooked on entry at 80176C74) and a reset
+   (80176690) first keeps the entries: the pass's entries are all kept aside, each with the
+   game's flush that would have linked it (the next one after its object's callback in the
+   game's own pass). When the game's own `fn_80176C74` next returns (80176D4C), they are
+   linked by running it again on them alone, uncounted, under a journal. Their packets lie
+   in the pass's room. Each packet then hangs where the game would have sorted it in its own
+   flush: after the last of that flush's packets of the same list it does not come before
+   (the game's flushes are recorded at 80176C74 and 80176D4C: where queue 1 ended before and
+   after, and the lists as sorted). The links become segments, as above, and the journal
+   puts the rest back.
 5. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
    Nodes in the pass's room run in an uncounted region, with the pass's undone writes (lists
    and vertex data kept with the model, but not the game's bookkeeping of the buffer) swapped in
    and then out again, and their GX commands diverted (patches at 80175238, 8017524C, 80175250,
    80175260). When the game starts a half afresh (`fn_801752CC`, 80175304), its segments, kept
    writes and room are dropped.
+
+Why the place matters (issue #175). In mission 4 (Fichina) one flush links the far scenery
+and, after it, hundreds of haze billboards near the camera: grey-blue, nearly transparent, and
+they write no depth. So the game's far scenery is hazed grey. The game's fog (GX fog, colour
+0x00070F, nearly black) is not what makes the haze; it only darkens far models. The pass's
+packets used to be linked where queue 1 ended at the next flush, after the haze, and its own
+nodes where the queues ended after the callback list. So the scenery the pass added was drawn
+over the haze: dark, hard-edged cliffs, towers and the base, and black sky where the game shows
+only grey, coming and going as the camera turned. Its fog was the game's: the pass sets the
+same GX fog as the game's own pass (type 4, start 53.9, end 161.6 at frame 127603), and the
+GPU drew 216 of the 217 added draws with it. Hung where the game would have put them, the
+added models are drawn before the haze, and the haze covers them as it covers the game's own.
 
 So nothing the pass leaves is in the game's memory at a frame's end: a replay with the extra
 drawing has the same guest state as one without it (#115). Before, the game's lists and nodes

@@ -169,13 +169,14 @@ uint32_t queue_top_address() { return kQueueTable + (mem_r32(kHalfIndex) & 1) * 
 // and doesn't count their back-edges (recomp/patches.txt), as the console never took them.
 //
 // They are not left in the game's queues, though: that would put a link to them in the
-// game's memory, and the game's later nodes would hang from them. When a pass (or the second
-// flush, below) is done, the nodes it added to each queue are kept as a segment: a run from
-// first to last, hanging from the queue's tail as it was before (its anchor), or from its head
-// if the queue was empty. Its journal then puts the queues back. When the walk begins, each
-// segment is spliced in where the pass put it, between its anchor and whatever the game has
-// hung from the anchor since; when the walk is done, the links are put back. Between the two
-// the guest runs only the walk, on its own thread.
+// game's memory, and the game's later nodes would hang from them. After each object's
+// callback in a pass (and after the second flush, below), the nodes it added to each queue are
+// kept as a segment: a run from first to last, hanging from a node of the game's (its anchor)
+// or from the queue's head. The anchor is where the game would have put the run (issue #175,
+// FlushRecord below). The journal then puts the queues back. When the walk begins, each
+// segment is spliced in at its anchor, before whatever the game has hung from the anchor
+// since; when the walk is done, the links are put back. Between the two the guest runs only
+// the walk, on its own thread.
 struct Segment {
     uint32_t queues;  // the queues' address (the queue table's +32)
     uint32_t anchor;  // the node it hangs from; 0 for the queue's head
@@ -201,44 +202,42 @@ struct Queues {
     }
 };
 
-// After a pass or the second flush, before its journal puts the queues back: the segments it
-// added (above), for `half`. False, keeping none, if a queue's new nodes are not a run in the
-// pass's room hanging from where the queue ended.
-bool take_segments(const Queues& before, int half) {
+// A segment kept for `half`. One that hangs from the same anchor as a segment kept before
+// goes after it, as one run: so runs added at one place keep the order they were added in.
+void add_segment(const Segment& s, int half) {
+    for (Segment& prev : s_segs[half])
+        if (prev.q == s.q && prev.queues == s.queues && prev.anchor == s.anchor) {
+            mem_w32(prev.last + 4, s.first);
+            prev.last = s.last;
+            s_segments++;
+            return;
+        }
+    s_segs[half].push_back(s);
+    s_segments++;
+}
+
+// After an object's callback in a pass, before the journal puts the queues back: the runs of
+// nodes it added to each queue, into `out`. False if a queue's new nodes are not a run in the
+// pass's room hanging from where the queue ended. Each run hangs from `hang_at`: where the
+// queue ended when the game's own pass had run the same callback (issue #175), so the walk
+// comes to the object's nodes where it would to the game's.
+bool take_segments(const Queues& before, const Queues& hang_at, std::vector<Segment>* out) {
     if (!in_ram(before.at)) return true;
     if (mem_r32(kQueueTable + 32) != before.at) return false;
-    Segment add[4];
-    int n = 0;
     for (int q = 0; q < 4; q++) {
         const uint32_t head = mem_r32(before.at + q * 8), tail = mem_r32(before.at + q * 8 + 4);
         if (head == before.head[q] && tail == before.tail[q]) continue;
         Segment s{before.at, before.head[q] ? before.tail[q] : 0u, 0u, tail, q};
-        if (s.anchor && !in_ram(s.anchor)) return false;
+        if (s.anchor && !valid(s.anchor)) return false;
         s.first = s.anchor ? mem_r32(s.anchor + 4) : head;
         uint32_t node = s.first;
         for (int steps = 0;; node = mem_r32(node + 4)) {
             if (!in_arena(node) || ++steps > 1 << 20) return false;
             if (node == s.last) break;
         }
-        add[n++] = s;
-    }
-    for (int i = 0; i < n; i++) {
-        const Segment& s = add[i];
-        // Hanging from the same anchor as the queue's last segment: the game added nothing to
-        // the queue between them, so the two are one run.
-        Segment* prev = nullptr;
-        for (size_t k = s_segs[half].size(); k-- > 0;)
-            if (s_segs[half][k].q == s.q && s_segs[half][k].queues == s.queues) {
-                prev = &s_segs[half][k];
-                break;
-            }
-        if (prev && prev->anchor == s.anchor) {
-            mem_w32(prev->last + 4, s.first);
-            prev->last = s.last;
-        } else {
-            s_segs[half].push_back(s);
-        }
-        s_segments++;
+        if (hang_at.at == before.at) s.anchor = hang_at.head[q] ? hang_at.tail[q] : 0u;
+        if (s.anchor && !in_ram(s.anchor)) return false;
+        out->push_back(s);
     }
     return true;
 }
@@ -249,15 +248,17 @@ bool take_segments(const Queues& before, int half) {
 // the queues at the end of the frame's drawing, one back-edge per entry. The second pass's
 // entries are kept aside (its journal puts the lists back), and once the game's own
 // fn_80176C74 is done they are linked by running it again on them alone, uncounted, under
-// a journal that keeps only the links: the queues' heads and the link word of each queue's
-// last packet. Their nodes lie in the spans above, so the walk doesn't count them either.
+// a journal. Their packets hang where the game would have sorted them (FlushRecord, below),
+// as segments. Their nodes lie in the spans above, so the walk doesn't count them either.
 constexpr uint32_t kSortList[2] = {0x802FBA80u, 0x802FBAC0u};
 constexpr int32_t kSortListRoom[2] = {-26336, -26332};  // sda offsets
 constexpr uint32_t kFlush = 0x80176C74u;
 struct Entry {
     uint32_t key, packet;
+    int flush;  // the game's flush the entry belongs to (FlushRecord), -1 if not known
 };
 Entry s_extra[2][4096];
+int s_entry_flush = -1;  // the flush the entries of the callback running in the pass belong to
 int s_extra_count[2];
 uint32_t s_extra_frame = ~0u;  // the guest frame they were drawn in
 // How many entries of each list were there before the pass's own: the game's.
@@ -268,9 +269,72 @@ void collect_entries() {
         const uint32_t base = mem_r32(kSortList[l] + 28);
         const uint32_t count = mem_r32(kSortList[l]);
         for (uint32_t i = s_listed[l]; i < count && s_extra_count[l] < 4096; i++)
-            s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4)};
+            s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4), s_entry_flush};
         if (count > s_listed[l]) s_listed[l] = count;
     }
+}
+
+// Where the game puts what the second pass draws (issue #175). The game walks queue 1 in the
+// order the sort lists were flushed: each flush links list 0 (sorted by key, smallest first)
+// and then list 1 (largest first) after whatever the queue held. In mission 4 one flush links
+// the far scenery and, after it, hundreds of haze billboards near the camera (blended, writing
+// no depth), so the scenery is hazed. The pass's packets used to go after all of that, at the
+// next flush, and were drawn over the haze: dark and clear where the game shows grey haze. So
+// each flush of the game's own is recorded (where queue 1 ended before it and after it, and
+// its lists as sorted), each marked object notes where the queues ended after its callback in
+// the game's own pass and which flush came next, and the pass's nodes and packets hang there:
+// its own nodes where the game's would have gone, its packets among the flush's packets by
+// key, as the game would have sorted them.
+struct FlushRecord {
+    uint32_t queues;  // the queues' address (the queue table's +32)
+    uint32_t start;   // queue 1's tail before the flush (0: it was empty)
+    uint32_t end;     // and after it
+    uint32_t before_list1 = ~0u;  // the node list 1's packets hang from, once found
+    std::vector<Entry> list[2];   // the game's entries as sorted and linked
+};
+std::vector<FlushRecord> s_flushes;  // the first s_flush_count are this frame's
+size_t s_flush_count;
+uint32_t s_flushes_frame = ~0u;
+uint32_t s_flush_start;
+constexpr int kSortedQueue = 1;  // fn_80176C74 links every packet into queue 1
+uint32_t queue1_tail(uint32_t queues) { return in_ram(queues) ? mem_r32(queues + kSortedQueue * 8 + 4) : 0u; }
+
+// Where an object marked in the game's own pass would have had its nodes and packets.
+struct Placed {
+    bool set;
+    Queues at;   // where the queues ended after its callback
+    int flush;   // the game's flush that came next (an index into s_flushes)
+};
+Placed s_placed[4096];  // by the index of its object in s_far
+
+// The node a packet of list `l` with this key hangs from, as the game would have sorted it into
+// flush `f`: after the last of the game's packets it does not come before (equal keys after
+// the game's), or, coming before them all, where the list's packets begin. ~0u if not known.
+uint32_t sorted_anchor(int f, int l, uint32_t key_bits) {
+    FlushRecord& r = s_flushes[f];
+    float key;
+    memcpy(&key, &key_bits, 4);
+    const std::vector<Entry>& g = r.list[l];
+    size_t j = 0;
+    for (; j < g.size(); j++) {
+        float gk;
+        memcpy(&gk, &g[j].key, 4);
+        if (l == 0 ? key < gk : key > gk) break;
+    }
+    if (j > 0) return g[j - 1].packet + 4;  // the packet's own node, last of its run
+    if (l == 0) return r.start;
+    if (g.empty()) return r.end;
+    if (r.before_list1 == ~0u) {  // the node before list 1's first packet: walk from the flush's start
+        const uint32_t first = mem_r32(g[0].packet);
+        uint32_t prev = r.start, node = r.start ? mem_r32(r.start + 4) : mem_r32(r.queues + kSortedQueue * 8);
+        for (int steps = 0; node != first; steps++) {
+            if (!in_ram(node) || steps > 1 << 16) return ~0u;
+            prev = node;
+            node = mem_r32(node + 4);
+        }
+        r.before_list1 = prev;
+    }
+    return r.before_list1;
 }
 
 // What a second pass leaves for its display lists outside the room it drew into: lists kept
@@ -511,7 +575,19 @@ extern "C" uint32_t sfassault_draw_callback(uint32_t object) {
     s_object = object;
     return outer;
 }
-extern "C" void sfassault_draw_callback_done(uint32_t outer) { s_object = outer; }
+extern "C" void sfassault_draw_callback_done(uint32_t outer) {
+    if (!s_pass2)  // a marked object: where the queues end after its callback, and the next flush
+        for (int i = s_far_count; i-- > 0 && s_far[i].depth >= s_depth;)
+            if (s_far[i].depth == s_depth && s_far[i].object == s_object) {
+                if (!s_placed[i].set) {
+                    s_placed[i].set = true;
+                    s_placed[i].at.take();
+                    s_placed[i].flush = s_flushes_frame == s_trace_frame ? (int)s_flush_count : 0;
+                }
+                break;
+            }
+    s_object = outer;
+}
 
 namespace {
 // The room left between the next display list and the lowest queue node (the pass's own, while
@@ -569,7 +645,8 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
     const int extra_before[2] = {s_extra_count[0], s_extra_count[1]};
     const double room_size = (double)s_arena_size;
-    bool undo = false, too_much = false;
+    bool undo = false, too_much = false, bad_run = false;
+    std::vector<Segment> segs;  // the pass's runs of nodes, kept if it is not undone
     const uint32_t fill = g_gp_len;
     const uint32_t wptr_before = pi_fifo_wptr();
     {
@@ -593,6 +670,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         p->r[3] = object;
         p->ctr = callback;
         p->lr = 0x8003CA68u;
+        Queues before_callback;
+        before_callback.take();
+        const bool placed = s_placed[i].set && s_placed[i].at.at == before.at;
+        s_entry_flush = placed ? s_placed[i].flush : -1;
         const uint32_t outer = sfassault_draw_callback(object);
         if (s_trace.on()) {
             fprintf(s_trace.f, "P %08X %08X cur %08X top %08X%c", object, callback, mem_r32(state + 8),
@@ -602,6 +683,11 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         call_indirect(p, callback);
         sfassault_draw_callback_done(outer);
         s_regions++;
+        collect_entries();
+        if (!take_segments(before_callback, placed ? s_placed[i].at : before, &segs)) {
+            undo = bad_run = true;
+            break;
+        }
         const int64_t left = free_room();
         if (left < 0 || (double)left < room_size * kHardFree) {
             undo = too_much = true;
@@ -610,6 +696,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         }
     }
     s_pass2 = false;
+    s_entry_flush = -1;
     if (callbacks_t0) second_pass::time_add(second_pass::kTimeCallbacks, second_pass::now_ns() - callbacks_t0);
     if (s_trace.on()) fprintf(s_trace.f, "G %u %u %08X %08X %d%c", fill, g_gp_len, wptr_before, pi_fifo_wptr(), diverted ? 1 : 0, '\n');
     if (diverted) gp_divert_end();
@@ -617,8 +704,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     collect_entries();  // the rest of the pass's entries, for the second flush
     const uint32_t cur_after = mem_r32(state + 8), top_after = mem_r32(top_at);
     if (!undo && (!in_arena(cur_after) || !in_arena(top_after) || cur_after > top_after)) undo = true;
-    if (!undo && !take_segments(before, half)) {
-        undo = true;
+    if (bad_run) {
         if (s_bad_segments++ < 4)
             fprintf(stderr, "[second pass] frame %u: a pass's queue nodes are not a run in its room; it is undone\n", s_trace_frame);
     }
@@ -638,6 +724,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         if (s_trace.on()) fprintf(s_trace.f, "U %d%c", too_much ? 1 : 0, '\n');
         return;
     }
+    for (const Segment& sg : segs) add_segment(sg, half);
     s_arena_cur[half] = cur_after;
     s_arena_top[half] = top_after;
     clock_uncounted_end();
@@ -711,7 +798,10 @@ extern "C" void sfassault_walk_leave() {
 // links nothing; its entries are kept aside like the rest, for the second flush. A reset in the
 // pass keeps its entries first.
 extern "C" int sfassault_flush_enter() {
-    if (!s_pass2) return 0;
+    if (!s_pass2) {
+        if (!s_flush2) s_flush_start = queue1_tail(mem_r32(kQueueTable + 32));
+        return 0;
+    }
     collect_entries();
     return 1;
 }
@@ -728,7 +818,26 @@ extern "C" void sfassault_flush_done(CPU* c) {
     if (s_trace.on())
         fprintf(s_trace.f, "C %d %d %d %u %u\n", s_pass2 ? 1 : 0, s_flush2 ? 1 : 0, s_extra_count[0] + s_extra_count[1],
                 mem_r32(kSortList[0]), mem_r32(kSortList[1]));
-    if (s_flush2 || s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
+    if (s_flush2) return;
+    {  // the game's own flush, for placing the pass's packets among its own
+        if (s_flushes_frame != s_trace_frame) {
+            s_flushes_frame = s_trace_frame;
+            s_flush_count = 0;
+        }
+        if (s_flush_count == s_flushes.size()) s_flushes.emplace_back();
+        FlushRecord& r = s_flushes[s_flush_count++];
+        r.queues = mem_r32(kQueueTable + 32);
+        r.start = s_flush_start;
+        r.end = queue1_tail(r.queues);
+        r.before_list1 = ~0u;
+        for (int l = 0; l < 2; l++) {
+            r.list[l].clear();
+            const uint32_t base = mem_r32(kSortList[l] + 28), count = mem_r32(kSortList[l]);
+            if (in_ram(base) && count < 0x10000)
+                for (uint32_t i = 0; i < count; i++) r.list[l].push_back({mem_r32(base + i * 8), mem_r32(base + i * 8 + 4), 0});
+        }
+    }
+    if (s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
     second_pass::Timed timed_flush(second_pass::kTimeFlush2);
     const int half = mem_r32(kHalfIndex) & 1;
     Queues before;
@@ -758,7 +867,40 @@ extern "C" void sfassault_flush_done(CPU* c) {
     if (s_trace.on()) fprintf(s_trace.f, "L %u %u%c", fill, g_gp_len, '\n');
     if (diverted) gp_divert_end();
     else if (g_gp_len != fill) pipe_restore(fill);
-    if (!take_segments(before, half) && s_bad_segments++ < 4)
+    // The packets, as sorted and linked: each run that sorts to the same place among the game's
+    // packets is a segment hung there (FlushRecord, above).
+    std::vector<Segment> segs;
+    bool ok = in_ram(before.at) && mem_r32(kQueueTable + 32) == before.at;
+    const uint32_t fallback = before.head[kSortedQueue] ? before.tail[kSortedQueue] : 0u;  // where the flush linked them
+    for (int l = 0; l < 2 && ok; l++) {
+        const uint32_t base = mem_r32(kSortList[l] + 28), count = mem_r32(kSortList[l]);
+        for (uint32_t j = 0; j < count && ok; j++) {
+            const uint32_t key = mem_r32(base + j * 8), packet = mem_r32(base + j * 8 + 4);
+            int f = -1;
+            for (int k = 0; k < s_extra_count[l]; k++)
+                if (s_extra[l][k].packet == packet) {
+                    f = s_extra[l][k].flush;
+                    break;
+                }
+            uint32_t anchor = ~0u;
+            if (f >= 0 && (size_t)f < s_flush_count && s_flushes[f].queues == before.at) anchor = sorted_anchor(f, l, key);
+            if (anchor == ~0u) anchor = fallback;
+            const uint32_t first = mem_r32(packet);
+            if (!in_arena(packet) || !in_arena(first) || (anchor && !in_ram(anchor))) {
+                ok = false;
+                break;
+            }
+            if (!segs.empty() && segs.back().anchor == anchor) {
+                mem_w32(segs.back().last + 4, first);
+                segs.back().last = packet + 4;
+            } else {
+                segs.push_back({before.at, anchor, first, packet + 4, kSortedQueue});
+            }
+        }
+    }
+    if (ok)
+        for (const Segment& sg : segs) add_segment(sg, half);
+    else if (s_bad_segments++ < 4)
         fprintf(stderr, "[second pass] frame %u: the second flush's packets are not a run in the room; left out\n", s_trace_frame);
     clock_uncounted_end();
     s_journal_pages += mem_journal_pages();
@@ -805,7 +947,10 @@ void second_pass::mark(Feature feature) {
         s_far[s_far_count - 1].features |= feature;
         return;
     }
-    if (s_far_count < (int)(sizeof s_far / sizeof s_far[0])) s_far[s_far_count++] = {s_depth, s_object, (unsigned)feature};
+    if (s_far_count < (int)(sizeof s_far / sizeof s_far[0])) {
+        s_placed[s_far_count].set = false;
+        s_far[s_far_count++] = {s_depth, s_object, (unsigned)feature};
+    }
 }
 unsigned second_pass::marks() { return s_pass2 ? s_marks : 0u; }
 uint32_t second_pass::current_object() { return s_object; }
