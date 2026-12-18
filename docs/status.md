@@ -109,7 +109,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       controllers moved between players 1-4 (Controls > Players); rumble strength; gyro on a
       stick; mouse and gyro aiming on foot. Still to do: mouse aiming in the Arwing and the
       Landmaster, and a test with four real controllers.
-- [ ] Audio: separate music, effects and voice volume
+- [x] Audio: separate music, effects and voice volume (Audio > Volume), the console's AX
+      compressor, and an optional Even out loudness (#172; see `docs/dev/audio.md`)
 - [x] Audio quality: a clean 32-to-48 kHz step, the DSP's own voice filters, and an optional
       Enhanced resampling (Audio > Quality; see `docs/dev/audio.md`)
 
