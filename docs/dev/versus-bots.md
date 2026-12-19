@@ -105,6 +105,41 @@ Issue #159. You add and remove bots on the game's own Select Player screen, with
   free), and a bot that waits on the character step and presses left and right to it. That
   is a task of its own, with a test for each character: a follow-up of #50.
 
+## CPU screens
+
+Issue #188. In a match where player 1 is the only person, the bots' views are of no use. The
+port then shows only player 1's view, on the full screen. The code is `src/cpu_screens.cpp`
+and gcn-recomp's solo view (`render_set_solo_view`, graphics.md, "Solo view").
+
+- **Setting:** Game > Versus > **CPU screens**: **Hide** (default) or **Show** (the original
+  split screen). In `settings.txt`: `game.cpu_screens`.
+- **When:** the match has 2 to 4 players, and every port from 2 to the last player is a bot.
+  A second person in the match gives the split screen back. In netplay there are no bots, so
+  the split stays.
+- **What you see:** player 1's view fills the frame, with the HUD at its full size.
+  - At 3 and 4 players the view is a quarter of the frame, with the frame's shape. It is
+    scaled by 2 in each direction, so the scene and the HUD are those of the quarter, sharper.
+  - At 2 players the view is the left half, from the top to the bottom of the frame. The
+    scene keeps its height and shows more at the sides, as widescreen does. The HUD keeps
+    its size: each part keeps its distance from its side of the view. The markers over the
+    scene (reticle, lock-on, labels) stay on it.
+  - The widescreen setting applies on top, as for one player.
+- **Why in the renderer:** the game has its own one-view mode for its cameras. It writes
+  different display lists, its time per frame changes, and player 1's lock-on box follows
+  the view's size. The match would then part from the console and from its recordings. The
+  port changes only how the frame is drawn, so the guest runs exactly as with Show.
+- **Culling:** at 2 players the scene is twice as wide as the game's view. The widescreen
+  culling (`src/wide_cull.cpp`) draws the joints the game culls at the view's sides in its
+  second pass, with the factor doubled (`cpu_screens::widen`). Nothing the guest sees changes.
+- **How it decides:** each guest frame it reads the number of views (`0x802A2CB3`) and the
+  bot ports from `src/versus_bots.cpp`. It asks for the view that holds the centre of
+  player 1's camera viewport (camera pointer at `0x802B2B00`, viewport at `+0x6C`).
+- **Replays:** the bots' pads are in the input log, but the bot ports are not. Replay a bot
+  recording with `--set=game.versus_bots=N` to show the one view. The guest and the state
+  hashes are the same with Hide and Show.
+- **Logs:** `SFASSAULT_CPU_SCREENS_LOG=1` prints each change of the decision.
+  `GCN_SOLO_LOG=1` prints the renderer's views and how many draws it maps and leaves out.
+
 ## How it works
 
 The bot is one more input source for a port, like a gamepad or a `GCN_INPUT` script. It is a

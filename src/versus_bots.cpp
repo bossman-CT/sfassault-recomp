@@ -55,6 +55,7 @@
 #include "settings.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -716,6 +717,7 @@ uint16_t g_p1_held = 0;   // player 1's buttons as the guest last read them
 bool g_had_bots = false;
 // Ports (bits) at the last update: those a controller or a script holds, and the bots'.
 uint8_t g_taken = 0, g_taken_next = 0, g_bot_ports = 0, g_bot_ports_next = 0;
+std::atomic<uint8_t> g_bot_ports_shared{0};  // g_bot_ports, for other threads (cpu_screens.cpp)
 
 int versus_players() {
     const int n = (int)((peek(kVersusPlayers & ~3u) >> (24 - 8 * (kVersusPlayers & 3))) & 0xFF);
@@ -734,6 +736,7 @@ void session() {
     g_assigned = 0;
     g_taken = g_taken_next, g_taken_next = 0;
     g_bot_ports = g_bot_ports_next, g_bot_ports_next = 0;
+    g_bot_ports_shared.store(g_bot_ports, std::memory_order_relaxed);
     const bool was = g_versus;
     if (netplay::wanted()) {
         g_versus = false;
@@ -888,3 +891,6 @@ void cpu_labels(std::vector<menu::Label>& out) {
 const bool g_labels_added = (menu::labels(cpu_labels), true);
 
 }  // namespace
+
+// The ports (bits) that bots played at the last update: cpu_screens.cpp. Any thread.
+uint8_t sfa_versus_bot_ports() { return g_bot_ports_shared.load(std::memory_order_relaxed); }

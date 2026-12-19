@@ -135,7 +135,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       (Game > Versus; #153, [versus-bots.md](dev/versus-bots.md)). Step 2 is done: the bots
       find their way round the stage on a map made with the game's collision rays, and pick
       up and use weapons (#155). Step 3 is done: R and L on Select Player add and remove CPU
-      players, with a "CPU" tag on their panels (#159). Still to do: vehicles, netplay,
+      players, with a "CPU" tag on their panels (#159). Against bots only, player 1's view
+      fills the screen (Game > Versus > CPU screens; #188). Still to do: vehicles, netplay,
       teams and the CPU's character
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
