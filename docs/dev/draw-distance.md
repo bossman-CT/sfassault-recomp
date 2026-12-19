@@ -157,16 +157,22 @@ shrinks while that happens:
   second at 120), and that is not lateness. The best starts at 1.1 times 1/rate and follows the
   smoothed frame time down only, over about 2 s. Guest virtual time is no measure: it holds the
   console's timing whatever the PC does.
-- **Shedding.** When the smoothed frame time is more than 5% over the budget for 0.5 s, the
-  level falls at 0.6 a second, up to 3.5 times faster the later the frames are. A shorter
-  time over holds the level. One late frame of about 15 ms or more lifts the smoothed time
-  over the 5% for a few frames only, and such frames come about twice a second in the mission
-  3 space battle even at Original. In the mission 9 low flight they come in clusters, a few a
-  second, at every setting: with each counted at up to twice the budget and 0.15 s over enough
-  to shed (before issue #195), the scenery swung between Original and 2.4-4x every 6-10 s for
-  no gain, and the ground pattern around the Arwing grew and shrank with it. A scene that the
-  extra drawing makes slow is slow in every frame: the fixed 8x Corneria run is still over for
-  104 of its 124 s with the new measure (replayed from its log).
+- **Shedding.** Lateness is a smoothed frame time more than 5% over the budget for 0.5 s. A
+  shorter time over holds the level. One late frame of about 15 ms or more lifts the smoothed
+  time over the 5% for a few frames only; such frames come about twice a second in the mission
+  3 space battle even at Original, and in clusters, a few a second, in the mission 9 low
+  flight. Before issue #195 each counted up to twice the budget and 0.15 s over was enough,
+  and the scenery swung between Original and 2.4-4x every 6-10 s there for no gain (the ground
+  pattern around the Arwing grew and shrank). A scene that the extra drawing makes slow is slow
+  in every frame: the fixed 8x Corneria run is still over for 104 of its 124 s.
+- **Steps.** On lateness the scenery is cut by one step, sized from its cost: its extra share
+  falls by (smoothed frame time - budget) / the scenery's cost, at least 15% and at most 50% of
+  it, and 50% when the smoothed time is at its clamp. The next step waits for 0.25 s more of
+  lateness, so the cut shows in the measure first. The ceiling moves to the level after each
+  step. Before the steps the scenery fell continuously, and went on falling while the measure
+  lagged: one late burst at 6.4x took it to 1.85x. Other rules tried are under "Steps", below.
+- **Ships.** Once the scenery is cheap (above) and the ships cost, the scenery goes to Original
+  and the level falls at 0.6 a second, up to 3.5 times faster the later the frames are.
 - **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
   show; only lateness does. After a second on time the level grows back, at 0.2 a second up to
   a ceiling 0.1 below the level where it was late before, and at 0.04 a second above it. A
@@ -409,8 +415,45 @@ the budget.
 - After, the swing is half as frequent but not gone. At 6x the scenery costs 3.7 ms a frame
   and the frame interval rises from 8.55 to 9.0 ms, so that cut is real; but one cut then drops
   the factor from 6.4x to 1.9x, and cuts at 2-3x still reach Original about every 10 s.
-  At 8x a step of 0.1 in the level moves the factor by 0.7x, so each overshoot shows.
+  At 8x a step of 0.1 in the level moves the factor by 0.7x, so each overshoot shows. The
+  steps (below) remove the trips to Original.
 - Corneria reacts a little later (the 0.5 s wait) and keeps a little more distance.
+
+### Steps (issue #195)
+
+The same two stretches, paced as above. Before: a continuous cut (the "after" rows above,
+run again). After: the steps (Steps, above). "Big drops" are the cuts of one lateness that
+start above 4x; the table gives the factor each one starts and ends at.
+
+| Run | Presented/s | p99 frame | Frames > 12 ms | Scenery mean, min | Up across 1.5x | Reached Original | Big drops |
+|---|---|---|---|---|---|---|---|
+| Corneria on foot, Original | 114.2 | 12.7 ms | 101 | 1.00 | - | - | - |
+| Corneria on foot, before | 113.8 | 15.3 ms | 141 | 2.14, 1.00 | 6 | 6 times | 5.0 to 1.0 |
+| Corneria on foot, after | 113.1 | 14.9 ms | 143 | 2.33, 1.16 | 3 | never | 5.2 to 1.4 |
+| Mission 9, before | 114.4 | 11.8 ms | 118 | 2.97, 1.00 | 5 | 3 times | 6.4 to 1.9, 4.3 to 1.0 |
+| Mission 9, after | 114.3 | 11.8 ms | 126 | 3.27, 1.60 | 0 | never | 6.4 to 2.5, 4.8 to 2.0, 4.6 to 1.9 |
+
+- The scenery no longer reaches Original in either stretch, and no longer climbs back across
+  1.5x in mission 9 to be cut again. Its lowest factor there is 1.6x, and its mean rises from
+  2.97x to 3.27x.
+- A big drop still ends at about 2x in mission 9: a lateness there lasts about a second, and
+  each step of it takes some of the lateness away (the median frame from 10.6 to 10.0 to 9.6
+  ms). So the steps go on, 0.25 s apart.
+- Rules tried to stop those drops earlier, each on top of steps of at most 0.3 (Corneria, then
+  mission 9):
+
+  | Rule | Corneria p99, frames > 12 ms | Mission 9 frames > 12 ms, big drops |
+  |---|---|---|
+  | Steps of at most 0.3, 0.5 s apart | 16.6 ms, 237 | not run |
+  | Stop while the frame time falls | 15.6 ms, 172 | 156; 6.6 to 2.2, 5.0 to 2.1, 4.7 to 1.9 |
+  | At most 40% of the share per lateness | 16.2 ms, 207 | stopped |
+  | Only while half the frames are slow | 15.7 ms, 177 | 168; 6.4 to 2.3, 4.9 to 2.0 |
+  | Also wait 1 s after a step that took little away | 15.0 ms, 170 | 235; 6.4 to 2.3, 4.7 to 2.3, 4.5 to 1.9 |
+  | Also half steps only on a need of 1 or more | 15.2 ms, 173 | 233; 6.4 to 2.3, 4.7 to 2.3, 4.6 to 1.9 |
+
+  None ends the mission 9 drops much higher, and each keeps more late frames: in the Corneria
+  city a lateness lasts for seconds and the frames are late until the cut is deep enough. Run
+  to run, p99 moves by about 1.5 ms with the PC's load.
 
 
 Mission 4 (issue #175), from the user's recording, 4:3. At 2x and 8x the far cliffs, towers
