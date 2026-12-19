@@ -67,6 +67,11 @@ free room every 600 frames). So the extra models only ever use room the game's o
 need, and models within the original distance always draw. At Unlimited the route's least free
 room was 51%, and the route runs to its end.
 
+The extra models now go in a room of the second pass's own, outside the game's memory
+(`docs/dev/second-pass.md`), and the guard reads that room. Since issue #190 the room is 2.75 MB
+and the guard stops at 0.75 MB free; the older numbers in this file were measured with a room of
+1.5 MB and a stop at half of it.
+
 ## Timing: the extra models are drawn in a second pass
 
 Drawing more is more work for the guest's CPU, and the game's timing follows its CPU time on the
