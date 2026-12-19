@@ -96,16 +96,25 @@ refused: the commands then go into the FIFO as before, and the pipe is padded so
 own commands after them are still handed over at the same instructions. The log counts how
 often (below).
 
-Extra drawing stops once the pass's region has less than half its room free
+A region is 2.75 MB, with a 0.5 MB gap after it: the two regions and their gaps take 6.5 MB of
+the 7 MB host block. Extra drawing stops once the pass's region has less than 0.75 MB free
 (`second_pass::room_for_more()`, checked at the feature's reads and before each callback; in the
-game's own pass it reads the game's half). A region is the size of a half (at most 2.75 MB). A
-single callback can still draw far more than that (a model that reads the distance
-once and then draws everything within it: one in the final mission wrote 2.1 MB at Unlimited,
-past the half's end). So after each callback the pass checks the room again, and if less than
-40% is left, or the lists ran into the nodes, the whole pass is undone: its journal puts
-everything back, its entries, segments and writes are dropped, its region's room is left as it
-was before it, and that object is left out of later passes. The frame then draws only the
-game's own.
+game's own pass it reads the game's half, for the log only). A single callback can still draw
+far more than that (a model that reads the distance once and then draws everything within it:
+one in the final mission wrote 2.1 MB at Unlimited). So after each callback the pass checks the
+room again, and if less than 0.6 MB is left, or the lists ran into the nodes, the whole pass is
+undone: its journal puts everything back, its entries, segments and writes are dropped, its
+region's room is left as it was before it, and that object is left out of later passes. The
+frame then draws only the game's own.
+
+The region used to be the size of the game's half (1.5 MB), with the same margins as shares of
+it (half free to go on, 40% to undo), so the pass could use only about 0.75 MB a frame. In
+Corneria at 8x that was not enough (issue #190): over frames 0-91,200 of the user's recording
+`20261218-210948` (missions 7 and 8, unpaced) the guard held back extra drawing in 45,225
+frames and undid 2 passes. A held-back frame skips every object after the point where the room
+ran short, and which objects those are changes from frame to frame, so whole far buildings and
+smoke columns dropped out and came back. With 2.75 MB the same replay holds back 1,350 frames
+and undoes none; the pass uses up to 2.1 MB in the heaviest frames of mission 8.
 
 ## Adding a second user
 

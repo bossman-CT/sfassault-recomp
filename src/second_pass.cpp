@@ -25,25 +25,30 @@ constexpr uint32_t kHalfIndex = 0x80386920u, kWriteState = 0x80386AF0u, kTotalSi
 constexpr uint32_t kQueueTable = 0x802FB050u;
 bool in_ram(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u; }
 
-// Extra models are drawn only while a frame's half still has this share of its room free. The
-// heaviest frames of the game's own drawing leave far more than that (docs/dev/second-pass.md),
-// so the extra models never take the room the game's own models need, and a frame cannot
-// overflow the buffer (the game never checks).
+// The game's own pass reads the game's half, for the log only: it draws nothing more there.
 constexpr double kKeepFree = 0.5;
-// A model can draw far more than a share of the room in one callback (a model that reads the
-// distance once and then draws everything within it), so the guard alone can't bound the pass.
-// When a callback leaves less than this share free, the whole pass is undone and that object is
-// left out of later passes: the game's own heaviest frames use under 40% of a half.
-constexpr double kHardFree = 0.4;
 
 // The second pass draws into a room of its own (docs/dev/second-pass.md), in gcn-recomp's host
 // block past the console's RAM (mem_host_block), so the game's own lists and nodes stay where
 // they are on the console and nothing the pass leaves is in the game's memory: a region per half
-// of the display-list buffer, the size of a half (at most kArenaMax), with a gap after each that
-// a list running past its region's end lands in. A region's next list and its lowest node
-// (s_arena_cur, s_arena_top; 0 before its first pass) go in the game's write state and queue
-// table while the pass runs, and back out after.
-constexpr uint32_t kArenaMax = 0x2C0000u, kArenaGap = 0x80000u;
+// of the display-list buffer, kArenaSize each, with a gap after each that a list running past
+// its region's end lands in. A region's next list and its lowest node (s_arena_cur, s_arena_top;
+// 0 before its first pass) go in the game's write state and queue table while the pass runs, and
+// back out after. The two regions and their gaps (6.5 MB) fit in the host block (7 MB).
+//
+// The room is the pass's own, so it need not be the size of the game's half (1.5 MB). It was,
+// and only half of it could be used: at 8x in mission 7 (Corneria) the guard below then held
+// back extra drawing in about half the frames, and whole far buildings dropped out on some
+// frames and came back on others (issue #190).
+constexpr uint32_t kArenaSize = 0x2C0000u, kArenaGap = 0x80000u;
+// Extra models are drawn only while the region still has this much room free (checked at the
+// feature's reads and before each callback).
+constexpr uint32_t kKeepFreeBytes = 0xC0000u;
+// A model can draw far more than that in one callback (a model that reads the distance once
+// and then draws everything within it), so the guard alone can't bound the pass. When a callback
+// leaves less than this free, the whole pass is undone and that object is left out of later
+// passes. With the gap, a callback so has 1.1 MB past the guard to run into.
+constexpr uint32_t kHardFreeBytes = 0x9A000u;
 uint32_t s_arena_base, s_arena_size;
 bool s_arena_failed;
 uint32_t s_arena_cur[2], s_arena_top[2];
@@ -52,9 +57,8 @@ bool valid(uint32_t a) { return in_ram(a) || in_arena(a); }
 uint32_t arena_region(int half) { return s_arena_base + (uint32_t)half * (s_arena_size + kArenaGap); }
 bool arena_ready(int half) {
     if (!s_arena_base && !s_arena_failed) {
-        const uint32_t game_half = mem_r32(kTotalSize) / 2;
-        s_arena_size = (game_half < kArenaMax ? game_half : kArenaMax) & ~31u;
-        s_arena_base = s_arena_size ? mem_host_block(2 * (s_arena_size + kArenaGap)) : 0;
+        s_arena_size = kArenaSize;
+        s_arena_base = mem_host_block(2 * (s_arena_size + kArenaGap));
         if (!s_arena_base) {
             s_arena_failed = true;
             fprintf(stderr, "[second pass] no host memory for its room: the second pass is off\n");
@@ -90,7 +94,7 @@ bool room_for_more() {
     const uint32_t free = top - cur;
     if (free < g_min_free) g_min_free = free;
     g_half = half;
-    return free > half * kKeepFree;
+    return s_pass2 ? free > kKeepFreeBytes : free > half * kKeepFree;
 }
 
 // SFASSAULT_SECOND_PASS_LOG=1: the least free room in the buffer over each 600 frames, and
@@ -644,7 +648,6 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     s_extra_frame = s_trace_frame;
     for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
     const int extra_before[2] = {s_extra_count[0], s_extra_count[1]};
-    const double room_size = (double)s_arena_size;
     bool undo = false, too_much = false, bad_run = false;
     std::vector<Segment> segs;  // the pass's runs of nodes, kept if it is not undone
     const uint32_t fill = g_gp_len;
@@ -689,7 +692,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
             break;
         }
         const int64_t left = free_room();
-        if (left < 0 || (double)left < room_size * kHardFree) {
+        if (left < 0 || left < (int64_t)kHardFreeBytes) {
             undo = too_much = true;
             add_too_big(object);
             break;
