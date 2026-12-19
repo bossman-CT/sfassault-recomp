@@ -174,9 +174,16 @@ constexpr double kHold = 1.0;        // s on time before growing
 constexpr double kGrowFast = 0.2;    // level a second below the ceiling
 constexpr double kGrowSlow = 0.04;   // level a second above it
 constexpr double kMargin = 0.1;      // the ceiling, below the level that was late
-constexpr double kForget = 5.0;      // s
+constexpr double kForget = 20.0;     // s (issue #195: 5 s let a heavy scene climb back into lateness)
 constexpr int64_t kGap = 100000000;  // ns
 constexpr double kLevels = 2.0;      // the level's top: scenery's share above 1, the actors' below
+// The actors are cut only while their own extra drawing costs this much a frame (issue #195):
+// host time of their callbacks in the second pass, or the display-list room they take, smoothed
+// over kActorTau. Below both, the scenery is already at Original and the ships are all that is
+// drawn more, so the lateness comes from elsewhere and cutting them would not help.
+constexpr double kActorCheapMs = 0.5;
+constexpr double kActorCheapKb = 96.0;
+constexpr double kActorTau = 0.5;    // s
 
 struct Adaptive {
     double level = kLevels, ceiling = kLevels;
@@ -189,6 +196,8 @@ struct Adaptive {
     bool late = false;
     double factor = 1.0, actor_factor = 1.0;  // this guest frame's, for scenery and for actors
     bool started = false;
+    double actor_ms = 0.0, actor_kb = 0.0;    // the actors' extra drawing a frame, smoothed
+    uint64_t frame_actor_ns = 0, frame_actor_bytes = 0;  // this guest frame's so far (drawn_in_pass)
 } s_adapt;
 
 // The actors (above): objects whose draw callback is one of these. The fighters' callback
@@ -252,6 +261,13 @@ void load_replayed() {
 void adapt(uint32_t guest_frame) {
     s_guest_frame = guest_frame;
     Adaptive& d = s_adapt;
+    {  // the actors' cost in the frame just done, smoothed over about kActorTau of guest frames
+        const uint32_t fps_now = frame_rate::target();
+        const double k = 1.0 - std::exp(-1.0 / (kActorTau * (fps_now ? fps_now : 60)));
+        d.actor_ms += (d.frame_actor_ns / 1e6 - d.actor_ms) * k;
+        d.actor_kb += (d.frame_actor_bytes / 1024.0 - d.actor_kb) * k;
+        d.frame_actor_ns = d.frame_actor_bytes = 0;
+    }
     const double top = max_factor();
     const uint32_t fps = frame_rate::target();
     uint32_t frame;
@@ -296,6 +312,8 @@ void adapt(uint32_t guest_frame) {
                 }
             }
             d.level = std::clamp(d.level, 0.0, kLevels);
+            // The ships' share falls only while they cost enough for the cut to help.
+            if (d.level < 1.0 && d.actor_ms < kActorCheapMs && d.actor_kb < kActorCheapKb) d.level = 1.0;
         }
     }
     d.frame = frame;
@@ -478,6 +496,12 @@ extern "C" double sfassault_draw_range_grid(double v) {
 }
 
 namespace draw_distance {
+
+void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns) {
+    if (!is_actor(object)) return;
+    s_adapt.frame_actor_ns += ns;
+    s_adapt.frame_actor_bytes += bytes;
+}
 
 bool game_drew_model() { return s_game_drew && s_game_drew == second_pass::current_object(); }
 

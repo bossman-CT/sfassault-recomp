@@ -1,6 +1,7 @@
 // The second pass (second_pass.h): the game's own drawing as on the console, then the objects
 // the features marked drawn again off the guest's clock. See docs/dev/second-pass.md.
 #include "second_pass.h"
+#include "draw_distance.h"
 
 #include "runtime.h"
 #include "settings.h"
@@ -683,7 +684,18 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
                     mem_r32(top_at), '\n');
             fflush(s_trace.f);
         }
+        const uint32_t cur0 = mem_r32(state + 8), top0 = mem_r32(top_at);
+        const uint64_t q0 = second_pass::now_ns();
         call_indirect(p, callback);
+        {  // the callback's host time and the room it took, for adaptive draw distance
+            const uint64_t ns = second_pass::now_ns() - q0;
+            const uint32_t cur1 = mem_r32(state + 8), top1 = mem_r32(top_at);
+            const uint32_t bytes = (cur1 >= cur0 ? cur1 - cur0 : 0) + (top0 >= top1 ? top0 - top1 : 0);
+            draw_distance::drawn_in_pass(object, bytes, ns);
+            if (s_trace.on())
+                fprintf(s_trace.f, "Q %08X %08X %llu ns %u bytes%c", object, callback, (unsigned long long)ns, bytes,
+                        '\n');
+        }
         sfassault_draw_callback_done(outer);
         s_regions++;
         collect_entries();
