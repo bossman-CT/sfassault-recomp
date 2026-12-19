@@ -175,8 +175,10 @@ slow: see `docs/dev/draw-distance.md`, "Mission 3".
   functions, each with how many times a frame it ran.
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
-  over those frames, then exits. With the P lines filtered out, two runs at different settings
-  must give the same file: the first line that differs is where timing parted.
+  over those frames, then exits. Each callback also gets its host time and display-list bytes:
+  a G line in the game's own pass, a Q line in the second pass (object, callback, ns, bytes).
+  With the P, Q and G lines filtered out, two runs at different settings must give the same
+  file: the first line that differs is where timing parted.
 - `GCN_STATE_HASH=600:<file>` on a replay at two settings: every line must match, the memory
   hashes too (`gcn-recomp/tools/state_hash_diff.py` compares two logs).
 - `SFASSAULT_PIPE_LOG=<file>` writes, at every frame's end, the back-edge count and how full the
