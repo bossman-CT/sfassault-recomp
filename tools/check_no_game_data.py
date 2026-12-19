@@ -58,7 +58,12 @@ ALLOWED_PATHS = {"src/shader_keys.bin", "rom/README.md",
                  # Made from Droid Sans (Apache-2.0, gcn-recomp/fonts/font-licenses.txt):
                  "gcn-recomp/fonts/font_western.bin", "gcn-recomp/fonts/font_japanese.bin",
                  # made from M PLUS Rounded 1c (SIL OFL 1.1, gcn-recomp/fonts/rounded/font-licenses.txt):
-                 "gcn-recomp/fonts/rounded/font_western.bin", "gcn-recomp/fonts/rounded/font_japanese.bin"}
+                 "gcn-recomp/fonts/rounded/font_western.bin", "gcn-recomp/fonts/rounded/font_japanese.bin",
+                 # the app icon: original art drawn by tools/make_icon.py (assets/icon/README.md)
+                 "assets/icon/app.ico",
+                 "assets/icon/draft-1.svg", "assets/icon/draft-1.png",
+                 "assets/icon/draft-2.svg", "assets/icon/draft-2.png",
+                 "assets/icon/draft-3.svg", "assets/icon/draft-3.png"}
 # Where game data lives on a developer's machine; nothing from these may be committed.
 BANNED_DIRS = ("rom/", "saves/", "build/", "build-", "orig/", "analysis/out/")
 # Source code may be named after a memory card (gcn-recomp/runtime/hw/memcard.cpp); the

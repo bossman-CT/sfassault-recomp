@@ -49,6 +49,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/sound_groups.cpp
           ${CMAKE_SOURCE_DIR}/src/draw_distance.cpp ${CMAKE_SOURCE_DIR}/src/second_pass.cpp ${CMAKE_SOURCE_DIR}/src/wide_cull.cpp
           ${CMAKE_SOURCE_DIR}/src/bug_report.cpp
+          ${CMAKE_SOURCE_DIR}/src/app_icon.cpp
           ${CMAKE_SOURCE_DIR}/src/update_check.cpp
           ${CMAKE_SOURCE_DIR}/src/free_aim.cpp ${CMAKE_SOURCE_DIR}/src/netplay_checks.cpp
           ${CMAKE_SOURCE_DIR}/src/versus_bots.cpp ${CMAKE_SOURCE_DIR}/src/bot_nav.cpp
@@ -69,6 +70,15 @@ foreach(_target sfassault sfassault_bench)
     target_include_directories(${_target} PRIVATE ${_stamp_dir})
   endif()
 endforeach()
+
+# The app icon (original art, assets/icon/README.md) and version information in the exe.
+# src/app_icon.cpp gives the same icon to the game window, for the title bar and the taskbar.
+if(WIN32 AND TARGET sfassault)
+  set(_rc ${CMAKE_SOURCE_DIR}/src/sfassault.rc)
+  set_property(SOURCE ${_rc} APPEND PROPERTY INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/assets/icon)
+  set_property(SOURCE ${_rc} APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/icon/app.ico)
+  target_sources(sfassault PRIVATE ${_rc})
+endif()
 
 # LLVM-MinGW's C++ runtime is a pair of DLLs. Put them next to the executables so the game
 # starts from Explorer, not only from a shell with LLVM-MinGW on PATH.
