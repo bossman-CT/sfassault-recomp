@@ -8,11 +8,11 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
 ## What it does
 
 - **Settings:** Game > Versus > **Versus bots** (0 to 3, default 0) and **Bot skill** (Easy,
-  Normal, Hard; default Normal). In `settings.txt`: `game.versus_bots` and `game.bot_skill`.
+  Normal, Hard; default Hard). In `settings.txt`: `game.versus_bots` and `game.bot_skill`.
   The setting is the number of bots at the start of each versus session.
 - **On Select Player** (#159): player 1's **R** adds a CPU player to the next empty panel,
-  and **L** removes the last one. On the keyboard: **W** and **Q**. See "CPU players on
-  Select Player".
+  and **L** removes the last one. On the keyboard (default keys): **W** and **Q**. On a
+  controller: the right and left triggers. See "CPU players on Select Player".
 - **Ports:** with N bots, the first N ports from port 2 that have no controller and no
   scripted presses are bots. A bot port reads as connected. A controller that you connect
   later takes its port back, and the bot moves to the next free port.
@@ -64,7 +64,8 @@ memory, to see the versus menus, so that R on Select Player can add a bot.
 Issue #159. You add and remove bots on the game's own Select Player screen, without the menu.
 
 - **Buttons:** player 1's R adds a CPU player to the next empty panel. L removes the last
-  CPU player. On the keyboard (port 1's default keys), R is W and L is Q. The game does
+  CPU player. On the keyboard (port 1's default keys), R is W and L is Q. On a controller
+  (default layout), R and L are the right and left triggers. The game does
   nothing with Z, L or R on this screen: frame dumps with each pressed on the profile, the
   character and the handicap step are identical to frame dumps without the press. X, Y,
   the D-pad and the stick all have a use there.
@@ -84,13 +85,17 @@ Issue #159. You add and remove bots on the game's own Select Player screen, with
   presses B only on the character, handicap and ready steps, because B on the profile step
   takes Select Player back to Select Stage. After 4 s it lets go in any case. A removal
   takes about 1 s from ready.
-- **The tag:** the port draws "CPU - Normal" (the bot skill) at the top of each CPU's panel,
-  in a box with the player's color. "R: add CPU" shows in the name row of the next empty
-  panel, and "L: remove CPU" at the foot of the last CPU's panel. The tags are drawn by the
+- **The tag:** the port draws "CPU - Hard" (the bot skill) at the top of each CPU's panel,
+  in a box with the player's color. "W: add CPU" shows in the name row of the next empty
+  panel, and "Q: remove CPU" at the foot of the last CPU's panel. The tags are drawn by the
   port's overlay (`menu::labels` in gcn-recomp) over the picture, so they are not in the
   game's frames, in frame dumps or in replays' frames. They follow the picture at 4:3, at
   16:9 and at all window sizes. Select Player is shown 4:3 at 16:9 (its frames have no 3D
   scene across them), with bars at the sides.
+- **The names in the hints** (#183): `input_ports::prompt` in gcn-recomp gives what presses
+  R and L for player 1 now. It follows the keyboard or the controller, whichever player 1
+  used last, and each remap. Examples: "W", "RT" (Xbox), "R2" (PlayStation). With nothing
+  bound, or in a target without the desktop frontend, the hint shows "R" and "L".
 - **Replays:** the presses are read from the pad that the guest read (`pad_polled`), which
   the input log records. The bots' own pads are in the log too. So a replay gives the same
   frames whatever the setting is, and with the setting above 0 it also shows the same tags.

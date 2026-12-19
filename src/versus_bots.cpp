@@ -75,7 +75,7 @@ auto& s_count = settings::slider("game.versus_bots", "Game/Versus", "Versus bots
                           "joins Select Player by itself. Bots fight on foot only: they find their way round the "
                           "stage and pick up weapons, but do not use vehicles. Off in online play. 0 plays as the "
                           "original until you add one.");
-auto& s_skill = settings::choice("game.bot_skill", "Game/Versus", "Bot skill", {"Easy", "Normal", "Hard"}, 1)
+auto& s_skill = settings::choice("game.bot_skill", "Game/Versus", "Bot skill", {"Easy", "Normal", "Hard"}, 2)
                     .help("How well the bots aim and how quickly they react. Easy reacts late, misses often and "
                           "shoots slowly. Hard reacts quickly and aims well.");
 
@@ -847,6 +847,13 @@ constexpr float kPanelLeft[3][4] = {{114, 379}, {49, 244, 436}, {12, 167, 323, 4
 constexpr float kPanelWidth = 152, kNameRow = 100, kTagRow = 133, kFootRow = 393;
 constexpr uint32_t kPlayerColor[4] = {0xFFD02018, 0xFF2850E0, 0xFFE8D020, 0xFF20C040};
 
+// What player 1 presses for GameCube `control` ("R", "L"), from the keyboard or controller
+// used last and as it is mapped now; else the GameCube's name.
+std::string p1_button(const char* control) {
+    const std::string name = input_ports::prompt(0, control);
+    return name.empty() ? control : name;
+}
+
 void cpu_labels(std::vector<menu::Label>& out) {
     if (!g_versus || !g_menu.select_player || netplay::wanted()) return;
     const int n = versus_players();
@@ -870,11 +877,11 @@ void cpu_labels(std::vector<menu::Label>& out) {
     menu::Label hint;
     hint.size = 11, hint.color = 0xFFD0D0D0u, hint.back = 0xB0000000u;
     if (free_port > 0) {
-        hint.x = centre(free_port), hint.y = kNameRow, hint.text = "R: add CPU";
+        hint.x = centre(free_port), hint.y = kNameRow, hint.text = p1_button("R") + ": add CPU";
         out.push_back(hint);
     }
     if (last_bot >= 0) {
-        hint.x = centre(last_bot), hint.y = kFootRow, hint.text = "L: remove CPU";
+        hint.x = centre(last_bot), hint.y = kFootRow, hint.text = p1_button("L") + ": remove CPU";
         out.push_back(hint);
     }
 }
