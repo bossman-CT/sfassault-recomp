@@ -151,8 +151,9 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // follows the smoothed frame time down only, slowly (kBestTau), so a brief burst of fast frames
 // after a late one does not lower it.
 //
-// - Late (smoothed frame time more than kLate over the budget for kLateFor): shed, faster the
-//   later. A shorter time over holds the level: single late frames come about twice a second
+// - Late (smoothed frame time more than kLate over the budget for kLateFor): cut the scenery
+//   by a measured step (kStepMin), or once it is cheap, shed the ships, faster the later. A
+//   shorter time over holds the level: single late frames come about twice a second
 //   in the mission 3 space battle even at Original (issue #176), and each one used to lower the
 //   ceiling and restart kHold, so the level stayed low for many seconds after a real cut. The
 //   base game's own long frames also come in clusters (a few a second in the mission 9 low
@@ -173,7 +174,19 @@ constexpr double kLateFor = 0.5;     // s it must last first: a few late frames 
 constexpr double kOnTime = 1.02;     // frame time over budget below which it may grow
 constexpr double kBestMax = 1.1;     // where the best starts, times 1/rate
 constexpr double kBestTau = 2.0;     // s
-constexpr double kShed = 0.6;        // level a second shed when just late; up to 4x that
+constexpr double kShed = 0.6;        // level a second the ships are shed when just late; up to 4x that
+// The scenery is cut in measured steps instead (issue #195): each takes the share of its extra
+// drawing that the lateness needs, (frame time - budget) / its cost, at least kStepMin and at most
+// kStepMax of it, kStepMax when the frame time is at kClamp. The next step waits until the
+// frames have stayed late for kSettle more, so the cut shows in the measure first. A continuous
+// shed went on while the measure lagged: one late burst at 6.4x took the factor to 1.85x.
+// Smaller steps (at most 0.3), a cap per lateness, a gate on the share of slow frames and a
+// longer wait after a step that took little away all kept more late frames in the Corneria city
+// at 4K, and the mission 9 low flight still ended at about 2x from 5-6x: there each step takes
+// some of the lateness away too.
+constexpr double kStepMin = 0.15;
+constexpr double kStepMax = 0.5;
+constexpr double kSettle = 0.25;     // s
 constexpr double kHold = 1.0;        // s on time before growing
 constexpr double kGrowFast = 0.2;    // level a second below the ceiling
 constexpr double kGrowSlow = 0.04;   // level a second above it
@@ -311,13 +324,25 @@ void adapt(uint32_t guest_frame) {
             if (r > kLate && at - d.over_since < (int64_t)(kLateFor * 1e9)) {
                 // Over, but not for long yet: hold. One late frame (a hitch that comes at
                 // Original too) lifts the smoothed time over kLate for a few frames only.
-            } else if (r > kLate && d.level > 1.0 && d.scenery_ms < kSceneryShare * rate_ms) {
-                // Late, but the scenery's extra drawing costs too little to be the cause: hold.
-                d.late_at = d.grow_from = at;
             } else if (r > kLate) {
-                if (!d.late) d.ceiling = std::max(0.0, d.level - kMargin);
-                d.late = true;
-                d.level -= kShed * frames_s * std::min(1.0 + (r - kLate) * 10.0, 4.0);
+                const bool scenery_costs = d.scenery_ms >= kSceneryShare * rate_ms;
+                const bool actors_cost = d.actor_ms >= kActorCheapMs || d.actor_kb >= kActorCheapKb;
+                if (d.level > 1.0 && scenery_costs) {
+                    // One step of the scenery, sized from its cost; then settle.
+                    const bool pinned = d.ema_ms >= 0.95 * kClamp * rate_ms;
+                    const double need = (d.ema_ms - d.best_ms) / d.scenery_ms;
+                    const double cut = pinned ? kStepMax : std::clamp(need, kStepMin, kStepMax);
+                    d.level = 1.0 + (d.level - 1.0) * (1.0 - cut);
+                    d.ceiling = d.level;
+                    d.late = true;
+                    d.over_since = at - (int64_t)((kLateFor - kSettle) * 1e9);
+                } else if (actors_cost && d.level > 0.0) {
+                    // The scenery costs little (it goes to Original), the ships enough: shed them.
+                    if (!d.late) d.ceiling = std::max(0.0, std::min(d.level, 1.0) - kMargin);
+                    d.late = true;
+                    d.level = std::min(d.level, 1.0) - kShed * frames_s * std::min(1.0 + (r - kLate) * 10.0, 4.0);
+                }
+                // Else neither costs enough to be the cause: hold.
                 d.late_at = d.grow_from = at;
             } else {
                 d.late = false;
