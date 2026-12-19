@@ -659,6 +659,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         return;
     }
     second_pass::Timed timed_pass(second_pass::kTimePass);
+    struct PassCost {  // the whole pass's host time, for adaptive draw distance
+        uint64_t t0 = second_pass::now_ns();
+        ~PassCost() { draw_distance::pass_done(second_pass::now_ns() - t0); }
+    } pass_cost;
     // The second pass, on a copy of the CPU as fn_8003CA20 leaves it, its frame still there.
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;

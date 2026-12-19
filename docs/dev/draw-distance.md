@@ -143,20 +143,30 @@ shrinks while that happens:
   or 96 KB of display lists a frame, smoothed over 0.5 s (issue #195). Below that the scenery is
   already at Original and the ships are all the pass adds, so the lateness comes from elsewhere
   and cutting them would not help: the level then stays at 1.
+- **Scenery only when it costs** (issue #195). The same goes for the scenery: it is cut only
+  while its own extra drawing (the second pass's host time, less the ships' callbacks,
+  smoothed over 0.5 s) is at least 10% of the frame's budget. Otherwise a late frame holds the
+  level.
 - **The measure.** The presented frame time (when each swap returned, gcn-recomp's
   `latency::last_presented`), smoothed over about 0.12 s with each frame counted once and at
-  most twice the budget, so one slow frame (a shader build) moves it little. The budget is
+  most 1.3 times the budget (twice before issue #195), so one slow frame (a shader build) moves
+  it little. The budget is
   1/rate for the game's rate now (`frame_rate::target()`: 120 in a mission at the 120 setting,
   30 on foot at 60), or the best frame time the run presents at, if that is slower: a display
   or driver may hold presenting a little under the rate (this PC presents at most about 116 a
   second at 120), and that is not lateness. The best starts at 1.1 times 1/rate and follows the
   smoothed frame time down only, over about 2 s. Guest virtual time is no measure: it holds the
   console's timing whatever the PC does.
-- **Shedding.** When the smoothed frame time is more than 5% over the budget for 0.15 s, the
-  level falls at 0.6 a second, up to four times faster the later the frames are. A shorter
+- **Shedding.** When the smoothed frame time is more than 5% over the budget for 0.5 s, the
+  level falls at 0.6 a second, up to 3.5 times faster the later the frames are. A shorter
   time over holds the level. One late frame of about 15 ms or more lifts the smoothed time
   over the 5% for a few frames only, and such frames come about twice a second in the mission
-  3 space battle even at Original.
+  3 space battle even at Original. In the mission 9 low flight they come in clusters, a few a
+  second, at every setting: with each counted at up to twice the budget and 0.15 s over enough
+  to shed (before issue #195), the scenery swung between Original and 2.4-4x every 6-10 s for
+  no gain, and the ground pattern around the Arwing grew and shrank with it. A scene that the
+  extra drawing makes slow is slow in every frame: the fixed 8x Corneria run is still over for
+  104 of its 124 s with the new measure (replayed from its log).
 - **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
   show; only lateness does. After a second on time the level grows back, at 0.2 a second up to
   a ceiling 0.1 below the level where it was late before, and at 0.04 a second above it. A
@@ -178,8 +188,9 @@ For testing:
 
 - `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame: the guest frame, the latest
   presented frame and its swap time (ns), the smoothed frame time (ms), the level (0 to 2), the
-  ceiling, the scenery's factor, the actors' factor, and the objects marked for the extra
-  distance (count, then `object:callback` pairs).
+  ceiling, the scenery's factor, the actors' factor, the objects marked for the extra
+  distance (count, then `object:callback` pairs), and after `cost` the smoothed host time of
+  the scenery's and the actors' extra drawing and the guest thread's spare time (ms a frame).
 - `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors for each guest frame,
   whatever the option or the pace. A log written by hand can so draw one class far and the
   other at Original.
@@ -378,7 +389,29 @@ So no small change makes this cheaper. Ways to more distance in the city: let ad
 heaviest objects first instead of cutting every object's distance alike, or make the
 recompiled model code faster (gcn-recomp).
 
-### Mission 4
+### Mission 9 low flight (issue #195)
+
+Recording `20261218-210948`, guest frames 383,500-397,600 (marks 26-28), paced as above at the
+user's settings. Before: the measure of PR #196's first commits. After: frames counted at most
+1.3 times the budget, 0.5 s over before shedding, and the scenery cut only while it costs 10% of
+the budget.
+
+| Run | Presented/s | p99 frame | Frames > 12 ms | Scenery mean, max | Times up across 1.5x | At Original |
+|---|---|---|---|---|---|---|
+| Corneria on foot, before | 115.0 | 13.1 ms | 83 | 1.98, 5.04 | 7 | 12.5% |
+| Corneria on foot, after | 113.8 | 15.3 ms | 141 | 2.14, 4.99 | 6 | 12.0% |
+| Mission 9, before | 110.6 | 31.6 ms | 401 | 1.92, 4.03 | 10 | 0.0% |
+| Mission 9, after | 114.4 | 11.8 ms | 118 | 2.97, 6.39 | 5 | 2.6% |
+
+- Before, late frames were as frequent at every scenery factor (15-21% of each 4 s, factor 1.2
+  to 3.8): the cuts gained nothing. The two mission 9 runs also differ in the PC's load (other
+  sessions' replays), so their long-frame counts are not a measure of the change alone.
+- After, the swing is half as frequent but not gone. At 6x the scenery costs 3.7 ms a frame
+  and the frame interval rises from 8.55 to 9.0 ms, so that cut is real; but one cut then drops
+  the factor from 6.4x to 1.9x, and cuts at 2-3x still reach Original about every 10 s.
+  At 8x a step of 0.1 in the level moves the factor by 0.7x, so each overshoot shows.
+- Corneria reacts a little later (the 0.5 s wait) and keeps a little more distance.
+
 
 Mission 4 (issue #175), from the user's recording, 4:3. At 2x and 8x the far cliffs, towers
 and base showed dark, with hard edges, where Original shows grey haze. The haze is not GX fog:

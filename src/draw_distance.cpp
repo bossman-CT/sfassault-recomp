@@ -141,7 +141,7 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 //
 // The measure is the presented frame time (latency::last_presented), smoothed over about
 // kTau with each frame counted once, so a single slow frame (a shader build, a load) moves it
-// by one frame's worth, and a frame counts at most twice the budget. A paced run on time
+// by one frame's worth, and a frame counts at most 1.3 times the budget. A paced run on time
 // presents at exactly the game's rate (frame_rate::target: 120 in a mission at the 120
 // setting), so there is no headroom to see, only lateness.
 //
@@ -154,7 +154,11 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // - Late (smoothed frame time more than kLate over the budget for kLateFor): shed, faster the
 //   later. A shorter time over holds the level: single late frames come about twice a second
 //   in the mission 3 space battle even at Original (issue #176), and each one used to lower the
-//   ceiling and restart kHold, so the level stayed low for many seconds after a real cut. Lower
+//   ceiling and restart kHold, so the level stayed low for many seconds after a real cut. The
+//   base game's own long frames also come in clusters (a few a second in the mission 9 low
+//   flight, issue #195): counted at up to twice the budget and over for 0.15 s, they cut the
+//   scenery every few seconds for nothing. A scene the extra drawing makes slow is slow in
+//   every frame, and still over within half a second. Lower
 //   factors drop the farthest models first, and the game fades a model out over the last fifth
 //   of its range, so a model at the edge fades rather than pops.
 // - On time for kHold: grow back, quickly to a little below where it was late before
@@ -163,9 +167,9 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // - Unpaced (--fast) has no budget: the slider's value is used, so such runs stay the same.
 //   A gap longer than kGap (a load, a pause, the menu) starts the measure afresh.
 constexpr double kTau = 0.12;        // s, smoothing of the frame time
-constexpr double kClamp = 2.0;       // the most one frame counts, times 1/rate
+constexpr double kClamp = 1.3;       // the most one frame counts, times 1/rate (issue #195: was 2)
 constexpr double kLate = 1.05;       // frame time over budget that sheds
-constexpr double kLateFor = 0.15;    // s it must last first: one late frame is not lateness
+constexpr double kLateFor = 0.5;     // s it must last first: a few late frames are not lateness (#195: was 0.15)
 constexpr double kOnTime = 1.02;     // frame time over budget below which it may grow
 constexpr double kBestMax = 1.1;     // where the best starts, times 1/rate
 constexpr double kBestTau = 2.0;     // s
@@ -179,11 +183,15 @@ constexpr int64_t kGap = 100000000;  // ns
 constexpr double kLevels = 2.0;      // the level's top: scenery's share above 1, the actors' below
 // The actors are cut only while their own extra drawing costs this much a frame (issue #195):
 // host time of their callbacks in the second pass, or the display-list room they take, smoothed
-// over kActorTau. Below both, the scenery is already at Original and the ships are all that is
+// over kCostTau. Below both, the scenery is already at Original and the ships are all that is
 // drawn more, so the lateness comes from elsewhere and cutting them would not help.
 constexpr double kActorCheapMs = 0.5;
 constexpr double kActorCheapKb = 96.0;
-constexpr double kActorTau = 0.5;    // s
+// The scenery is cut only while its own extra drawing (the second pass's host time, less the
+// actors' callbacks, smoothed over kCostTau) costs at least kSceneryShare of the frame's budget
+// (issue #195). Below that, cutting it could not end the lateness.
+constexpr double kSceneryShare = 0.10;
+constexpr double kCostTau = 0.5;     // s
 
 struct Adaptive {
     double level = kLevels, ceiling = kLevels;
@@ -197,7 +205,9 @@ struct Adaptive {
     double factor = 1.0, actor_factor = 1.0;  // this guest frame's, for scenery and for actors
     bool started = false;
     double actor_ms = 0.0, actor_kb = 0.0;    // the actors' extra drawing a frame, smoothed
+    double scenery_ms = 0.0;                  // the scenery's extra drawing a frame, smoothed
     uint64_t frame_actor_ns = 0, frame_actor_bytes = 0;  // this guest frame's so far (drawn_in_pass)
+    uint64_t frame_pass_ns = 0;                          // and the whole pass's (pass_done)
 } s_adapt;
 
 // The actors (above): objects whose draw callback is one of these. The fighters' callback
@@ -261,12 +271,14 @@ void load_replayed() {
 void adapt(uint32_t guest_frame) {
     s_guest_frame = guest_frame;
     Adaptive& d = s_adapt;
-    {  // the actors' cost in the frame just done, smoothed over about kActorTau of guest frames
+    {  // the extra drawing's cost in the frame just done, smoothed over about kCostTau
         const uint32_t fps_now = frame_rate::target();
-        const double k = 1.0 - std::exp(-1.0 / (kActorTau * (fps_now ? fps_now : 60)));
+        const double k = 1.0 - std::exp(-1.0 / (kCostTau * (fps_now ? fps_now : 60)));
+        const uint64_t scenery_ns = d.frame_pass_ns > d.frame_actor_ns ? d.frame_pass_ns - d.frame_actor_ns : 0;
         d.actor_ms += (d.frame_actor_ns / 1e6 - d.actor_ms) * k;
         d.actor_kb += (d.frame_actor_bytes / 1024.0 - d.actor_kb) * k;
-        d.frame_actor_ns = d.frame_actor_bytes = 0;
+        d.scenery_ms += (scenery_ns / 1e6 - d.scenery_ms) * k;
+        d.frame_actor_ns = d.frame_actor_bytes = d.frame_pass_ns = 0;
     }
     const double top = max_factor();
     const uint32_t fps = frame_rate::target();
@@ -299,6 +311,9 @@ void adapt(uint32_t guest_frame) {
             if (r > kLate && at - d.over_since < (int64_t)(kLateFor * 1e9)) {
                 // Over, but not for long yet: hold. One late frame (a hitch that comes at
                 // Original too) lifts the smoothed time over kLate for a few frames only.
+            } else if (r > kLate && d.level > 1.0 && d.scenery_ms < kSceneryShare * rate_ms) {
+                // Late, but the scenery's extra drawing costs too little to be the cause: hold.
+                d.late_at = d.grow_from = at;
             } else if (r > kLate) {
                 if (!d.late) d.ceiling = std::max(0.0, d.level - kMargin);
                 d.late = true;
@@ -334,6 +349,7 @@ void adapt(uint32_t guest_frame) {
         fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %.3f %zu", guest_frame, frame, (long long)at, d.ema_ms, d.level,
                 d.ceiling, d.factor, d.actor_factor, s_marked.size());
         for (uint32_t o : s_marked) fprintf(f, " %X:%X", o, mem_r32(o + 44));  // object:its draw callback
+        fprintf(f, " cost %.3f %.3f", d.scenery_ms, d.actor_ms);
         fputc('\n', f);
         s_marked.clear();
     }
@@ -496,6 +512,8 @@ extern "C" double sfassault_draw_range_grid(double v) {
 }
 
 namespace draw_distance {
+
+void pass_done(uint64_t ns) { s_adapt.frame_pass_ns += ns; }
 
 void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns) {
     if (!is_actor(object)) return;
