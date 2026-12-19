@@ -354,8 +354,29 @@ and the ceiling lasts 20 s (Ships last and Recovery, above).
 
 One after run of mission 8 stalled for about 23 s at guest frames 36,497-36,510, while another
 session started a game; a second run had no stall, and the table gives that one. The scenery
-still reaches 8x in no frame of these stretches: the city's extra drawing costs too much at 4K.
-Making `fn_80072658`'s models cheaper to draw again is the next step for more distance here.
+still reaches 8x in no frame of these stretches: the city's extra drawing costs too much.
+
+Where the cost goes (`SFASSAULT_DRAW_TRACE` G and Q lines, guest frames 14,750-14,753, fixed 8x):
+
+- It is CPU time, not GPU time. At fixed 8x, option off, paced, the run presents 58.9 frames a
+  second at a 960x540 window and 58.8 at 3840x2160, and the GPU takes 2.2 and 2.4 ms a frame on
+  average (`GCN_STALLS`). The 29 ms above is the worst 120-frame average, not the usual cost.
+- The second pass is not slower per draw than the game. The same callback costs 7-10 us of host
+  time per KB of display list in both passes. It just draws much more: in the game's own pass
+  most of the city's objects are out of range and draw nothing, and the pass adds 1.25 MB a
+  frame at 8x and 0.78 MB at 4x (12.3 and 7.5 ms).
+- A few objects make most of it: 61 objects, of which one (0x80D42640, many parts) adds 325 KB
+  and 3.3 ms a frame alone, and the ten heaviest make 76% of the time.
+- It is not hidden: the share sets only the fade of each part, with no choice of a simpler
+  model, and the 8x frame shows far buildings that 4x does not (4% of the pixels differ at
+  guest frame 14,750). The write journal costs little (1.4 page saves a callback).
+- The renderer joins two draws only when their state and matrix are the same, so the GL draw
+  count follows the parts: 3,564 draws a frame at 8x against 1,009 at Original, 135,000
+  vertices against 54,000 (`GCN_GXSTATS`).
+
+So no small change makes this cheaper. Ways to more distance in the city: let adaptive drop the
+heaviest objects first instead of cutting every object's distance alike, or make the
+recompiled model code faster (gcn-recomp).
 
 ### Mission 4
 

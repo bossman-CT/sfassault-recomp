@@ -575,12 +575,35 @@ extern "C" void sfassault_draw_list_enter() {
     trace_point('E');
     if (!s_pass2) s_depth++;
 }
+// SFASSAULT_DRAW_TRACE: each callback's host time and display-list bytes in the game's own pass
+// (G lines), to compare with the second pass's (Q lines). Callbacks can nest.
+namespace {
+struct GameCall {
+    uint64_t t0;  // 0: not traced
+    uint32_t cur0;
+};
+GameCall s_game_call[16];
+int s_game_depth;
+}  // namespace
 extern "C" uint32_t sfassault_draw_callback(uint32_t object) {
     const uint32_t outer = s_object;
     s_object = object;
+    if (!s_pass2) {
+        if (s_game_depth < 16) {
+            GameCall& g = s_game_call[s_game_depth];
+            g.t0 = s_trace.on() ? second_pass::now_ns() : 0;
+            g.cur0 = g.t0 ? mem_r32(mem_r32(kWriteState) + 8) : 0;
+        }
+        s_game_depth++;
+    }
     return outer;
 }
 extern "C" void sfassault_draw_callback_done(uint32_t outer) {
+    if (!s_pass2 && s_game_depth > 0 && --s_game_depth < 16 && s_game_call[s_game_depth].t0 && s_trace.on()) {
+        const GameCall& g = s_game_call[s_game_depth];
+        fprintf(s_trace.f, "G %08X %08X %llu ns %u bytes%c", s_object, mem_r32(s_object + 44),
+                (unsigned long long)(second_pass::now_ns() - g.t0), mem_r32(mem_r32(kWriteState) + 8) - g.cur0, '\n');
+    }
     if (!s_pass2)  // a marked object: where the queues end after its callback, and the next flush
         for (int i = s_far_count; i-- > 0 && s_far[i].depth >= s_depth;)
             if (s_far[i].depth == s_depth && s_far[i].object == s_object) {
