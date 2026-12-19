@@ -1,0 +1,104 @@
+// Versus: the CPU players' screens (issue #188). Game > Versus > CPU screens: Hide (the
+// default) or Show.
+//
+// Versus splits the screen into one view for each player, the CPU players (versus_bots.cpp)
+// too: a half of the screen each at 2 players, a quarter each at 3 and 4. With Hide, while
+// player 1 is the only person playing (every other player in the match is a CPU), only
+// player 1's view is shown, across the whole screen. Show is the game's own split.
+//
+// Only the picture changes. The game draws every view as always, and gcn-recomp's renderer
+// shows one of them across the frame (gx::render_set_solo_view): its draws through a viewport
+// and scissor scaled from the view's box to the frame's, the other views' draws left out.
+// The game's memory, its timing and the depth it reads back from the frame (the lens flare's
+// test) are what they are with Show, so a match plays the same, a replay is exact with
+// either value, and the setting is not a guest setting.
+//
+// - 3 and 4 players: the view is a quarter of the frame, with the frame's shape, and its HUD
+//   is the full HUD drawn into the quarter. Scaled by 2, both are as in a 1-player mission.
+// - 2 players: the view is the left half, as tall as the frame. Its scene is shown twice as
+//   wide (what lay beyond the view's sides shows), and its HUD keeps its size, the pieces
+//   at the view's sides moved out to the frame's. The game culls what lies outside its own
+//   view, so the widescreen culling (wide_cull.cpp) widens its planes by 2 for it (widen()).
+// - The view: the one holding the centre of player 1's camera viewport (camera +0x6C to
+//   +0x78, fractions of the frame, at 0x802B2B00 + 4 * player), and the frame's top left
+//   quarter when that is not set.
+//
+// The players in the match: the byte at 0x802A2CB3, the number of views the camera code
+// sets up (2 to 4; 1 in a mission). The CPU players: versus_bots.cpp's ports.
+// SFASSAULT_CPU_SCREENS_LOG=1 prints each change. See docs/dev/versus-bots.md.
+#include "cpu_screens.h"
+
+#include "gx/render_gl.h"
+#include "mmu.h"
+#include "netplay.h"
+#include "settings.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+uint8_t sfa_versus_bot_ports();  // versus_bots.cpp
+
+namespace {
+
+auto& s_screens = settings::choice("game.cpu_screens", "Game/Versus", "CPU screens", {"Hide", "Show"}, 0)
+                      .help("With CPU players: Hide shows only your view, across the whole screen, while every "
+                            "other player in the match is a CPU. Show splits the screen as the original does.");
+
+constexpr uint32_t kViews = 0x802A2CB3;    // byte: the views the camera code set up
+constexpr uint32_t kCameras = 0x802B2B00;  // + 4 * player: the player's camera
+constexpr uint32_t kCamViewport = 0x6C;    // x, y, width, height: fractions of the frame
+constexpr float kFrameW = 640.0f, kFrameH = 448.0f;
+
+std::atomic<float> g_widen{1.0f};
+const bool g_log = getenv("SFASSAULT_CPU_SCREENS_LOG") != nullptr;
+
+uint32_t peek(uint32_t a) {
+    uint32_t v = 0;
+    return vm_peek32(a, &v) ? v : 0;
+}
+float peekf(uint32_t a) {
+    const uint32_t v = peek(a);
+    float f;
+    memcpy(&f, &v, 4);
+    return f;
+}
+
+// The guest thread, at the end of each guest frame.
+void frame(uint32_t frame) {
+    const int views = (int)((peek(kViews & ~3u) >> (24 - 8 * (kViews & 3))) & 0xFF);
+    bool solo = s_screens.get() == 0 && !netplay::wanted() && views >= 2 && views <= 4;
+    const uint8_t bots = sfa_versus_bot_ports();
+    for (int port = 1; solo && port < views; port++) solo = (bots >> port & 1) != 0;
+    // Player 1's view: the centre of its camera's viewport.
+    float x = 0.25f * kFrameW, y = 0.25f * kFrameH;
+    if (solo) {
+        const uint32_t cam = peek(kCameras);
+        if (cam >= 0x80000000u && cam < 0x81800000u) {
+            const float vx = peekf(cam + kCamViewport), vy = peekf(cam + kCamViewport + 4);
+            const float vw = peekf(cam + kCamViewport + 8), vh = peekf(cam + kCamViewport + 12);
+            if (vw > 0.1f && vh > 0.1f && vx >= 0.0f && vy >= 0.0f && vx + vw <= 1.001f && vy + vh <= 1.001f)
+                x = (vx + 0.5f * vw) * kFrameW, y = (vy + 0.5f * vh) * kFrameH;
+        }
+    }
+    gx::render_set_solo_view(solo ? x : -1.0f, y);
+    g_widen.store(solo && views == 2 ? 2.0f : 1.0f);
+    static int last = -1;
+    const int now = solo ? views : 0;
+    if (g_log && now != last) {
+        if (solo) fprintf(stderr, "[cpu screens] frame %u: %d players, only player 1's view, at %.0f, %.0f\n", frame, views, x, y);
+        else fprintf(stderr, "[cpu screens] frame %u: every view (%d views, CPU ports %X)\n", frame, views, bots);
+        last = now;
+    }
+}
+
+const bool g_hooked = (settings::on_guest_frame(frame), true);
+
+}  // namespace
+
+namespace cpu_screens {
+float widen() { return g_widen.load(std::memory_order_relaxed); }
+}  // namespace cpu_screens

@@ -104,6 +104,11 @@ inner half stays by the middle, and the reticle and the player labels stay on th
 culling hook (below) narrows every camera's projection by the same factor, so it widens each
 view's culling too.
 
+With player 1 against bots only, CPU screens Hide (#188, versus-bots.md, "CPU screens")
+shows player 1's view alone, full screen. It is chosen before the widescreen plan, so the
+frame then has one scene across it and is widened as a one-player frame. At 2 players that
+view is twice as wide as the game's, so the culling factor is doubled.
+
 ## HUD placement
 
 `src/widescreen.cpp` sets the anchor split to 0.5 (`gx::render_set_wide_anchor`). A 2D draw

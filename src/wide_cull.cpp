@@ -18,11 +18,14 @@
 //   joint the game's pass drew, so nothing is drawn twice. An object draw distance marked (one
 //   the game didn't draw, or drew faded) is drawn whole, to the wide frame's edges.
 //
-// At 4:3 (widescreen off) nothing is marked and every verdict is the game's.
+// The factor is the shown aspect over 4:3. A 2-player solo view (cpu_screens.h, #188) shows
+// the half view over the whole frame, so it doubles the factor.
+// At 4:3 (widescreen off), with no solo view, nothing is marked and every verdict is the game's.
 // SFASSAULT_WIDE_CULL=0 turns it off at widescreen, to compare; SFASSAULT_WIDE_CULL_LOG=1 prints
 // counts every 600 frames. See docs/dev/widescreen.md.
 #include "wide_cull.h"
 
+#include "cpu_screens.h"
 #include "draw_distance.h"
 #include "gx/render_gl.h"
 #include "runtime.h"
@@ -64,6 +67,10 @@ void wf(uint32_t a, float f) {
     memcpy(&u, &f, 4);
     mem_w32(a, u);
 }
+
+// The aspect of the picture the game's view is shown in: the frame's, times the factor a
+// 2-player match against a CPU widens player 1's half view by (cpu_screens.h).
+float view_aspect() { return gx::render_aspect() * cpu_screens::widen(); }
 
 bool enabled() {
     static const bool on = [] {
@@ -109,7 +116,7 @@ Verdict test(uint32_t sphere) {
 }
 
 bool active() {
-    return enabled() && s_valid && gx::render_aspect() > 4.0f / 3.0f + 1e-3f && mem_r32(kMode) == 2;
+    return enabled() && s_valid && view_aspect() > 4.0f / 3.0f + 1e-3f && mem_r32(kMode) == 2;
 }
 
 struct Log {
@@ -136,7 +143,7 @@ bool widen_view(SavedView* saved) {
     const float sn = rf(cam + kConeSin), cs = rf(cam + kConeCos), ratio = rf(cam + kConeRatio);
     if (!(cs > 1e-4f) || !(sn > 0.0f) || !std::isfinite(ratio)) return false;
     // The wide half-angle: its tangent times the factor the frame is wider by (4/3 at 16:9).
-    const double k = gx::render_aspect() / (4.0 / 3.0);
+    const double k = view_aspect() / (4.0 / 3.0);
     const double t = (double)sn / cs, tw = t * k;
     const double a = std::atan(tw);
     saved->camera = cam;
@@ -166,7 +173,7 @@ void restore_view(const SavedView& saved) {
 // as the game does, with the x row narrowed by the factor gcn-recomp narrows a wide frame's x
 // by (3/4 at 16:9), which makes them the wide frame's planes.
 extern "C" void sfa_cull_planes(double m0, double m32, double m44, double k2, double k1, double k0) {
-    const float aspect = gx::render_aspect();
+    const float aspect = view_aspect();
     s_valid = aspect > 4.0f / 3.0f + 1e-3f;
     if (!s_valid) return;
     const float s = (4.0f / 3.0f) / aspect;
