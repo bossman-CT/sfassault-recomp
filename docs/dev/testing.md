@@ -153,7 +153,14 @@ screenshot instead.
 ## Limits
 
 - **No save states.** gcn-recomp runs the game's threads as host threads, so their state
-  can't be saved and restored. Fast-forwarding a route is the substitute.
+  can't be saved and restored. Fast-forwarding a route is the substitute (#189 has the
+  parked design for real save states).
+- **A replay goes as fast as the game's own code runs.** With `--fast`, the guest threads
+  keep one core busy, and drawing, the scale and the GPU cost little. Turning drawing off
+  saves only about 15%. In the long playthrough `20261218-210948`, frame 460000 (mission 9)
+  takes about 27 minutes. Frame dumps cost nothing before the stretch you look at if you
+  limit them with `GCN_DUMP_RANGE`. The quantised paired-single loads and stores were
+  30-50% of the guest time in some stretches; the runtime now does them inline (#192).
 - **Replays follow the inputs, not the outcome.** A change to the game's own code (a patch
   in `recomp/patches.txt`) can make a replay go somewhere else. The runtime prints
   `the replay has parted from its recording` when it notices. Rendering changes don't
