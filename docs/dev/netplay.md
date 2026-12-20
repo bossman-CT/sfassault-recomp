@@ -119,7 +119,10 @@ The issue suggests agreeing on unlock flags rather than sending card files. Two 
    the unlock flags' addresses found first. That work overlaps with the "unlock everything"
    cheat on the roadmap.
 
-Option 2 fits the issue best. Option 1 is a fallback until the flags are known. Either way, the
+Option 2 fits the issue best. Option 1 is a fallback until the flags are known. The versus
+flags are now known (#203, [save-data.md](save-data.md)): stages at body +0xAA (16 bytes),
+rules at +0xBA (8), Peppy +0xC2 and Wolf +0xC3, in both RAM copies of the body (0x8029E460 and
+0x802A074C). `src/cheats/unlock.cpp` sets them the way option 2 would. Either way, the
 card is a scratch copy during a match. Saves the game makes then are thrown away, so a player's
 real card is never touched.
 

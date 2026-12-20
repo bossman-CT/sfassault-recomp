@@ -28,6 +28,7 @@ yet), and this project adds nothing of its own so far.
 | Window mode choice, VSync, frame cap, music and effects volume, statistics | planned (stage 3) |
 | Controls > Players and Controls > Remap (#40): [Controls](#controls) | done |
 | Quality of life (#41), cheats, this game's own entries in `src/` | planned |
+| Cheats > Unlocks (#203): Peppy, Wolf, every versus stage, every versus rule (`src/cheats/unlock.cpp`, layout in [save-data.md](save-data.md)) | done |
 | A `GCN_OVERLAY` CMake option | not done: the overlay is always built into the desktop executable |
 
 Notes from building it:
@@ -629,6 +630,13 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 |---|---|---|---|
 | Player | Infinite health; infinite ammo; infinite bombs | here | M5 |
 | Unlocks | Unlock everything (missions, medals, versus content, bonus extras), with a warning before it touches a save | here | M5 |
+
+Unlocks (#203) has a button for Peppy, Wolf, every versus stage and every versus rule. A button
+asks first, since the change is permanent on the card, and the first one in a run backs the card
+up (`memcard_a.<date>.backup.raw`). The flags are set in both of the game's copies of its save
+body at the end of a guest frame, once a save is loaded, and the game writes them at its next
+save with its own checksum. Using one sets `cheats.unlocks_used` (the `Cheat` flag; hidden, kept
+in settings.txt). Not in netplay. Missions, medals and bonus extras are still to do.
 
 Every entry here carries the `Cheat` flag, which turns on the speedrun page's "modified run"
 marker.
