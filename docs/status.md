@@ -136,8 +136,10 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       find their way round the stage on a map made with the game's collision rays, and pick
       up and use weapons (#155). Step 3 is done: R and L on Select Player add and remove CPU
       players, with a "CPU" tag on their panels (#159). Against bots only, player 1's view
-      fills the screen (Game > Versus > CPU screens; #188). Still to do: vehicles, netplay,
-      teams and the CPU's character
+      fills the screen (Game > Versus > CPU screens; #188). Step 4 is done: an Expert skill,
+      a harder Hard, shots only at an opponent in sight, rolls when hit or locked on, lead,
+      a charged shot, the target and the items by value (#184). Still to do: vehicles,
+      netplay, teams, scope weapons and the CPU's character
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
