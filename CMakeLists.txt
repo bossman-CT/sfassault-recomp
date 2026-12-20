@@ -72,6 +72,13 @@ foreach(_target sfassault sfassault_bench)
   endif()
 endforeach()
 
+# A build of the game builds the benchmark too. The benchmark has stubs for the renderer and
+# the controllers, so a new call from src/ can break its link while the game's still works,
+# and CI, without a disc, builds neither (#187).
+if(TARGET sfassault AND TARGET sfassault_bench)
+  add_dependencies(sfassault sfassault_bench)
+endif()
+
 # The app icon (original art, assets/icon/README.md) and version information in the exe.
 # src/app_icon.cpp gives the same icon to the game window, for the title bar and the taskbar.
 if(WIN32 AND TARGET sfassault)
