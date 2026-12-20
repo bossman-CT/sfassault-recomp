@@ -54,6 +54,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/free_aim.cpp ${CMAKE_SOURCE_DIR}/src/netplay_checks.cpp
           ${CMAKE_SOURCE_DIR}/src/versus_bots.cpp ${CMAKE_SOURCE_DIR}/src/bot_nav.cpp
           ${CMAKE_SOURCE_DIR}/src/cpu_screens.cpp
+          ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
 

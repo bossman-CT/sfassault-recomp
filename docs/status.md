@@ -141,6 +141,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       a charged shot, the target and the items by value (#184). Still to do: vehicles,
       netplay, teams, scope weapons and the CPU's character
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
+      (Cheats > Unlocks has Peppy, Wolf, every versus stage and every versus rule, #203;
+      missions, medals and bonus extras are still to do)
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
 - [x] Import a save from Dolphin or a console (.gci, .gcs, .sav, a GCI folder or a raw card of
