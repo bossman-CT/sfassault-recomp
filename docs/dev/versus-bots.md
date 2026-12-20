@@ -162,6 +162,19 @@ and gcn-recomp's solo view (`render_set_solo_view`, graphics.md, "Solo view").
 - **Replays:** the bots' pads are in the input log, but the bot ports are not. Replay a bot
   recording with `--set=game.versus_bots=N` to show the one view. The guest and the state
   hashes are the same with Hide and Show.
+- **Cost** (#204): the game still draws every view, but the port's extra drawing (the second
+  pass: draw distance and the widescreen culling, `docs/dev/second-pass.md`) is left out for
+  the views that are not shown. The renderer leaves their draws out anyway, so the picture is
+  the same: in the test, 80 window and frame dumps of a 4-player round were byte-identical
+  with and without the change. The pass ran once for each view, so in a 4-player match it
+  cost four times as much as in a mission. `cpu_screens::view_hidden()` tells the pass's
+  users when the view being drawn is hidden:
+  - the view being drawn: its index is the word at `0x80385B14` (r13 is `0x8038D120`; sda
+    -30220, which `fn_80072930` reads for the view's draw distance). 0 to 3 are the split
+    views; 4 is the camera that shows the countdown across the whole screen.
+  - the view's box: its entry in the view array (`0x8029B2F0` + 0xBC x view) holds the
+    viewport's width and height at +0x18 and +0x1C and its centre at +0x24 and +0x28, in the
+    640 x 448 frame. A view whose box does not hold the point the renderer shows is hidden.
 - **Logs:** `SFASSAULT_CPU_SCREENS_LOG=1` prints each change of the decision.
   `GCN_SOLO_LOG=1` prints the renderer's views and how many draws it maps and leaves out.
 
@@ -208,7 +221,17 @@ collision rays, and keep it until the next menu.
 - **Budget:** 1440 rays a second for each bot (about 5 % of a core), 5 times as many in the
   first 20 s of a match (the countdown). Spare rays scan the 4 rings of columns around the
   bot, then the stage in a spiral from the first bot's start, 320 units each way. Katina has
-  about 100,000 cells when the spiral is complete (about 13 MB).
+  about 100,000 cells when the spiral is complete (about 13 MB), Corneria 103,041.
+- **Spare rays' time** (#204): the rays run on the guest thread, so they add to every frame.
+  The spare rays (the rings and the spiral) come out of an allowance of host time for each
+  guest frame, which all the bots share: 0.5 ms in the warm-up, 0.25 ms after it. The map and
+  the spiral are shared too, so they fill as fast with one bot as with three. Before, the
+  allowance was the ray count alone: in a 4-player match on Corneria the three bots took
+  3.5 ms of each guest frame until the spiral was complete (about 1,400 frames, the countdown
+  and the first seconds of the round), a third of the guest thread's time. Now they take
+  about 1.45 ms, and the spiral takes about 60 s on Corneria. The rest (about 0.9 ms a frame
+  for three bots) is the line of sight, the path checks and one write journal for each bot's
+  update.
 - **Line of sight:** one ray a bot update from the bot's head to the opponent's chest.
 
 ### Items

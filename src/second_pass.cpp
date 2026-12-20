@@ -1,6 +1,8 @@
 // The second pass (second_pass.h): the game's own drawing as on the console, then the objects
 // the features marked drawn again off the guest's clock. See docs/dev/second-pass.md.
 #include "second_pass.h"
+
+#include "cpu_screens.h"
 #include "draw_distance.h"
 
 #include "runtime.h"
@@ -984,7 +986,8 @@ extern "C" void sfassault_queue_walk_done() {
 // ---- second_pass.h ----
 
 void second_pass::mark(Feature feature) {
-    if (s_pass2 || !s_object) return;
+    // A view that the screen does not show (cpu_screens.h): its draws are left out anyway.
+    if (s_pass2 || !s_object || cpu_screens::view_hidden()) return;
     if (s_far_count && s_far[s_far_count - 1].object == s_object && s_far[s_far_count - 1].depth == s_depth) {
         s_far[s_far_count - 1].features |= feature;
         return;

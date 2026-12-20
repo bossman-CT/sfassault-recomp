@@ -8,4 +8,10 @@ namespace cpu_screens {
 // The widescreen culling (wide_cull.cpp) widens its planes by it too. Any thread.
 float widen();
 
+// The game is drawing a view of the split screen that is not shown now: one of the CPU
+// players' views while only player 1's is shown (issue #204). The renderer leaves its draws
+// out, so the port's extra drawing for it (the second pass: draw distance, widescreen
+// culling) is of no use, and costs as much as for the shown view. Guest thread.
+bool view_hidden();
+
 }  // namespace cpu_screens

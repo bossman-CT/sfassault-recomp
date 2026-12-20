@@ -29,11 +29,13 @@
 #include "bot_nav.h"
 
 #include "frame_rate.h"
+#include "gx/render.h"
 #include "mmu.h"
 #include "runtime.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -67,6 +69,9 @@ constexpr int kExplore = 4;       // rings of cells around the bot that spare ra
 constexpr int kSpiral = 160;      // then rings about the first bot's start: 320 units each way
 constexpr float kWarmUp = 20.0f;  // s at the start of a match (the countdown) with more rays
 constexpr int kWarmUpRays = 5;    // times as many
+// Host time per guest frame for the spare rays (the scan around a bot and the spiral), shared by
+// all the bots (issue #204): ms, in the warm-up and after it.
+constexpr double kSpareWarmMs = 0.5, kSpareMs = 0.25;
 
 const int kDx[8] = {1, 1, 0, -1, -1, -1, 0, 1};
 const int kDz[8] = {0, 1, 1, 1, 0, -1, -1, -1};
@@ -201,6 +206,28 @@ private:
     static uint32_t block_;
 };
 uint32_t Caster::block_ = 0;
+
+// The spare rays' allowance (kSpareMs): the rays run on the guest thread, and in a 4-player
+// match the guest already takes longer than a frame at 120 (issue #204). With the allowance
+// counted in rays alone, three bots in the warm-up took a third of the guest thread's time on
+// Corneria. The map and the spiral are shared, so a shared allowance fills them as fast with one
+// bot as with three. Guest thread only.
+uint32_t g_spare_frame = ~0u;
+double g_spare_ms = 0.0;
+class Spare {
+public:
+    explicit Spare(bool warm) {
+        const uint32_t frame = gx::g_frames_submitted.load(std::memory_order_relaxed);
+        if (frame != g_spare_frame) g_spare_frame = frame, g_spare_ms = warm ? kSpareWarmMs : kSpareMs;
+    }
+    bool left() const { return g_spare_ms > 0.0; }
+    // Scans a column out of the allowance.
+    template <class F> void spend(F&& f) {
+        const auto t0 = std::chrono::steady_clock::now();
+        f();
+        g_spare_ms -= std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+};
 
 // Scans a column for floors, from kScanUp above `ref` down. False: not enough rays left.
 bool scan(Caster& k, int ix, int iz, float ref) {
@@ -404,6 +431,7 @@ void update(int port, CPU* c, const Request& req) {
     const int fps = frame_rate::target() ? (int)frame_rate::target() : 60;
     const bool warm = g_last[port].serial < (uint32_t)(kWarmUp * (float)fps);
     Caster k(c, std::max(8, kRaysPerSecond / std::max(fps, 1)) * (warm ? kWarmUpRays : 1));
+    Spare spare(warm);
     Route r;
     r.serial = ++g_last[port].serial;
     Last& last = g_last[port];
@@ -520,18 +548,19 @@ void update(int port, CPU* c, const Request& req) {
     // Spare rays: scan the columns near the bot, then the stage in a spiral from where the
     // first bot stood.
     if (sf >= 0) {
-        for (int ring = 1, idx = 0, tries = 0; ring <= kExplore && k.can(6) && tries < 400; tries++) {
+        for (int ring = 1, idx = 0, tries = 0; ring <= kExplore && k.can(6) && spare.left() && tries < 400; tries++) {
             int dx, dz;
             ring_cell(ring, idx, &dx, &dz);
             if (++idx >= 8 * ring) idx = 0, ring++;
-            if (!find(sx + dx, sz + dz)) scan(k, sx + dx, sz + dz, feet);
+            if (!find(sx + dx, sz + dz)) spare.spend([&] { scan(k, sx + dx, sz + dz, feet); });
         }
         if (!g_spiral.set) g_spiral = {true, sx, sz, 1, 0, feet};
-        for (int tries = 0; g_spiral.ring <= kSpiral && k.can(6) && tries < 4000; tries++) {
+        for (int tries = 0; g_spiral.ring <= kSpiral && k.can(6) && spare.left() && tries < 4000; tries++) {
             int dx, dz;
             ring_cell(g_spiral.ring, g_spiral.idx, &dx, &dz);
             if (++g_spiral.idx >= 8 * g_spiral.ring) g_spiral.idx = 0, g_spiral.ring++;
-            if (!find(g_spiral.cx + dx, g_spiral.cz + dz)) scan(k, g_spiral.cx + dx, g_spiral.cz + dz, g_spiral.ref);
+            if (!find(g_spiral.cx + dx, g_spiral.cz + dz))
+                spare.spend([&] { scan(k, g_spiral.cx + dx, g_spiral.cz + dz, g_spiral.ref); });
         }
     }
     r.cells = (int)g_map.size();
