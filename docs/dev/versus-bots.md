@@ -1,6 +1,6 @@
 # Versus sparring bots
 
-Issues #153, #155 and #159, the first steps of #50. The original game has no computer players:
+Issues #153, #155, #159 and #184, the first steps of #50. The original game has no computer players:
 versus needs two to four people. This adds an optional sparring bot that fights on foot,
 finds its way round the stage and picks up weapons. The code is `src/versus_bots.cpp` (the
 bot) and `src/bot_nav.cpp` (the map and the paths).
@@ -8,7 +8,8 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
 ## What it does
 
 - **Settings:** Game > Versus > **Versus bots** (0 to 3, default 0) and **Bot skill** (Easy,
-  Normal, Hard; default Hard). In `settings.txt`: `game.versus_bots` and `game.bot_skill`.
+  Normal, Hard, Expert; default Hard). Expert (#184) is the fourth choice, so a saved value
+  keeps its meaning. In `settings.txt`: `game.versus_bots` and `game.bot_skill`.
   The setting is the number of bots at the start of each versus session.
 - **On Select Player** (#159): player 1's **R** adds a CPU player to the next empty panel,
   and **L** removes the last one. On the keyboard (default keys): **W** and **Q**. On a
@@ -22,15 +23,29 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
   vehicle as usual. On Select Player, each bot presses A by itself: profile (Guest),
   character (the port's default) and handicap. Then you press Start.
 - **In the match, on foot:**
-  - **Goal:** the nearest opponent. When the bot has only the blaster, the goal is the
-    nearest item in range instead. When its health is low, the goal is the nearest item of
-    a type that heals, or of a type that it has not tried yet (see "Items").
+  - **Goal:** an opponent (see "Target"), or the item that is worth the most for its
+    distance, when one is near enough (see "Items").
+  - **Target:** the opponent that seems nearest. An opponent on another level seems farther
+    (1.5 times the height), one with little health seems nearer (the skill's focus), and the
+    one that it fights already seems 8 units nearer, so that it does not swap between two. A
+    player with no health (down, until the next life) is not a target.
   - **Walking:** the bot follows a path to its goal over a map of the stage (see
     "Navigation"). It jumps up and drops down where the path says.
   - **Fighting:** with the opponent in sight, on its own level (within 4 units of height) and
     within 45 units, the bot fights. It pitches its aim at the opponent's chest, keeps a
     middle range (18 to 45 units) and dodges to the side (Single Stick: L + stick rolls; Dual
-    Stick: the stick strafes). It shoots when its aim is close.
+    Stick: the stick strafes). The time between rolls depends on the skill. Hard and Expert
+    also roll at once when a hit takes health, to the other side.
+  - **Shooting** (#184): the bot shoots only at an opponent that it sees, within 80 units.
+    With a lock (the lock table), the game turns the shot to the opponent and leads it, so
+    an aim within 10 degrees is enough. Without a lock the shot flies where the bot aims, so
+    the bot shoots only with its aim on the opponent's body (about 1.2 units each side) where
+    the opponent is now. Hard and Expert aim ahead of a moving opponent for that (the shot
+    flies at about 167 units a second). The old bot also shot at the position that it acted
+    on (up to 0.5 s old), within 6 to 14 degrees: many of those shots went past.
+  - **Charged shot** (Expert): from beyond 22 units it holds fire to charge the blaster. It
+    lets go when the charge is at level 1 and it has a shot (a lock, or its aim on the body).
+    Without a shot it keeps the charge. A charged hit took 120 or more health in the tests.
   - **No path:** when the map has no way to the opponent (for example to a high roof), the
     bot goes to the closest point that it can reach and fights from there.
   - **Stuck:** when the bot moves less than 2.5 units in 2.5 s, or gets no closer on its path
@@ -47,14 +62,24 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
   Single Stick. Dual Stick and R Button Run work too, but only Single Stick was tested.
 - **Skill:**
 
-  | Skill | Reaction delay | Aim error | Time between shots | Aim needed to shoot | Item range | Weak below |
-  |---|---|---|---|---|---|---|
-  | Easy | 0.5 s | 10 degrees | 1.1 s | 14 degrees | 25 units | 25 % health |
-  | Normal | 0.25 s | 5 degrees | 0.55 s | 9 degrees | 40 units | 40 % health |
-  | Hard | 0.1 s | 1.5 degrees | 0.3 s | 6 degrees | 55 units | 50 % health |
+  | Skill | Reaction delay | Made up for | Aim error | Time between shots | Lead | Rolls | Roll when hit | Focus | Item range | Greed | Charge |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | Easy | 0.5 s | none | 10 degrees | 1.1 s | none | every 5 s | never | 0 | 25 units | 0 | no |
+  | Normal | 0.25 s | none | 5 degrees | 0.55 s | none | every 3 s | 15 % | 0 | 40 units | 0 | no |
+  | Hard | 0.08 s | half | 1.2 degrees | 0.22 s | 60 % | every 2 s | 50 % | 10 units | 70 units | 0.5 | no |
+  | Expert | 0.04 s | all | 0.5 degrees | 0.14 s | full | every 1.2 s | 90 % | 20 units | 90 units | 1 | yes |
 
-  The reaction delay is the age of the opponent positions that the bot acts on. The aim error
-  is how far its aim wanders from the opponent.
+  - **Reaction delay:** the age of the opponent positions that the bot acts on. **Made up
+    for:** the part of that delay that it makes up for, from the opponent's velocity then.
+  - **Aim error:** how far its aim wanders from the opponent.
+  - **Lead:** how far ahead of a moving opponent it aims, for a shot without a lock.
+  - **Rolls:** the time between its rolls while it fights, on average (Single Stick).
+  - **Focus:** how much nearer an opponent with no health left seems (it goes for the
+    weakest). **Greed:** how much it wants items that it does not need now (see "Items").
+  - Weak below (health, as a part of full, below which it goes for items that heal): 25 %,
+    40 %, 50 % and 60 %.
+  - Before #184 Hard had a 0.1 s delay, a 1.5 degree aim error, 0.3 s between shots, and the
+    rolls and the items of Normal. See "Measures" for what the changes did.
 
 With 0 bots the input filter does nothing, so Original play stays exact. It only reads guest
 memory, to see the versus menus, so that R on Select Player can add a bot.
@@ -198,18 +223,34 @@ collision rays, and keep it until the next menu.
 | pilot +0x201 | Byte: 0 while the blaster is in hand. Byte +0x200 keeps the last picked weapon's value for a while |
 | pilot +0x218 | The blaster's ammo, u16 (0xFFFF) |
 | pilot +0x21C .. +0x226 | The ammo of the picked weapons, u16 each (item types 0 to 4 seen on Katina: 10, 5, 5, 10 and 200 at pickup) |
+| pilot +0x24E | u16: the blaster's charge. Level 1 from 0x3200 ([free-aim.md](free-aim.md), "Lock-on") |
 | pilot +0x632 | Byte: the weapon slots in use (1: the blaster only) |
 | pilot +0x633 | Byte: the item type of the latest pickup (0xFF at the start) |
 
 An item object goes away when a player takes it. A new one comes later, maybe in another
 place. A pilot takes an item within about 3 units.
 
-The bots learn which item types heal: when a bot's health goes up within 1 s after it takes an
-item, that type heals. A type that did not heal, a weak bot leaves alone. What the bots learn
-stays until the game closes. The bot keeps the item that it picked until
-the item goes, or for at most 12 s (4 s when it has no path to it). It does not go back to an
-item that it gave up on. With an opponent in sight within 18 units, a bot with good health
-fights first.
+The bots learn what each item type does (#184). When a bot takes an item, it looks at what went
+up within 1 s: its health (the type heals), its weapon slots or ammo (the type arms), or
+nothing (another kind, such as a barrier). What the bots learn stays until the game closes.
+
+The bot goes for the item that is worth the most for its distance: an item is a goal when it
+is nearer than its worth times the skill's item range. The way counts 2 units for each unit
+of height, and an item more than 6 units above or below is left. The worth, about 0 to 1.5:
+
+- An item of a type not known yet: 1 when the bot needs health or a weapon, else 0.6 times
+  the skill's greed.
+- An item that heals: 1 plus the missing part of the health when the bot is weak (below the
+  skill's "weak"); else 1.5 times the greed times the missing part (above 15 % missing).
+- An item that arms: 1 when the bot has only the blaster or no ammo; else 0.4 times the greed.
+- Another kind: 0.4 times the greed.
+
+So Easy and Normal (greed 0) go only for what they need, as before. Hard and Expert also
+stock up on ammo and take the other kinds when the way is short. The full health is the most
+health that the pilot had in this life: it is not the same for each character (480 and 660 in
+the tests). The bot keeps the item that it picked until the item goes, or for at most 12 s
+(4 s when it has no path to it). It does not go back to an item that it gave up on. With an
+opponent in sight within 18 units, a bot with good health fights first.
 
 ### The stage
 
@@ -271,6 +312,66 @@ the bot locked on player 1, and -1 while a wall was between them.
 - In a netplay session (`netplay::wanted()`) there are no bots. The other side would not see
   them.
 
+## Measures
+
+Issue #184. Bot against bot, from boot, hidden, with test switches (environment variables, not
+settings):
+
+- `SFASSAULT_BOT_SKILLS=a,b,c,d`: each port's skill (0 Easy to 3 Expert; `-` the setting).
+- `SFASSAULT_BOT_IGNORE_P1=1`: the bots leave player 1 alone. With 3 players and 2 bots,
+  player 1 stands still and the two bots (Guest, Single Stick) fight each other.
+- `SFASSAULT_BOT_P1=1`: in the match, player 1 is a bot too. Player 1's profile in the scripted
+  menus is Dual Stick, and the bot plays it badly (1 hit against 34 in the test), so the
+  measures below use the 3-player match.
+- `SFASSAULT_BOT_STATS=1`: a `[botstats]` line for each player every 10 s and 3 frames before
+  `GCN_EXIT_AT_FRAME`: shots (presses of fire), blind (no lock and no sight), near (aimed within
+  the target's body where it is now), locked, hits and damage (drops of the opponent's health;
+  with 2 players in the fight they are the other's), kills, deaths and the mean time to kill.
+
+The match is the default one: the first to 3 kills wins. Ports 2 and 3 have different
+characters (480 and 660 health), so each pair played in both port orders, on Katina, Simple
+Map 1 and Simple Map 2: 6 matches a pair. The menus are the `vs-katina.txt` host script of
+`tools\netplay-scripts` up to the setup, then 0, 3 or 4 rights on Select Stage. The script
+needs no memory card in `saves\` (a card from an earlier run changes the menus). Live runs are
+not repeatable, so a pair can give 4-2 in one set and 3-3 in the next.
+
+Before #184 (the bots of #155 and #159):
+
+| Pair | Matches won | Kills |
+|---|---|---|
+| Normal against Easy | 6-0 | 18-5 |
+| Hard against Normal | 6-0 | 18-6 |
+
+| Skill | Shots | Hits | Near | Blind | Time to kill |
+|---|---|---|---|---|---|
+| Easy | 745 | 8.7 % | 44 % | 14 | 67 s |
+| Normal | 2328 | 10.7 % | 60 % | 16 | 47 s |
+| Hard | 1202 | 14.5 % | 74 % | 8 | 32 s |
+
+After (the last set, 18 matches):
+
+| Pair | Matches won | Kills |
+|---|---|---|
+| Normal against Easy | 6-0 | 18-9 |
+| Hard against Normal | 5-1 | 16-6 |
+| Expert against Hard | 3-2 (one match not done) | 12-9 |
+
+| Skill | Shots | Hits | Near | Blind | Time to kill |
+|---|---|---|---|---|---|
+| Easy | 481 | 20.6 % | 83 % | 6 | 52 s |
+| Normal | 1431 | 18.0 % | 85 % | 15 | 51 s |
+| Hard | 2973 | 10.5 % | 83 % | 17 | 60 s |
+| Expert | 1472 | 9.2 % | 84 % | 0 | 63 s |
+
+- **Shooting at nothing** (Cody, at Hard): before, a quarter of Hard's shots and more than
+  half of Easy's went past the opponent's body. After, about 1 in 6 for each skill. The
+  shots that still go past are mostly at an opponent that rolls between the shot and the hit.
+- **Time to kill** went up for Hard and Expert: they roll, and a rolling bot is hard to lock.
+  Their hit rate is low because they shoot at a rolling bot. Against a person who does not
+  roll as much, they hit more.
+- **Expert against Hard:** over the three sets with the charged shot, Expert won 9 matches
+  and Hard 5 (kills 37-29). The edge is real but small.
+
 ## Limits
 
 - **Map:** the map starts empty in each match, so the first paths are guesses. Ledges with
@@ -278,14 +379,16 @@ the bot locked on player 1, and -1 while a wall was between them.
   bot finds out when it fails a step, and tries another way.
 - **High places:** the bot cannot reach a place more than a jump above every floor near it
   (the roofs and high platforms on Katina). It waits below and fights from there.
-- **Items:** the bot knows only which item types healed it before. The item range is
-  horizontal; an item more than 6 units above or below is left.
-  It does not know which weapon is which: it uses every picked weapon in the same way.
+- **Items:** the bot knows only what each item type did when a bot took it before (heals,
+  arms, other). An item more than 6 units above or below is left. It does not know which
+  weapon is which: it uses every picked weapon in the same way, and values every weapon the
+  same.
+- **Scope:** the bot does not look through a weapon's scope (X).
 - **Weapon change:** only with Single Stick (the Guest's). Dual Stick uses the C-stick to aim.
 - **Vehicles:** the bot does not enter vehicles. In a vehicle it holds the pad neutral.
-- **Teams:** the bot attacks the nearest opponent, also a team mate.
-- **Death:** the bot does not know an opponent's health. It treats every player with a
-  pilot as alive.
+- **Teams:** the bot attacks any other player, also a team mate.
+- **Health:** the bot reads each opponent's health (pilot +0xDE) for its target choice. Full
+  health is not the same for each character, so the focus counts health up to 600.
 - **Crates:** the rays do not hit the crates on Katina, and the gun's lock-on sees through
   them too. So the bot can shoot a crate close by. The crate blows up, and in the tests the
   bot lost 400 of its 480 health that way.
@@ -297,8 +400,10 @@ the bot locked on player 1, and -1 while a wall was between them.
 
 - Vehicles: Arwing and Landmaster bots, and leaving a vehicle
 - Bots in netplay: the host runs them and sends their input like a remote player's
-- Teams, and an opponent's health (to skip a defeated opponent)
-- Item types: a choice by weapon strength and need
+- Teams
+- Item types: which weapon is which, a choice by weapon strength, and a use for each (the
+  scope weapons at range, the blast weapons away from walls)
+- Cover: a place out of the opponent's sight while the bot waits for health or a charge
 - A map cache per stage under `saves/`, so that the first match on a stage starts with a map
 
 ## Tests
@@ -346,6 +451,18 @@ the bot locked on player 1, and -1 while a wall was between them.
    three times and Start (`4420:R:5,4450:A:5,4520:A:5,4590:A:5,4700:START:5`). Replay the
    recording with `--set=game.versus_bots=0` and compare the frames: in the test, 261 of
    261 frames from 4400 to 7000 were identical.
-8. Replay a bot match's recording (`saves\inputs\<stamp>`) with bots at 0
+8. The measures (see "Measures"): 3 players (one down on Number of Players), 2 bots, player 1
+   left alone, a skill for each bot, then the `[botstats] end` lines:
+
+   ```powershell
+   $env:SDL_AUDIODRIVER = 'dummy'
+   $env:GCN_EXIT_AT_FRAME = '20000'
+   $env:SFASSAULT_BOT_IGNORE_P1 = '1'; $env:SFASSAULT_BOT_STATS = '1'; $env:SFASSAULT_BOT_SKILLS = '-,3,2'
+   $env:GCN_INPUT = '<vs-katina.txt host line up to 3903:A:5, with 3715:SD:5 before 3750:A:5>,4550:A:5,4700:A:5,4960:A:5,5100:A:5,5250:A:5,5450:START:5'
+   .\build\sfassault.exe --hidden --fast --scale=1 --no-input-log --settings=<an empty file> --set=game.versus_bots=2 2> stats.txt
+   ```
+
+   For Simple Map 1 or 2, add 3 or 4 rights on Select Stage (`4100:SR:6,4250:SR:6,...`).
+9. Replay a bot match's recording (`saves\inputs\<stamp>`) with bots at 0
    (`--set=game.versus_bots=0`) and the same dump arguments, and compare the frames with
    `tools\frame_diff.py`. They are identical.
