@@ -28,14 +28,24 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
   - **Target:** the opponent that seems nearest. An opponent on another level seems farther
     (1.5 times the height), one with little health seems nearer (the skill's focus), and the
     one that it fights already seems 8 units nearer, so that it does not swap between two. A
-    player with no health (down, until the next life) is not a target.
+    player with no health (down, until the next life) is not a target. When player 1 is the
+    only person in the match (#205), player 1 seems nearer by the skill's "Prefer player 1"
+    distance, so Hard and Expert go for the person first. With two or more persons (netplay,
+    a second controller) no one is preferred.
   - **Walking:** the bot follows a path to its goal over a map of the stage (see
     "Navigation"). It jumps up and drops down where the path says.
   - **Fighting:** with the opponent in sight, on its own level (within 4 units of height) and
     within 45 units, the bot fights. It pitches its aim at the opponent's chest, keeps a
     middle range (18 to 45 units) and dodges to the side (Single Stick: L + stick rolls; Dual
     Stick: the stick strafes). The time between rolls depends on the skill. Hard and Expert
-    also roll at once when a hit takes health, to the other side.
+    also roll when a hit takes health, to the other side, and when the opponent locks on.
+    - **Rolls and aim** (#205): the pilot cannot turn during a roll (0.25 s), nor for about
+      0.45 s after it, so each roll costs the bot its aim for most of a second. So it does
+      not roll while it has a shot, and a roll on a hit or on a lock also waits for the time
+      between rolls (before, the bots chained rolls).
+    - **Turning:** the stick turns the pilot at about 0.01 degrees a frame (at 120 frames a
+      second) for each stick unit. The bot pushes it up to the end (100). Before #205 it
+      pushed up to 80: a 30 degree turn took a third of a second.
   - **Shooting** (#184): the bot shoots only at an opponent that it sees, within 80 units.
     With a lock (the lock table), the game turns the shot to the opponent and leads it, so
     an aim within 10 degrees is enough. Without a lock the shot flies where the bot aims, so
@@ -62,18 +72,21 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
   Single Stick. Dual Stick and R Button Run work too, but only Single Stick was tested.
 - **Skill:**
 
-  | Skill | Reaction delay | Made up for | Aim error | Time between shots | Lead | Rolls | Roll when hit | Focus | Item range | Greed | Charge |
-  |---|---|---|---|---|---|---|---|---|---|---|---|
-  | Easy | 0.5 s | none | 10 degrees | 1.1 s | none | every 5 s | never | 0 | 25 units | 0 | no |
-  | Normal | 0.25 s | none | 5 degrees | 0.55 s | none | every 3 s | 15 % | 0 | 40 units | 0 | no |
-  | Hard | 0.08 s | half | 1.2 degrees | 0.22 s | 60 % | every 2 s | 50 % | 10 units | 70 units | 0.5 | no |
-  | Expert | 0.04 s | all | 0.5 degrees | 0.14 s | full | every 1.2 s | 90 % | 20 units | 90 units | 1 | yes |
+  | Skill | Reaction delay | Made up for | Aim error | Time between shots | Lead | Rolls | Roll when hit | Focus | Prefer player 1 | Item range | Greed | Charge |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | Easy | 0.5 s | none | 10 degrees | 1.1 s | none | every 10 s | never | 0 | 0 | 25 units | 0 | no |
+  | Normal | 0.25 s | none | 5 degrees | 0.55 s | none | every 6 s | 15 % | 0 | 0 | 40 units | 0 | no |
+  | Hard | 0.08 s | half | 1.2 degrees | 0.22 s | 60 % | every 4 s | 50 % | 10 units | 15 units | 70 units | 0.5 | no |
+  | Expert | 0.04 s | all | 0.5 degrees | 0.14 s | full | every 4 s | 90 % | 20 units | 25 units | 90 units | 1 | yes |
 
   - **Reaction delay:** the age of the opponent positions that the bot acts on. **Made up
     for:** the part of that delay that it makes up for, from the opponent's velocity then.
   - **Aim error:** how far its aim wanders from the opponent.
   - **Lead:** how far ahead of a moving opponent it aims, for a shot without a lock.
-  - **Rolls:** the time between its rolls while it fights, on average (Single Stick).
+  - **Rolls:** the time between its rolls while it fights, on average (Single Stick). #205
+    doubled it (before: 5, 3, 2 and 2 s).
+  - **Prefer player 1:** how much nearer player 1 seems when player 1 is the only person in
+    the match (#205).
   - **Focus:** how much nearer an opponent with no health left seems (it goes for the
     weakest). **Greed:** how much it wants items that it does not need now (see "Items").
   - Weak below (health, as a part of full, below which it goes for items that heal): 25 %,
@@ -350,6 +363,10 @@ settings):
   `GCN_EXIT_AT_FRAME`: shots (presses of fire), blind (no lock and no sight), near (aimed within
   the target's body where it is now), locked, hits and damage (drops of the opponent's health;
   with 2 players in the fight they are the other's), kills, deaths and the mean time to kill.
+  Also (#205): taken (hits and damage it took, from anyone), updates on foot, at_person
+  (updates with a person as its target; player 1 under `SFASSAULT_BOT_P1` counts as the
+  person), shots_person, in_sight (updates with its target in sight within 80 units) and
+  on_body (of them, updates with its aim on the target's body where it is now).
 
 The match is the default one: the first to 3 kills wins. Ports 2 and 3 have different
 characters (480 and 660 health), so each pair played in both port orders, on Katina, Simple
@@ -394,6 +411,42 @@ After (the last set, 18 matches):
   roll as much, they hit more.
 - **Expert against Hard:** over the three sets with the charged shot, Expert won 9 matches
   and Hard 5 (kills 37-29). The edge is real but small.
+
+### Player 1 alone against bots (#205)
+
+Cody played a 4-player match on Corneria against 3 Hard bots and won 3-0: "I don't think the
+bots got a shot on me". In the replay of that match the bots targeted him in 15 to 37 % of
+their updates, and their aim was on his body in few of them (6 % for one bot).
+
+What took the aim off the target, from a traced live match (player 1 a Hard bot):
+
+- **Rolls:** the pilot does not turn during a roll (0.25 s) and for 55 frames (about 0.45 s at
+  120 frames a second) after it, with the stick pushed all the way. Hard rolled about every 2
+  s, and a hit or a lock on it could start another roll at once.
+- **Turning:** the turn rate is about 0.01 degrees a frame for each stick unit (0.8 at 80, the
+  old limit). The target's bearing moved at a median of 12 degrees a second (90th percentile 36
+  to 60), so the turn is fast enough once the aim is on the target. It is slow to get back
+  after a roll.
+- **Reaction delay:** 0.08 s at Hard, not a cause.
+
+Live 4-player matches on Corneria (about 62 s of play from the replay's countdown) and Katina,
+3 Hard bots and player 1 under `SFASSAULT_BOT_P1` (a Hard bot that counts as the person), 3
+matches each:
+
+| Build | Bots target player 1 (ports 2, 3, 4) | Shots at player 1 a match | Aim on the body | Hits on player 1 a match |
+|---|---|---|---|---|
+| Before | 11 %, 19 %, 12 % (14 %) | 34 | 17 % | 14.3 |
+| Aim changes only | 22 %, 4 %, 22 % (16 %) | 49 | 22 % | 14.7 |
+| After (aim and Prefer player 1) | 60 %, 25 %, 57 % (47 %) | 38 | 20 % | 10.0 |
+
+With player 1 standing still on Corneria (no input), the bots killed player 1 at frames 25,605
+and 25,605 after, and at 27,405 and 29,205 before (the match starts at about 22,250): about 28 s
+against 43 to 58 s.
+
+Live matches are not repeatable, and the hits on a bot player 1 changed from 10 to 20 between
+matches of the same build. A bot player 1 also rolls when a bot locks on, which a person does
+less. So the share of updates on player 1 and the time to kill a player 1 who stands still are
+the clear results. The aim changes raise the time with the aim on the body by a few points.
 
 ## Limits
 

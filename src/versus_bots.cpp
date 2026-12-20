@@ -36,9 +36,10 @@
 // - Skill (Easy, Normal, Hard, Expert; issue #184) changes the reaction delay (how old the
 //   opponent positions it acts on are) and how much of it the bot makes up for, the aim error,
 //   the fire rate, the lead, how often it rolls and whether a hit or a lock on it makes it roll,
-//   how much it goes for the weakest opponent and for items it does not need, and the charged
-//   shot. Every skill shoots only at an opponent that it sees: with a lock (the game then aims
-//   and leads the shot) or with its aim on the opponent's body.
+//   how much it goes for the weakest opponent and for items it does not need, the charged
+//   shot, and (#205) how much it goes for player 1 when player 1 is the only person. Every
+//   skill shoots only at an opponent that it sees: with a lock (the game then aims and leads
+//   the shot) or with its aim on the opponent's body.
 //
 // The input log records the pad the filter leaves, the bot's included, so a replay plays the
 // same match back whatever the settings say then. With 0 bots the filter changes nothing.
@@ -83,8 +84,9 @@ auto& s_count = settings::slider("game.versus_bots", "Game/Versus", "Versus bots
 auto& s_skill = settings::choice("game.bot_skill", "Game/Versus", "Bot skill", {"Easy", "Normal", "Hard", "Expert"}, 2)
                     .help("How well the bots aim, move and choose. Easy reacts late, misses often and shoots "
                           "slowly. Hard reacts quickly, aims well, rolls away when hit and goes for the better "
-                          "items. Expert reacts at once, rolls often, goes for the weakest opponent and keeps "
-                          "itself stocked with items.");
+                          "items. Expert reacts at once, rolls when hit or locked on, goes for the weakest opponent "
+                          "and keeps itself stocked with items. When you are the only person in the match, Hard "
+                          "and Expert go for you first.");
 
 const bool g_log = getenv("SFASSAULT_BOT_LOG") != nullptr;
 // For the measures (docs/dev/versus-bots.md, "Measures"), not for play:
@@ -186,13 +188,14 @@ struct Skill {
     float greed;       // 0 to 1: how much it wants items that it does not need now (more ammo, other kinds)
     float charge;      // 0 or 1: it charges the blaster for a shot from beyond the middle range
     float lead;        // 0 to 1: how much it aims ahead of a moving opponent, for a shot without a lock
+    float prefer;      // units: how much nearer player 1 seems when player 1 is the only person in the match (#205)
 };
 // Append new skills at the end: game.bot_skill keeps the index, so a saved value keeps its meaning.
 constexpr Skill kSkills[] = {
-    {0.50f, 10.0f, 1.10f, 14.0f, 2.0f, 25.0f, 0.25f, 0.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},   // Easy
-    {0.25f, 5.0f, 0.55f, 10.0f, 3.0f, 40.0f, 0.4f, 0.0f, 3.0f, 0.15f, 0.0f, 0.0f, 0.0f, 0.0f},    // Normal
-    {0.08f, 1.2f, 0.22f, 10.0f, 5.0f, 70.0f, 0.5f, 0.5f, 2.0f, 0.5f, 10.0f, 0.5f, 0.0f, 0.6f},    // Hard
-    {0.04f, 0.5f, 0.14f, 10.0f, 6.0f, 90.0f, 0.6f, 1.0f, 2.0f, 0.9f, 20.0f, 1.0f, 1.0f, 1.0f},    // Expert
+    {0.50f, 10.0f, 1.10f, 14.0f, 2.0f, 25.0f, 0.25f, 0.0f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},   // Easy
+    {0.25f, 5.0f, 0.55f, 10.0f, 3.0f, 40.0f, 0.4f, 0.0f, 6.0f, 0.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},    // Normal
+    {0.08f, 1.2f, 0.22f, 10.0f, 5.0f, 70.0f, 0.5f, 0.5f, 4.0f, 0.5f, 10.0f, 0.5f, 0.0f, 0.6f, 15.0f},    // Hard
+    {0.04f, 0.5f, 0.14f, 10.0f, 6.0f, 90.0f, 0.6f, 1.0f, 4.0f, 0.9f, 20.0f, 1.0f, 1.0f, 1.0f, 25.0f},    // Expert
 };
 constexpr const char* kSkillNames[] = {"Easy", "Normal", "Hard", "Expert"};
 constexpr int kSkillCount = (int)(sizeof(kSkills) / sizeof(kSkills[0]));
@@ -208,6 +211,10 @@ struct Stats {
     int near = 0;              // of them, aimed within the target's width of where it is now
     int locked = 0;            // of them, with a lock
     int hits = 0, damage = 0, kills = 0, deaths = 0;
+    int taken = 0, taken_damage = 0;  // hits and damage it took, from anyone
+    int at_person = 0, shots_person = 0;  // updates with a person as its target, and its shots at one
+    int updates = 0;                      // updates on foot
+    int in_sight = 0, on_body = 0;        // updates with its target in sight within 80 units; of them, with its aim on the target's body
     uint32_t kill_frames = 0;  // frames from an opponent's start of life to its death, summed
     uint32_t pilot = 0, life_from = 0;
     int hp = -1;
@@ -473,6 +480,9 @@ Goal choose_goal(int port, Bot& b, const Skill& k, uint32_t me, const Vec& pos, 
     return g;
 }
 
+// Ports (bits) at the last update: those a controller or a script holds, and the bots'.
+uint8_t g_taken = 0, g_taken_next = 0, g_bot_ports = 0, g_bot_ports_next = 0;
+
 // One decision, once a game update: the pad it holds until the next.
 void decide(int port, Bot& b, uint32_t frame, int dt) {
     PadState p;
@@ -527,6 +537,12 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     const int delay = std::min(kHistory - 1, updates(k.react));
     const int slot = (int)(frame % kHistory), old = (int)((frame + kHistory - delay) % kHistory);
     const int span = std::max(1, std::min(delay, kHistory - 2)), older = (int)((frame + kHistory - delay - span) % kHistory);
+    // Player 1 alone with bots (#205: "I don't think the bots got a shot on me"): the skill's
+    // prefer makes player 1 seem nearer, so the better skills go for the person first.
+    int persons = 0;
+    for (int i = 0; i < 4; i++)
+        if (game_mode::of_player(i) != Mode::None && !(g_bot_ports >> i & 1)) persons++;
+    const bool lone_p1 = persons == 1 && game_mode::of_player(0) != Mode::None && !(g_bot_ports & 1);
     int target = -1;
     float best = 1e30f, score_best = 1e30f;
     Vec aim;
@@ -552,9 +568,13 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         const float d = std::hypot(t.x - pos.x, t.z - pos.z);
         float score = d + 1.5f * std::fabs(t.y - pos.y) - k.focus * (1.0f - std::min(1.0f, (float)hp_i / 600.0f));
         if (i == b.target) score -= 8.0f;
+        if (i == 0 && lone_p1) score -= k.prefer;
         if (score < score_best) score_best = score, best = d, target = i, aim = t;
     }
     b.target = target;
+    const bool person = target >= 0 && !(g_bot_ports >> target & 1);
+    g_stat[port].updates++;
+    if (person) g_stat[port].at_person++;
     // Lead: the blaster's shot flies at about 167 units a second (free-aim.md). With a lock the
     // game leads it; without one, the better skills aim where the opponent will be when the shot
     // gets there, from its velocity over the last 0.1 s (the skill's lead, 0 to 1).
@@ -628,6 +648,10 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         fire = dist3 < kLockRange && (!nav || route.sight) &&
                (locked ? std::fabs(err) < k.fire_cone && std::fabs(pitch_err) < 1.5f * k.fire_cone
                        : std::fabs(err_now) < body && std::fabs(pitch_err) < 2.0f * body);
+        if (dist3 < kLockRange && nav && route.sight) {
+            g_stat[port].in_sight++;
+            if (std::fabs(err_now) < body) g_stat[port].on_body++;
+        }
     } else {
         b.wander = 0.0f;
     }
@@ -657,8 +681,10 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
             b.progress_wait = updates(1.5f) + b.detour;
         }
         const float steer = b.detour && approach ? wrap180(err + 75.0f * (float)b.detour_dir) : err;
-        // Turning right lowers the yaw; the stick turns at a rate, so push in proportion.
-        if (std::fabs(steer) > 1.5f) turn = (steer > 0 ? -1.0f : 1.0f) * std::min(80.0f, 12.0f + std::fabs(steer) * k.turn_gain);
+        // Turning right lowers the yaw; the stick turns at a rate, so push in proportion. The
+        // rate is about 0.01 degrees a frame (at 120 frames a second) for each stick unit, so it
+        // may push the stick all the way (#205: at 80 a 30 degree turn took a third of a second).
+        if (std::fabs(steer) > 1.5f) turn = (steer > 0 ? -1.0f : 1.0f) * std::min(100.0f, 12.0f + std::fabs(steer) * k.turn_gain);
         // Turns in place first, so that it walks the straight line to the opponent.
         if (approach) forward = std::fabs(steer) < 30.0f ? 80.0f : std::fabs(steer) < 60.0f ? 30.0f : 0.0f;
         else if (best < near) forward = -60.0f;
@@ -786,6 +812,7 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     if ((fire && b.fire_wait == 0 && b.fire_hold == 0) || charge_shot) {
         const uint32_t lock = lock_now;
         g_stat[port].shots++;
+        if (person) g_stat[port].shots_person++;
         if ((lock == 0 || lock == 0xFFFFFFFFu) && !b.sight) g_stat[port].blind++;
         if (lock != 0 && lock != 0xFFFFFFFFu) g_stat[port].locked++;
         if (target >= 0) {
@@ -805,7 +832,7 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     // the game allows, free-aim.md), to the other side than the last roll.
     {
         const int hp = health(me);
-        if (b.hit_hp > 0 && hp < b.hit_hp && hp > 0 && engage && b.unstick == 0 && rnd(b) < k.dodge) {
+        if (b.hit_hp > 0 && hp < b.hit_hp && hp > 0 && engage && b.unstick == 0 && b.dodge_wait == 0 && rnd(b) < k.dodge) {
             b.dodge_dir = -b.dodge_dir;
             b.dodge_hold = updates(0.25f);
             b.dodge_wait = updates(k.roll_gap * (0.6f + 0.8f * rnd(b)));
@@ -821,7 +848,7 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
             const int before = b.their_lock;
             b.their_lock += dt;
             const int at = updates(k.react + 0.05f);
-            if (before < at && b.their_lock >= at && b.unstick == 0 && b.dodge_hold == 0 && rnd(b) < k.dodge) {
+            if (before < at && b.their_lock >= at && b.unstick == 0 && b.dodge_hold == 0 && b.dodge_wait == 0 && rnd(b) < k.dodge) {
                 b.dodge_dir = -b.dodge_dir;
                 b.dodge_hold = updates(0.25f);
                 b.dodge_wait = updates(k.roll_gap * (0.6f + 0.8f * rnd(b)));
@@ -881,7 +908,9 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
             b.last_lift = lift;
         } else {
             b.last_lift = 0.0f;
-            if (side != 0.0f && b.dodge_wait == 0 && b.unstick == 0) {
+            // Not while it has a shot: the pilot cannot turn during a roll, nor for about 0.45 s
+            // after it (#205), so a roll costs the bot its aim for most of a second.
+            if (side != 0.0f && b.dodge_wait == 0 && b.unstick == 0 && !fire) {
                 b.dodge_hold = updates(0.25f);
                 b.dodge_wait = updates(k.roll_gap * (0.6f + 0.8f * rnd(b)));
                 b.dodge_dir = b.strafe_dir;
@@ -938,8 +967,6 @@ int g_cpus = 0;
 int g_cpus_setting = -1;  // the setting g_cpus last took, to follow a change made in the menu
 uint16_t g_p1_held = 0;   // player 1's buttons as the guest last read them
 bool g_had_bots = false;
-// Ports (bits) at the last update: those a controller or a script holds, and the bots'.
-uint8_t g_taken = 0, g_taken_next = 0, g_bot_ports = 0, g_bot_ports_next = 0;
 std::atomic<uint8_t> g_bot_ports_shared{0};  // g_bot_ports, for other threads (cpu_screens.cpp)
 
 int versus_players() {
@@ -962,9 +989,10 @@ void stats_print(const char* when) {
         const bool bot = (g_bot_ports >> i & 1) || (i == 0 && g_p1_bot);
         fprintf(stderr,
                 "[botstats] %s frame %u player %d %s skill %d shots %d blind %d near %d locked %d hits %d damage %d kills %d "
-                "deaths %d ttk %.1f\n",
+                "deaths %d ttk %.1f taken %d taken_damage %d updates %d at_person %d shots_person %d in_sight %d on_body %d\n",
                 when, frame, i + 1, bot ? "bot" : "person", skill_index(i), s.shots, s.blind, s.near, s.locked, s.hits, s.damage, s.kills,
-                s.deaths, s.kills ? (float)s.kill_frames / (float)s.kills / 60.0f : 0.0f);
+                s.deaths, s.kills ? (float)s.kill_frames / (float)s.kills / 60.0f : 0.0f, s.taken, s.taken_damage, s.updates, s.at_person,
+                s.shots_person, s.in_sight, s.on_body);
     }
     fflush(stderr);
 }
@@ -994,6 +1022,7 @@ void stats_update() {
         }
         const int by = n == 2 ? active[1 - j] : -1;
         if (hp < s.hp && s.hp > 0) {
+            s.taken++, s.taken_damage += s.hp - hp;
             if (by >= 0) g_stat[by].hits++, g_stat[by].damage += s.hp - hp;
             if (hp == 0) {
                 s.deaths++;
