@@ -202,7 +202,7 @@ extern "C" uint32_t sfa_cull_joint(uint32_t culled, uint32_t sphere) {
         return culled;
     }
     if (!second_pass::running()) {
-        if (!culled) return culled;
+        if (!culled || cpu_screens::view_hidden()) return culled;
         const Verdict v = test(sphere);
         s_tested++;
         if (v.game) s_mismatch++;  // the game culled what this reckons in view: a rounding edge

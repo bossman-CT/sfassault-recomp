@@ -30,6 +30,7 @@
 // See docs/dev/draw-distance.md.
 #include "draw_distance.h"
 
+#include "cpu_screens.h"
 #include "runtime.h"
 #include "frame_rate.h"
 #include "latency.h"
@@ -456,6 +457,8 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     if ((f == 1.0 && !wide) || !clock_is_virtual()) return;
     // In the game's own pass, a share asked outside a callback of fn_8003CA20 draws nothing more.
     if (!pass2 && !second_pass::current_object()) return;
+    // Nor in a view that the screen does not show (cpu_screens.h, issue #204).
+    if (!pass2 && cpu_screens::view_hidden()) return;
     // The share at the other distance. The registers are all the function reads or writes.
     memcpy(&s_copy, c, offsetof(CPU, spr));
     s_copy.host = c->host;

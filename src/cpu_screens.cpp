@@ -23,6 +23,13 @@
 //   +0x78, fractions of the frame, at 0x802B2B00 + 4 * player), and the frame's top left
 //   quarter when that is not set.
 //
+// - The views the screen does not show (view_hidden(), issue #204): while the game draws
+//   one, its index is the word at 0x80385B14 (sda -30220, read by fn_80072930 for the view's
+//   draw distance): 0 to 3 for the split views, 4 for the full-screen camera of the
+//   countdown. Its entry in the view array (0x8029B2F0 + 0xBC * view) holds the viewport's
+//   width and height (+0x18, +0x1C) and its centre (+0x24, +0x28), in the 640 x 448 frame.
+//   A view whose box does not hold the point the renderer shows is hidden.
+//
 // The players in the match: the byte at 0x802A2CB3, the number of views the camera code
 // sets up (2 to 4; 1 in a mission). The CPU players: versus_bots.cpp's ports.
 // SFASSAULT_CPU_SCREENS_LOG=1 prints each change. See docs/dev/versus-bots.md.
@@ -52,8 +59,15 @@ constexpr uint32_t kViews = 0x802A2CB3;    // byte: the views the camera code se
 constexpr uint32_t kCameras = 0x802B2B00;  // + 4 * player: the player's camera
 constexpr uint32_t kCamViewport = 0x6C;    // x, y, width, height: fractions of the frame
 constexpr float kFrameW = 640.0f, kFrameH = 448.0f;
+constexpr uint32_t kCurView = 0x80385B14;   // the view being drawn
+constexpr uint32_t kViewArray = 0x8029B2F0;  // + 0xBC * view
+constexpr uint32_t kViewSize = 0xBC;
 
 std::atomic<float> g_widen{1.0f};
+// The guest thread's own copy of the decision: the point shown (x < 0: every view) and the
+// number of views.
+float g_solo_x = -1.0f, g_solo_y = 0.0f;
+int g_solo_views = 0;
 const bool g_log = getenv("SFASSAULT_CPU_SCREENS_LOG") != nullptr;
 
 uint32_t peek(uint32_t a) {
@@ -85,6 +99,7 @@ void frame(uint32_t frame) {
         }
     }
     gx::render_set_solo_view(solo ? x : -1.0f, y);
+    g_solo_x = solo ? x : -1.0f, g_solo_y = y, g_solo_views = views;
     g_widen.store(solo && views == 2 ? 2.0f : 1.0f);
     static int last = -1;
     const int now = solo ? views : 0;
@@ -101,4 +116,14 @@ const bool g_hooked = (settings::on_guest_frame(frame), true);
 
 namespace cpu_screens {
 float widen() { return g_widen.load(std::memory_order_relaxed); }
+
+bool view_hidden() {
+    if (g_solo_x < 0.0f) return false;
+    const uint32_t view = peek(kCurView);
+    if (view >= (uint32_t)g_solo_views) return false;
+    const uint32_t e = kViewArray + kViewSize * view;
+    const float w = peekf(e + 0x18), h = peekf(e + 0x1C), cx = peekf(e + 0x24), cy = peekf(e + 0x28);
+    if (!(w > 1.0f && h > 1.0f && w <= kFrameW + 1.0f && h <= kFrameH + 1.0f)) return false;
+    return std::fabs(g_solo_x - cx) > 0.5f * w || std::fabs(g_solo_y - cy) > 0.5f * h;
+}
 }  // namespace cpu_screens

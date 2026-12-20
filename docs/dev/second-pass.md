@@ -116,6 +116,16 @@ ran short, and which objects those are changes from frame to frame, so whole far
 smoke columns dropped out and came back. With 2.75 MB the same replay holds back 1,350 frames
 and undoes none; the pass uses up to 2.1 MB in the heaviest frames of mission 8.
 
+## Hidden views
+
+In versus the game draws a view for each player, one after the other in a frame, and
+`fn_8003CA20` runs once for each view: so does the pass. While the port shows only player 1's
+view (`src/cpu_screens.cpp`, issue #188), the renderer leaves the other views' draws out, the
+pass's too. So nothing is marked in a view that is not shown (`cpu_screens::view_hidden()`,
+checked by `second_pass::mark()`, the draw-distance share and the widescreen test), and the
+pass runs once a frame, for the view that is shown (issue #204). The game's own pass is the
+same as before.
+
 ## Adding a second user
 
 A feature uses these calls:
@@ -155,6 +165,11 @@ Windows profiler (`GCN_PROFILE`, gcn-recomp `docs/diagnostics.md`) on an unpaced
 - The game's PE token interrupt reads the token once a frame. At that moment the front end
   is about 450 KB behind and the guest waits about 0.6 ms for it.
 - Draw distance Original takes about 30% off the host time of a heavy stretch.
+
+A 4-player versus round on Corneria with three bots and only player 1's view shown (issue
+#204, the user's recording `20261220-003536`, frames 20,400-22,300, unpaced, 8x): the pass cost
+6.5-7.5 ms a guest frame when it ran for all four views, and 1.7-2.0 ms when it runs for the
+shown view only. The guest frame took 18.4-20.8 ms, then 11.0 ms.
 
 Mission 3 in the Arwing at 8x (issue #165), paced, with `SFASSAULT_PASS_TIMES=1`: the pass costs
 0.5-0.9 ms of host time a frame (journal begin about 0.18 ms, journal end 0.17 ms, the callbacks
