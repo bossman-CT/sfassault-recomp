@@ -152,14 +152,14 @@ State g_state[4];
 
 bool enabled() { return modern(); }
 
-void apply(int port, PadState& p, bool active) {
-    if (port < 0 || port > 3) return;
+unsigned apply(int port, PadState& p, bool active) {
+    if (port < 0 || port > 3) return 0;
     State& s = g_state[port];
     const bool on = active && modern() && p.connected;
-    input_ports::want(port, on ? ((s_gyro ? input_ports::WantGyro : 0u) | (s_mouse && port == 0 ? input_ports::WantMouse : 0u)) : 0u);
+    const unsigned want = on ? ((s_gyro ? input_ports::WantGyro : 0u) | (s_mouse && port == 0 ? input_ports::WantMouse : 0u)) : 0u;
     if (!on) {
         s = State();
-        return;
+        return want;
     }
     input_ports::Raw r;
     input_ports::raw(port, r);
@@ -184,7 +184,7 @@ void apply(int port, PadState& p, bool active) {
     if (frame == s.frame) {
         p.cstick_x = s.out_x;
         p.cstick_y = s.out_y;
-        return;
+        return want;
     }
     const int frames = (int)std::min<uint32_t>(frame - s.frame, 8);
     s.frame = frame;
@@ -232,6 +232,7 @@ void apply(int port, PadState& p, bool active) {
     s.out_y = to_pad(deflect(s.y, frames, keep_y));
     p.cstick_x = s.out_x;
     p.cstick_y = s.out_y;
+    return want;
 }
 
 }  // namespace onfoot_modern

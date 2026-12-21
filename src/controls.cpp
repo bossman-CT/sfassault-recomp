@@ -17,14 +17,19 @@
 // a replay plays back what the game saw whatever the switches say now.
 //
 // On foot with Dual Stick, Controls > On foot > Aiming = Modern (onfoot_modern.cpp) rebuilds the
-// C-stick before the flip.
+// C-stick before the flip. The mouse in the Arwing and the Landmaster, and each mode's own gyro
+// (vehicle_aim.cpp), add to the stick that aims before the flip too, so each switch below flips
+// the stick, the gyro and the mouse together for its mode.
 //
-// SFASSAULT_MODELOG=1 prints each player's mode and controller setting as they change.
+// SFASSAULT_MODELOG=1 prints each player's mode and controller setting as they change, with the
+// submitted frame.
 #include "game_mode.h"
+#include "gx/render.h"
 #include "input_ports.h"
 #include "menu.h"
 #include "onfoot_modern.h"
 #include "settings.h"
+#include "vehicle_aim.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -41,16 +46,18 @@ auto& s_flip_onfoot =
         .help("Flips up and down for aiming on foot, and for the gun on an Arwing's wing, on top of the game's own Invert Y Axis for the pilot. With "
               "the game's default (YES: up looks down), turning this on makes up look up. Flips the C-stick in "
               "Dual Stick, the control stick in R Button Run, and the control stick while R is held in Single "
-              "Stick.");
+              "Stick. It flips the gyro on foot too (and the mouse with Aiming = Modern).");
 auto& s_flip_arwing =
     settings::toggle("controls.arwing.flip_y", kPath, "Flip up/down in the Arwing", false)
         .help("Flips the flight stick's up and down, on top of the game's own Invert Y Axis for the Arwing. With "
-              "the game's default (YES), turning this on makes up climb.");
+              "the game's default (YES), turning this on makes up climb. It flips the mouse and the gyro in the "
+              "Arwing too (Controls > Arwing).");
 auto& s_flip_landmaster =
     settings::toggle("controls.landmaster.flip_y", kPath, "Flip aim up/down in the Landmaster", false)
         .help("Flips up and down for aiming in the Landmaster, on top of the game's own Invert Y Axis for it. "
               "The same sticks aim there as on foot: the C-stick in Dual Stick, the control stick in R Button Run, "
-              "the control stick while R is held in Single Stick.");
+              "the control stick while R is held in Single Stick. It flips the mouse and the gyro in the Landmaster "
+              "too (Controls > Landmaster > Aiming).");
 
 const bool g_note = (menu::note(kPath,
                                 "The game's own Invert Y is one setting per player: Options > User Settings > "
@@ -86,7 +93,8 @@ void filter(int port, PadState& p) {
     if (g_modelog) {
         const Controls c = game_mode::controls_of(port);
         if (m != g_last[port] || c != g_last_controls[port])
-            fprintf(stderr, "[sfassault] player %d: %s, %s\n", port + 1, game_mode::name(m), game_mode::name(c));
+            fprintf(stderr, "[sfassault] player %d: %s, %s (frame %u)\n", port + 1, game_mode::name(m), game_mode::name(c),
+                    (unsigned)gx::g_frames_submitted.load());
         g_last[port] = m;
         g_last_controls[port] = c;
     }
@@ -94,7 +102,12 @@ void filter(int port, PadState& p) {
     // the C-stick, so the flip below means the same with either scheme.
     const Controls c = m == Mode::OnFoot || m == Mode::Landmaster || m == Mode::OnWing ? game_mode::controls_of(port)
                                                                                          : Controls::Unknown;
-    onfoot_modern::apply(port, p, m == Mode::OnFoot && c == Controls::DualStick);
+    unsigned want = onfoot_modern::apply(port, p, m == Mode::OnFoot && c == Controls::DualStick);
+    // The mouse in the Arwing and the Landmaster, and each mode's gyro (vehicle_aim.cpp), onto
+    // the stick that aims, before the flip, so that the flip turns them too. Then what both
+    // want, asked for once (free_aim.cpp adds its mouse afterwards).
+    want |= vehicle_aim::apply(port, p, m, c, (want & input_ports::WantGyro) != 0);
+    input_ports::want(port, want);
     if (!p.connected) return;
     switch (m) {
     case Mode::OnFoot:

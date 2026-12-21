@@ -8,8 +8,9 @@ namespace onfoot_modern {
 bool enabled();
 // Port `port`'s pad: with Modern on and `active` (its player on foot, with the Dual Stick
 // controller setting), the C-stick rebuilt from the controller's right stick, its gyro and,
-// on port 1, the mouse, up on them being up on the C-stick. Otherwise it lets go of the gyro
-// and the mouse and forgets what was pending.
-void apply(int port, PadState& p, bool active);
+// on port 1, the mouse, up on them being up on the C-stick. Otherwise it forgets what was
+// pending. Returns what it wants from input_ports (input_ports::Want bits: the gyro, the
+// mouse), for the caller to ask for together with what other schemes want.
+unsigned apply(int port, PadState& p, bool active);
 
 }  // namespace onfoot_modern
