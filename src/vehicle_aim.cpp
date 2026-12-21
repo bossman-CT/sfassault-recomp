@@ -254,9 +254,10 @@ unsigned apply(int port, PadState& p, Mode m, Controls c, bool modern_gyro) {
     const int dx = deflect(s.x, dt, add_x), dy = deflect(s.y, dt, add_y);
     sx = add_to(sx, dx);
     sy = add_to(sy, dy);
-    if (g_log && (r.mx || r.my || dx || dy))
-        fprintf(stderr, "[aim] frame %u port %d %s: mouse %+g %+g, stick %+d %+d\n", (unsigned)gx::g_frames_submitted.load(),
-                port + 1, game_mode::name(m), r.mouse ? r.mx : 0.0f, r.mouse ? r.my : 0.0f, dx, dy);
+    if (g_log && (r.mx || r.my || r.mbuttons || dx || dy))
+        fprintf(stderr, "[aim] frame %u port %d %s: mouse %+g %+g, stick %+d %+d, buttons %04X\n",
+                (unsigned)gx::g_frames_submitted.load(), port + 1, game_mode::name(m), r.mouse ? r.mx : 0.0f,
+                r.mouse ? r.my : 0.0f, dx, dy, (unsigned)p.buttons);
     return want;
 }
 
