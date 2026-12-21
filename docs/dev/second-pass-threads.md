@@ -53,13 +53,17 @@ Two ways to get the same result without a change to the code generator, both wor
 The pass only reads the frame's state: the journal puts back every write. So the workers can
 run on a copy of RAM taken when `fn_8003CA20` is done, while the guest thread continues.
 
-**Copy cost.** RAM is 24 MB.
+**Copy cost.** RAM is 24 MB. Measured with `SFASSAULT_THREAD_STUDY=1` (below), paced, 8x,
+Adaptive off, frames 13,800-21,000:
 
-- A full copy each frame: about 0.5-2 ms of the guest thread (an estimate, not measured; the
-  9800X3D's 96 MB L3 holds it). At 120 fps a frame is 8.3 ms, so this is too much.
-- Only the pages written since the last frame: `MEM_WRITE_WATCH` on the RAM reservation and
-  `GetWriteWatch`. The cost depends on how many pages the game writes a frame. That is not
-  measured yet. The display-list buffer half alone is 1.5 MB.
+- A full copy at each pass's start: 0.81-0.90 ms of the guest thread (means of 120 frames;
+  largest 2.9 ms). At 120 fps a frame is 8.3 ms, so this is too much.
+- Only the pages that changed since the last pass: 92-300 pages of 4 KB a frame (0.36-1.16 MB;
+  on foot in the city 250-300). To find them by comparing all of RAM with a copy costs as much
+  as the full copy (0.76-0.97 ms), so the comparison is no help. To find them with
+  `MEM_WRITE_WATCH` on the RAM reservation and `GetWriteWatch` costs almost nothing, and the
+  copy of 1.2 MB is then about 0.05 ms (from the full copy's rate). Pages that are written but
+  do not change are not counted here, so `GetWriteWatch` can report more.
 - Copy-on-write: RAM as a section, mapped a second time for each worker with `FILE_MAP_COPY`.
   The worker's writes become private pages. The guest thread's writes still reach the workers'
   views, so the guest thread must save a page before its first write (a fault per page, as the
@@ -74,12 +78,26 @@ guest frame:
 2. At the walk of the queues (8017522C): the segments are spliced in, and the redo runs are
    swapped in.
 
-To overlap with more of the frame, the second flush must move to the start of the walk. The
-flush records it needs (`s_flushes`) are all known there. This must be checked with
-`GCN_STATE_HASH` and pictures, but nothing in the code needs the second flush to run earlier.
-The workers then have until the walk. The overlap is the guest time between the end of
-`fn_8003CA20` and the walk: not measured yet. A trace with the host time at the X and W points
-of `SFASSAULT_DRAW_TRACE` gives it.
+Measured: the game's next flush comes 0.001-0.002 ms after the pass's end, in every frame. So
+with the second flush where it is, the guest thread must wait at once, and the workers can
+only split the pass, not run beside the game.
+
+`SFASSAULT_FLUSH2_AT_WALK=1` moves the second flush to the start of the walk (8017522C, where
+the hook now gets the CPU). The flush records it needs (`s_flushes`) are all known there. Its
+entries go to the half they were drawn for; the walk was of that half in every frame measured.
+Checked on frames 0-21,000 of the recording, unpaced, fixed 8x: the 37 `GCN_STATE_HASH` lines
+(every 600 frames) are the same, and the 220 frames dumped from 14,400 to 20,970 (every 30th)
+are byte-identical with the flush in either place.
+
+It costs nothing: paced, 4K, 8x, Adaptive off, frames 14,400-21,000, 69.2 frames/s presented,
+p99 27.4 ms, pass 5.57 ms a frame (mean; largest 11.9) with the flush in its old place, and
+69.3/s, 27.2 ms and 5.57 ms with it at the walk.
+
+The workers then have until the walk. Measured: from the pass's end to the walk, 1.1-3.5 ms of
+host time (means of 120 frames), in the heavy stretches 1.9-2.7 ms. Once in each 120 frames it
+is 60-78 ms, which includes a pause of the guest thread (not yet found). So the overlap hides
+about 2 ms of a pass of 9-12 ms. Most of the gain must come from splitting the pass over
+workers (section 3).
 
 **Input lag.** The guest thread waits at the walk of the same frame, if the workers are not
 done. The frame's far objects are drawn from that frame's state and camera. Nothing is
@@ -154,10 +172,10 @@ The task allowed a prototype if it is safe to build in a few hours. It is not:
 
 ## Proposed order of work
 
-1. Measure, with no change to behaviour: the pages the game writes a frame (`GetWriteWatch`),
-   and the host time between the end of `fn_8003CA20` and the walk.
-2. Move the second flush to the start of the walk. Check `GCN_STATE_HASH` and pictures. This is
-   useful alone, and is needed for any overlap.
+1. Done: measure the pages the game changes a frame and the host time between the end of
+   the pass and the walk (`SFASSAULT_THREAD_STUDY`, section 2).
+2. Done, behind `SFASSAULT_FLUSH2_AT_WALK=1` (off by default): move the second flush to the
+   start of the walk. Guest state and pictures are the same (section 2).
 3. In gcn-recomp, behind an option that is off by default: a memory base and a clock per CPU.
    Measure the guest thread's speed with the option on and off.
 4. One worker, fork-join (the guest thread waits at once): the worker runs on a copy-on-write

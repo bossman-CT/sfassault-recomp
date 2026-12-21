@@ -199,6 +199,12 @@ slow: see `docs/dev/draw-distance.md`, "Mission 3".
   frames and in the pass's parts: the whole pass, making the journal and ending it, the
   callbacks, the second flush, the queue walk and the shadow evaluations of the share
   functions, each with how many times a frame it ran.
+- `SFASSAULT_THREAD_STUDY=1` prints, every 120 guest frames, what a pass on worker threads
+  would cost: the pages of RAM changed since the last pass, the time to copy them or all of
+  RAM, and the host time from the pass's end to the next flush and to the walk
+  (`docs/dev/second-pass-threads.md`). It adds about 1.7 ms a frame.
+- `SFASSAULT_FLUSH2_AT_WALK=1` runs the second flush at the start of the walk, not at the
+  game's next flush (`docs/dev/second-pass-threads.md`). Guest state and pictures are the same.
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. Each callback also gets its host time and display-list bytes:

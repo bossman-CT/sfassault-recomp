@@ -154,6 +154,101 @@ struct Times {
     }
 } s_times;
 
+// SFASSAULT_THREAD_STUDY=1 (docs/dev/second-pass-threads.md): what a second pass on worker
+// threads would cost and gain. At each pass's start: how many pages of RAM changed since the
+// last pass's start, the host time to compare and copy only those into a copy, and the time to
+// copy all of RAM. After each pass: the host time to the game's next flush and to the walk of
+// the queues, where the workers' results would be needed. Every 120 guest frames it prints the
+// means and the largest. It adds host time to the frame, so its runs are not for frame rates.
+namespace study {
+bool on() {
+    static const bool v = getenv("SFASSAULT_THREAD_STUDY") != nullptr;
+    return v;
+}
+constexpr uint32_t kRam = 0x01800000u, kPage = 4096;
+std::vector<uint8_t> s_shadow, s_full;
+uint64_t s_pass_end;
+bool s_to_flush, s_to_walk;
+uint64_t s_half_mismatch;  // walks of another half than the last pass's
+struct Acc {
+    double sum = 0, max = 0;
+    uint64_t n = 0;
+    void add(double v) {
+        sum += v;
+        if (v > max) max = v;
+        n++;
+    }
+};
+Acc s_pages, s_sync, s_copy, s_flush, s_walk, s_work;
+void at_pass_start() {
+    uint8_t* ram = mem_ptr(0x80000000u);
+    if (s_shadow.empty()) {
+        s_shadow.assign(ram, ram + kRam);
+        s_full.resize(kRam);
+        return;
+    }
+    const uint64_t t0 = second_pass::now_ns();
+    uint32_t n = 0;
+    for (uint32_t p = 0; p < kRam; p += kPage)
+        if (memcmp(ram + p, &s_shadow[p], kPage)) {
+            memcpy(&s_shadow[p], ram + p, kPage);
+            n++;
+        }
+    const uint64_t t1 = second_pass::now_ns();
+    memcpy(s_full.data(), ram, kRam);
+    const uint64_t t2 = second_pass::now_ns();
+    s_pages.add(n);
+    s_sync.add((t1 - t0) / 1e6);
+    s_copy.add((t2 - t1) / 1e6);
+}
+void at_pass_end(uint64_t pass_ns) {
+    s_work.add(pass_ns / 1e6);
+    s_pass_end = second_pass::now_ns();
+    s_to_flush = s_to_walk = true;
+}
+void at_flush() {
+    if (!s_to_flush) return;
+    s_to_flush = false;
+    s_flush.add((second_pass::now_ns() - s_pass_end) / 1e6);
+}
+void at_walk() {
+    if (!s_to_walk) return;
+    s_to_walk = false;
+    s_walk.add((second_pass::now_ns() - s_pass_end) / 1e6);
+}
+struct Print {
+    Print() {
+        if (!on()) return;
+        settings::on_guest_frame([](uint32_t frame) {
+            static uint32_t last;
+            if (!last) last = frame;
+            if (frame < last + 120) return;
+            const double frames = frame - last;
+            auto mean = [](const Acc& a) { return a.n ? a.sum / a.n : 0.0; };
+            fprintf(stderr,
+                    "[thread study] f%u: %.2f passes a frame, pass %.3f ms (max %.3f); pages changed %.0f (max %.0f, "
+                    "%.2f MB); compare and copy them %.3f ms (max %.3f); copy all RAM %.3f ms (max %.3f); pass end "
+                    "to next flush %.3f ms (max %.3f, %llu); to walk %.3f ms (max %.3f, %llu); other half walked %llu\n",
+                    frame, s_work.n / frames, mean(s_work), s_work.max, mean(s_pages), s_pages.max,
+                    mean(s_pages) * kPage / 1048576.0, mean(s_sync), s_sync.max, mean(s_copy), s_copy.max,
+                    mean(s_flush), s_flush.max, (unsigned long long)s_flush.n, mean(s_walk), s_walk.max,
+                    (unsigned long long)s_walk.n, (unsigned long long)s_half_mismatch);
+            s_pages = s_sync = s_copy = s_flush = s_walk = s_work = Acc();
+            last = frame;
+        });
+    }
+} s_print;
+}  // namespace study
+
+// SFASSAULT_FLUSH2_AT_WALK=1 (docs/dev/second-pass-threads.md): the second flush runs at the
+// start of the walk of the queues, not at the game's next flush after the pass. Worker threads
+// could then draw the pass's objects until the walk.
+bool flush2_at_walk() {
+    static const bool v = getenv("SFASSAULT_FLUSH2_AT_WALK") != nullptr;
+    return v;
+}
+int s_extra_half;  // the half the pass's entries were drawn for
+
 // The second pass runs the marked objects' callbacks on a copy of the CPU.
 CPU s_pass2_cpu;
 
@@ -660,6 +755,14 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         s_far_count = first;
         return;
     }
+    if (study::on()) study::at_pass_start();
+    struct StudyEnd {  // after the pass, for the study (above)
+        uint64_t t0 = study::on() ? second_pass::now_ns() : 0;
+        ~StudyEnd() {
+            if (t0) study::at_pass_end(second_pass::now_ns() - t0);
+        }
+    } study_end;
+    s_extra_half = half;
     second_pass::Timed timed_pass(second_pass::kTimePass);
     struct PassCost {  // the whole pass's host time, for adaptive draw distance
         uint64_t t0 = second_pass::now_ns();
@@ -791,9 +894,17 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
 // room), the walk's start and the end of the walk.
 bool extra_node(uint32_t node) { return in_arena(node); }
 
-// At the walk's start (8017522C): the half's segments spliced into the queues.
-extern "C" void sfassault_walk_begin() {
+static void second_flush(CPU* c, int half);
+
+// At the walk's start (8017522C): the half's segments spliced into the queues. With
+// SFASSAULT_FLUSH2_AT_WALK, the second flush runs first.
+extern "C" void sfassault_walk_begin(CPU* c) {
     const int half = mem_r32(kHalfIndex) & 1;
+    if (study::on()) {
+        if (study::s_to_walk && half != s_extra_half) study::s_half_mismatch++;
+        study::at_walk();
+    }
+    if (flush2_at_walk() && (s_extra_count[0] || s_extra_count[1])) second_flush(c, s_extra_half);
     s_spliced.clear();
     const uint32_t queues = mem_r32(kQueueTable + 32);
     for (const Segment& s : s_segs[half]) {
@@ -881,9 +992,16 @@ extern "C" void sfassault_flush_done(CPU* c) {
                 for (uint32_t i = 0; i < count; i++) r.list[l].push_back({mem_r32(base + i * 8), mem_r32(base + i * 8 + 4), 0});
         }
     }
+    if (study::on()) study::at_flush();
     if (s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
+    if (flush2_at_walk()) return;  // at the walk's start instead (sfassault_walk_begin)
+    second_flush(c, mem_r32(kHalfIndex) & 1);
+}
+
+// The second flush: the pass's entries linked by the game's flush, run again on them alone,
+// uncounted, under a journal; the links become segments of `half`.
+static void second_flush(CPU* c, int half) {
     second_pass::Timed timed_flush(second_pass::kTimeFlush2);
-    const int half = mem_r32(kHalfIndex) & 1;
     Queues before;
     before.take();
     s_pass2_cpu = *c;
