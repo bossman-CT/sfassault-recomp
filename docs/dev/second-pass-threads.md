@@ -1,4 +1,4 @@
-# The second pass on other threads (study)
+# The second pass on other threads
 
 A study for issue #195: can the second pass (`docs/dev/second-pass.md`) run on other CPU
 threads, so that draw distance 8x costs less time on the guest thread? This note is a design.
@@ -158,9 +158,10 @@ state only, so it is not affected. Regress compares pictures too: at 8x, a split
 change pictures (the risk in section 3). With one worker, the pictures must be the same as
 today's.
 
-## Why no prototype
+## Why no prototype at first
 
-The task allowed a prototype if it is safe to build in a few hours. It is not:
+The first task allowed a prototype if it was safe to build in a few hours. It was not (the
+prototype came later, below):
 
 - The first step, a memory base and a clock per CPU, changes the code generator and every
   load, store and back-edge of the generated code of every game that uses gcn-recomp. It must
@@ -176,12 +177,64 @@ The task allowed a prototype if it is safe to build in a few hours. It is not:
    the pass and the walk (`SFASSAULT_THREAD_STUDY`, section 2).
 2. Done, behind `SFASSAULT_FLUSH2_AT_WALK=1` (off by default): move the second flush to the
    start of the walk. Guest state and pictures are the same (section 2).
-3. In gcn-recomp, behind an option that is off by default: a memory base and a clock per CPU.
-   Measure the guest thread's speed with the option on and off.
-4. One worker, fork-join (the guest thread waits at once): the worker runs on a copy-on-write
-   view of RAM. Pictures must be the same as the serial pass.
-5. Several workers, heaviest first. Compare pictures with the serial pass.
+3. Done, behind gcn-recomp's CMake option `GCN_THREAD_CONTEXT` (off by default): a memory
+   base, a clock and a write-gather pipe per host thread, and guest workers (below).
+4. Done: one worker, fork-join. The guest thread runs the part itself, on a worker's copy of
+   RAM. Guest state and pictures are the same as the pass on the guest thread alone.
+5. Done: several workers, the objects split in order by cost (below).
 6. Move the join to the walk.
+
+## The prototype (steps 3 to 5)
+
+gcn-recomp, branch `thread-context` (its `docs/diagnostics.md`, "Guest workers"):
+
+- With `GCN_THREAD_CONTEXT` on, the generated code adds the thread's memory base (a
+  thread-local block, `t_gcn`), its back-edges count on the thread's clock, and the pipe's
+  inline stores fill the thread's buffer. Every thread starts on the shared ones.
+- Main RAM is reserved at a fixed address with the Windows write watch on. A worker copies
+  only the pages written since its last copy, by the guest or by itself.
+- A worker keeps what its pipe sends to the FIFO, and its display lists land in its own memory.
+  Any other hardware access does nothing and is counted.
+
+This repository (`src/second_pass.cpp`, `workers`), with `SFASSAULT_PASS_WORKERS=<n>`:
+
+- The pass's objects are split in their order into n parts of about the same cost: each
+  object's host time the last time a pass drew it. The room is split after each part's bytes
+  then, plus a quarter and 64 KB; the last part gets the rest.
+- The guest thread runs the first part and n - 1 threads run the others, each on its own
+  worker. Main RAM does not change meanwhile, so no journal is needed.
+- When all are done, the guest thread takes the results in order: the room's lists and nodes,
+  the segments, the sort-list entries, the writes to redo at the walk, and the pipe's bytes
+  (under a journal, as the pass alone sends them).
+- The results are thrown away, and the pass runs again on the guest thread alone, when a part
+  cannot be used: the guard or the hard limit as the pass alone would have seen them, an object
+  with no place noted, a hardware access, or a hook that refuses to run on a worker. The free
+  aim's lock-on hook is one: a draw callback can reach it (1 pass in 7,000 in the test below).
+- The statics that the pass and the features' hooks change are thread-local in that build
+  (`SP_LOCAL`). The other game hooks refuse to run on a worker
+  (`SECOND_PASS_REFUSE_ON_WORKER`). In the default build, nothing changes.
+
+What can still differ from the pass alone: a part's first callback finds the GX library's
+record of the state it set, and other memory the callbacks leave, as the game's own pass left
+it, not as the part before left it. A byte that two parts wrote, the second the same as the
+game's, is redone with the first's. And a later pass in the same frame gets only the last
+part's room.
+
+### Checks
+
+Mission 7, recording `20261218-150808`, unpaced, fixed 8x, guest frames 0-21,000: state
+hashes every 600 frames, and frames dumped every 60 from 14,400.
+
+| Run | State hashes equal | Frames byte-identical | Passes split / run again |
+|---|---|---|---|
+| 1 worker, against the pass alone | 37 of 37 | 110 of 110 | 7,096 / 1 |
+| 2 workers, against 1 | 37 of 37 | 109 of 110 | 7,093 / 4 |
+| 3 workers, against 1 | 37 of 37 | 111 of 111 | 7,093 / 4 |
+
+The one frame that differs (18,180) has 0.065% of its pixels changed: part of one far object
+at the right edge of the screen. The objects drawn again are the same count in all runs
+(437,322 by frame 20,400). With the option off, the generated code is the same as before,
+section for section (53 of 53 objects).
 
 The measurement for each step: mission 7, recording `20261218-150808`, guest frames
 14,400-21,000, at 8x with Adaptive off and on: presented frames/s, p99 frame time, and the
