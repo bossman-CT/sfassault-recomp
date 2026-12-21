@@ -56,9 +56,10 @@ frames. These environment variables are for testing:
   line of the frame log. `*<addr>` first reads the address that `<addr>` holds. For
   example, `*802A2B60:400` gives player 1's pilot object.
 - `SFASSAULT_FPS_MULT=2` (or 4) holds the multiple at that value, outside the menus.
+  `SFASSAULT_FPS_MULT=1` holds the game's own rate (Original) with the 120 setting on (#211).
 - `SFASSAULT_FPS_MULT_FROM=<frame>`, with it, holds the multiple only from that guest frame
   on. A route recorded at 120 then replays as recorded and plays on at 2×: a 30 fps scene
-  at 60 (#163).
+  at 60 (#163). With 1, it plays on at Original.
 
 The game's log (stderr) says when its frames per second or its pacers' retrace count
 change: `[sfassault] game fps 30 (shown 60), 0 retraces a frame`.
@@ -383,6 +384,52 @@ replay uses the recording's values. Measured with both at 0.5: the pitch at 30 a
 speed. At 1.5: the pitch at 87, the hull at 1.5 times at 40 and 25, and 1.4 times at a full
 push, where the hull's own top turn rate limits it.
 
+## The versus Arwing shot (#211)
+
+The user saw the Arwing's shots in versus (Corneria, 4 players, 120) as a green flash at the
+nose that "never went away from the Arwing". The first guess: a 120 fps patch scales the
+shot's life but not its speed, or the other way round. The tests reject that guess.
+
+**Method.** A route to a 4-player versus match on the Great Fox stage, where each player
+starts in an Arwing (built from the user's recording and `GCN_INPUT` presses). From the
+match start the replay plays on at Original (`SFASSAULT_FPS_MULT=1`), at 60 (2) and at 120
+(4), with `SFASSAULT_FPS_MULT_FROM`. The stick and A presses come at the same moments in
+seconds. `SFASSAULT_FRAMELOG_PEEK` logs the shot object each frame, and frame dumps show each
+Original frame's moment at every rate.
+
+**The shot object.** The flown Arwing's shot is an object whose update is `fn_80027E64`. Each
+frame it adds its speed (+0x1C4) times the game's frame multiplier (sda-30232, which the fps
+variable sets) to a distance counter (+0x1BC, at `80027F08`). When the counter reaches the
+range (+0x1C0), the shot moves to its end point (+0x1B0) and the next frame it ends.
+Otherwise it moves by its velocity. So the step goes by time, and the shot always ends at
+the same end point.
+
+| One shot, fired into open sky | Original (30) | 60 | 120 |
+|---|---|---|---|
+| Distance counter a frame | 18.52 | 9.26 | 4.63 |
+| Speed, units a second | 555.6 | 555.6 | 555.6 |
+| Frames until the end point | 6 | 11 | 22 |
+| Time until the end point | 0.200 s | 0.183 s | 0.183 s |
+| Counter at the end (range about 100) | 111.11 | 101.85 | 101.85 |
+
+- **Speed and range are the same at every rate.** The end point is the same, within how far
+  the Arwing moved between the runs.
+- **The life differs by less than one Original frame.** Original reaches the end point in
+  its 6th frame, with a short last step. At 60 and 120 the shot reaches it in finer steps,
+  1/60 s sooner.
+- **The frames look the same.** The streak flies from the nose to the reticle and gets
+  smaller. With the stick held hard right (a fast turn), it shows at all three rates as a
+  flash near the nose and a short streak. A press held for 1.5 s starts the charge after
+  about 1 s at both rates.
+- **In the original game the versus shot is short.** It flies about 100 units in 0.2 s. In a
+  fast turn that looks like a flash at the nose. The user's presses at frames 10405 to 10454
+  came with the stick held hard right.
+- **Not reproduced.** The user's recording parts from the replay at the match start (frame
+  5260, a clock jump at another poll), so the replay does not reach the user's Arwing on
+  Corneria. The test used the Great Fox stage. Corneria, an Arwing boarded from on foot, the
+  Landmaster's shell and the on-foot blaster at 120 were not measured. A recording on the
+  current build that replays to the Arwing on Corneria can show a case these tests miss.
+
 ## Not covered yet
 
 - **Menus and briefing at 120.** They run at the original rate instead. At 120 the menus'
@@ -436,6 +483,9 @@ re-run cmake: ninja only learns of new table files at configure time.
   replayed log's epoch (`main.cpp` starts the log after loading the replay, and
   `input_log_start` calls `rtc_set_base(now)`). An extended route then sees another date
   than its recording did.
+- gcn-recomp: a recording made during a replay leaves out the replayed part's clock jumps
+  (#211). A replay of that recording then goes another way after the first jump. A route
+  that extends a recording must keep the first recording's lines, with their jumps.
 - `--sample` on the `fortuna` route faulted (host null dereference) at about frame 23000,
   just after `m9.rel` was linked a second time. Plain replays don't fault.
 
