@@ -157,7 +157,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [ ] Texture packs: load HD replacement textures, including existing Dolphin packs
 - [ ] Mod loader for audio and other asset replacements
 - [ ] Speedrun tools: in-game timer and mission splits
-- [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera
+- [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera. The overlay is
+      done: Interface > Overlays > Performance overlay, with FPS and Full views
+      ([overlays.md](dev/overlays.md), #228). The object viewer and the free camera are not.
 - [ ] Online versus, delay-based lockstep (#36). Phase 1 found that two instances fed the same
       inputs stay identical, at any internal resolution and aspect ratio
       ([netplay.md](dev/netplay.md)). Phase 2 is done: two instances on one PC play versus
