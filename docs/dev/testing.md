@@ -143,6 +143,21 @@ The menus run Single Mode / VS Mode / Options / Bonus Game, then Number of Playe
 Player (A three times per port: profile, character, handicap), then Start. Ports 2-4 need
 no `controls.txt` for this.
 
+## Paced runs: frame times and stderr
+
+A paced run (no `--fast`) measures frame times. Each line the game prints to stderr can
+cost time on the thread that prints it, and the guest thread prints many of them.
+
+- PowerShell's `Start-Process -RedirectStandardError` opens its file with write-through.
+  The C runtime writes stderr in many small pieces, and each piece then waits for the
+  disk. A line of a few hundred characters took 40-250 ms (issue #220).
+- gcn-recomp now opens such a file again without write-through when the game starts. The
+  same line then takes about 0.7 ms.
+- A build from before this change shows a stop at each print. Examples: the
+  `[aspect]` lines at a screen change, and the threads study's line every 120 frames.
+- Other sessions' runs change the load a lot. Compare two builds only in runs made one
+  after the other, and say so with the numbers.
+
 ## What stays on your machine
 
 Recordings, routes, baselines and frame dumps hold your inputs, memory card data and images

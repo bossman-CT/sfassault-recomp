@@ -107,7 +107,7 @@ restarts with the save on its memory card. You can choose:
 - a `.gcs` or `.sav` file.
 
 The import copies only Star Fox Assault's save and leaves out other games' saves. Before it
-writes, it makes a backup of your card, `saves\memcard_a.<date>-<time>.backup.raw`. If your
+writes, it makes a backup of your card in `saves\backups\` (see below). If your
 card has a Star Fox Assault save already, the game asks before it replaces it. To import from
 the command line, close the game first, then run this in the project folder:
 
@@ -118,6 +118,23 @@ the command line, close the game first, then run this in the project folder:
 If your card has a save already, add `--force` to replace it. **Export** on the same page, or
 `--export-save=<folder>` on the command line, writes your save as a `.gci` file
 (`saves\export\` from the menu), which Dolphin's Memory Card Manager can import.
+
+**Back up and restore your memory card:** in the game, press F1 and open
+**Game > Save data**.
+
+- **Back up now** copies your whole card to `saves\backups\`.
+- The game also backs the card up when it starts, and before an import, a restore or an unlock
+  from the Cheats menu. It keeps the newest 10 of these (change the number with
+  **Automatic backups to keep**). It never deletes a backup that you made with **Back up now**.
+- The list shows the date, why the backup was made, and what is on the card: the players'
+  names, the versus stages and rules unlocked, and how many times the game saved.
+- **Restore** puts a backup on your card and restarts the game. Progress you did not save is
+  lost, so restore from the title screen if you can. Your card is backed up first, so you can
+  undo a restore with another one. **Delete** removes a backup.
+
+With the game closed, the same work is on the command line (run these in the project folder):
+`--backup-save`, `--list-backups`, `--restore-save=<file name from the list>` and
+`--delete-backup=<file name>`.
 
 **Add it to Steam:** in Steam, **Games > Add a Non-Steam Game to My Library > Browse**,
 pick `build\sfassault.exe`, and add it. Then right-click it, **Properties**, and set

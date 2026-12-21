@@ -149,6 +149,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       missions, medals and bonus extras are still to do)
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
+- [x] Save manager: back up the memory card, restore and delete backups, with a summary of each,
+      automatic backups at the game's start and before an import, a restore or an unlock, and
+      the newest 10 kept: Game > Save data (#225)
 - [x] Import a save from Dolphin or a console (.gci, .gcs, .sav, a GCI folder or a raw card of
       any size; only this game's saves) and export it to .gci: Game > Save data, or
       `--import-save=<file>` and `--export-save=<folder>` (#171)
