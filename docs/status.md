@@ -140,7 +140,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       players, with a "CPU" tag on their panels (#159). Against bots only, player 1's view
       fills the screen (Game > Versus > CPU screens; #188). Step 4 is done: an Expert skill,
       a harder Hard, shots only at an opponent in sight, rolls when hit or locked on, lead,
-      a charged shot, the target and the items by value (#184). Still to do: vehicles,
+      a charged shot, the target and the items by value (#184). The bots press START
+      themselves on the result screen between rounds (#212). Still to do: vehicles,
       netplay, teams, scope weapons and the CPU's character
 - [ ] Cheats: infinite health, ammo and bombs, unlock everything
       (Cheats > Unlocks has Peppy, Wolf, every versus stage and every versus rule, #203;
