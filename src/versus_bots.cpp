@@ -120,6 +120,16 @@ constexpr uint32_t kLocks = 0x802B2530, kLockStride = 0x20;
 constexpr uint32_t kModules = 0x800030C8, kTasks = 0x802B2900;
 constexpr uint32_t kMenusModule = 6, kVersusMenuUpdate = 0x6918;
 constexpr uint8_t kSelectPlayer = 0x07;
+// The result screen after a battle (#212): the task of m3.rel (module 7), a different module
+// from the versus menus. Its update function is at +0x1AE4 of the module's code.
+constexpr uint32_t kResultsModule = 7, kResultsUpdate = 0x1AE4;
+// Its phase (task +0x34) is 0x1B while the four panels show and the screen takes START; the
+// phases before it are the winner's picture. The players' states (below) are words at +0x110 +
+// 0x3C x player: 0xD while the player waits, 0x10 after START ("Ready for the next battle").
+// When all have pressed START, the End Menu (Retry, Select Player, Select Stage, Exit) comes.
+// Found by replaying a 4-player match and watching which words of the task changed.
+constexpr uint32_t kResultPhase = 0x34, kResultPlayer = 0x110, kResultStride = 0x3C;
+constexpr uint32_t kResultTakesInput = 0x1B, kResultWaiting = 0xD;
 // The number of players chosen on Number of Players (2 to 4): the byte at 0x802995FA, in the
 // versus block with the stage (versus_stage). Select Player shows a panel for each.
 constexpr uint32_t kVersusPlayers = 0x802995FA;
@@ -158,6 +168,32 @@ VersusMenu versus_menu() {
 }
 // Read once an update, at port 1's turn in the filter.
 VersusMenu g_menu;
+
+// The result screen: the task, and whether it takes input now.
+struct VersusResult {
+    uint32_t task = 0;
+    bool takes_input = false;
+};
+VersusResult versus_result() {
+    VersusResult v;
+    uint32_t m = peek(kModules), code = 0;
+    for (int n = 0; m && n < 64 && !code; n++, m = peek(m + 4))
+        if (peek(m) == kResultsModule) code = peek(peek(m + 0x10) + 8) & ~1u;  // section 1
+    if (!code) return v;
+    uint32_t t = peek(kTasks);
+    for (int n = 0; t >= 0x80000000u && t < 0x81800000u && n < 512; n++, t = peek(t + 0x18)) {
+        if (peek(t + 0x20) != code + kResultsUpdate) continue;
+        v.task = t;
+        v.takes_input = peek(t + kResultPhase) == kResultTakesInput;
+        break;
+    }
+    return v;
+}
+VersusResult g_result;
+// A player's state on the result screen (see kResultPlayer), 0 with no screen.
+uint32_t result_state(int port) {
+    return g_result.task ? peek(g_result.task + kResultPlayer + kResultStride * (uint32_t)port) : 0;
+}
 // Each player's step on Select Player: the byte at +0x2DF + 0x3C x player of the menus' task.
 // 1 choosing the profile, 3 the character, 8 the handicap, 10 ready; B from ready gives 12,
 // and B from 12 gives 3. Other values come between them. B on the profile leaves Select
@@ -257,6 +293,7 @@ struct Bot {
     int pitch_sign = 1, pitch_wrong = 0;  // +1: pushing up raises the pitch value (aims lower)
     float last_lift = 0.0f, last_pitch = 0.0f;
     int join_wait = 0;
+    int ready_step = 0, ready_wait = 0, ready_hold = 0;  // START on the result screen: 0 not yet, 1 waits, 2 presses, 3 pressed
     int leave_hold = 0, leave_wait = 0, leave_time = 0, leave_from = 0;  // a CPU removed on Select Player, stepping back
     int log_wait = 0;
     Vec stuck_from;           // where it was at the last progress check on a path
@@ -503,6 +540,8 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     b.jump_wait = std::max(0, b.jump_wait - dt);
     b.aim_hold = std::max(0, b.aim_hold - dt);
     b.join_wait = std::max(0, b.join_wait - dt);
+    b.ready_wait = std::max(0, b.ready_wait - dt);
+    b.ready_hold = std::max(0, b.ready_hold - dt);
     b.log_wait = std::max(0, b.log_wait - dt);
     b.route_wait = std::max(0, b.route_wait - dt);
     b.siege = std::max(0, b.siege - dt);
@@ -515,6 +554,30 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
             if (b.join_wait > updates(0.8f) - updates(0.08f)) p.buttons |= PAD_A;
         } else {
             b.join_wait = 0;
+        }
+        // Result screen (#212): START once, after a moment, as a player who looks and then
+        // presses. Only while its own state says that it waits: a person's port is not a bot.
+        if (mode == Mode::None && g_result.takes_input && result_state(port) == kResultWaiting) {
+            if (b.ready_step == 0) {
+                // A hash of the port and the frame, not rnd(): the sequence of rnd stays as it was for the round,
+                // and the ports (seeds in a row) get delays that differ.
+                uint32_t h = frame * 2654435761u ^ (uint32_t)(port + 1) * 0x85EBCA6Bu;
+                h ^= h >> 15, h *= 0x2C1B3C6Du, h ^= h >> 12, h *= 0x297A2D39u, h ^= h >> 15;
+                b.ready_step = 1, b.ready_wait = updates(0.5f + 0.5f * (float)(h & 0xFFFF) / 65536.0f);
+                if (g_log) fprintf(stderr, "[bots] frame %u port %d: result screen, waits %d updates (dt %d)\n", frame, port + 1, b.ready_wait, dt);
+            }
+            if (b.ready_step == 1 && b.ready_wait == 0) {
+                b.ready_step = 2, b.ready_hold = updates(0.1f);
+                if (g_log) fprintf(stderr, "[bots] frame %u port %d: START on the result screen\n", frame, port + 1);
+            }
+            if (b.ready_step == 2) {
+                p.buttons |= PAD_START;
+                if (b.ready_hold == 0) b.ready_step = 3, b.ready_wait = updates(1.5f);
+            }
+            // A press that the game did not take: once more.
+            if (b.ready_step == 3 && b.ready_wait == 0) b.ready_step = 0;
+        } else {
+            b.ready_step = 0;
         }
         for (auto& ok : b.seen_ok)
             for (bool& o : ok) o = false;
@@ -1050,8 +1113,10 @@ void session() {
     const bool was = g_versus;
     if (netplay::wanted()) {
         g_versus = false;
+        g_result = VersusResult();
     } else {
         g_menu = versus_menu();
+        g_result = g_versus && g_cpus > 0 ? versus_result() : VersusResult();
         if (g_menu.present) g_versus = true;
         else if (game_mode::front_end() != game_mode::FrontEnd::Other) g_versus = false;
     }

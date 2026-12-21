@@ -1,6 +1,6 @@
 # Versus sparring bots
 
-Issues #153, #155, #159 and #184, the first steps of #50. The original game has no computer players:
+Issues #153, #155, #159, #184 and #212, the first steps of #50. The original game has no computer players:
 versus needs two to four people. This adds an optional sparring bot that fights on foot,
 finds its way round the stage and picks up weapons. The code is `src/versus_bots.cpp` (the
 bot) and `src/bot_nav.cpp` (the map and the paths).
@@ -22,6 +22,9 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
 - **Joining:** you choose VS Mode, the number of players, the setup, the stage and the
   vehicle as usual. On Select Player, each bot presses A by itself: profile (Guest),
   character (the port's default) and handicap. Then you press Start.
+- **Between rounds** (#212): on the result screen after a battle, each bot presses START by
+  itself, 0.5 to 1 s after the screen takes input. See "CPU players on the result screen".
+  The End Menu (Retry, Select Player, Select Stage, Exit) stays for a person.
 - **In the match, on foot:**
   - **Goal:** an opponent (see "Target"), or the item that is worth the most for its
     distance, when one is near enough (see "Items").
@@ -143,7 +146,34 @@ Issue #159. You add and remove bots on the game's own Select Player screen, with
   free), and a bot that waits on the character step and presses left and right to it. That
   is a task of its own, with a test for each character: a follow-up of #50.
 
-## CPU screens
+## CPU players on the result screen
+
+Issue #212. Before this, a bot pressed nothing after the match. A person had to press START
+for each bot, or the next round never began.
+
+- **The screen:** after a battle the game shows "1P WINS", then RESULT with a panel for each
+  player. A panel shows "READY FOR THE NEXT BATTLE" after the player presses START. A
+  press of A shows the score instead.
+- **What a bot does:** it presses START one time on the screen. It waits 0.5 to 1 s first,
+  and each port waits a different time (a hash of the port and the frame, not `rnd`, so the
+  bot's random numbers in the round do not change). START is held for 0.1 s. If the panel
+  still waits after 1.5 s, the press did not count, and the bot presses again.
+- **When:** only while the screen takes input (phase 0x1B, see the table) and the player's
+  own state says "waiting" (0xD). A player that is ready (0x10) gets no press. The
+  score page (A) was not tested. If it uses another phase, the bots wait until it goes.
+- **Whose ports:** only bot ports (the same ports as in the round). A port with a
+  controller is a person's, and the bot does nothing there. There are no bots in netplay,
+  so nothing is pressed there.
+- **What stays for a person:** when all players are ready, the game saves the memory card
+  and shows the End Menu: Retry, Select Player, Select Stage, Exit. The bots do not choose
+  there. Player 1 presses A on Retry for the next round (the cursor starts on Retry). A
+  match with only bots needs a person for this one choice.
+- **The round:** a bot does nothing different in the round itself.
+- **Replays:** the START presses are in the input log like all bot pads. A replay does not
+  run the bots (the ports are connected in the log), so it does not depend on this. In
+  the test, a replay of a 4-player recording through the result screen gave 25 of 25 frame
+  dumps identical, with and without the bots' presses.
+
 
 Issue #188. In a match where player 1 is the only person, the bots' views are of no use. The
 port then shows only player 1's view, on the full screen. The code is `src/cpu_screens.cpp`
@@ -315,6 +345,8 @@ main.dol, USA GF7E01 revision 0:
 
 | Address | What |
 |---|---|
+| result screen task (m3.rel, module 7; update at +0x1AE4 of its code section) | The task of the screen after a battle. Found in the task tree (`0x802B2900`) by its update function. +0x34: the phase (0x1B while the four panels show and START counts) |
+| result task +0x110 + 0x3C × player | Word: the player's state. 0xD waits, 0x10 after START ("Ready for the next battle"). Found by comparing the task's words in a replay of a 4-player match while ports 1 to 4 pressed START. When all are ready, the End Menu comes after the save |
 | `0x802995FA` | Byte: the number of players chosen on Number of Players (2 to 4). In the versus block with the stage (`0x802995E4`). Found by comparing RAM dumps of 2, 3 and 4 player runs |
 | menus' task +0x2DF + 0x3C Ã— player | Byte: the player's step on Select Player. 1 the profile, 3 the character, 8 the handicap, 10 ready, then 11 a moment later. B from 11 gives 12, B from 12 gives 8, B from 8 gives 3, B from 3 gives 1. B on 1 leaves Select Player. Other values come between them. Found by comparing RAM dumps while ports 1 to 4 pressed A and B |
 
@@ -542,3 +574,11 @@ the clear results. The aim changes raise the time with the aim on the body by a 
 9. Replay a bot match's recording (`saves\inputs\<stamp>`) with bots at 0
    (`--set=game.versus_bots=0`) and the same dump arguments, and compare the frames with
    `tools\frame_diff.py`. They are identical.
+10. The result screen (#212). Replay a 4-player recording that ends on the result screen,
+    and let the live part run. The bots press START on their own, 0.5 to 1 s after the
+    screen takes input, and the End Menu comes. Player 1 then presses A on Retry
+    (`GCN_INPUT=1/<frame>:A:6`) and the next round starts. A second result screen works
+    the same. With `SFASSAULT_BOT_LOG=1`, the log has a line `START on the result screen`
+    for each bot and each screen. To compare a replay with and without the presses, dump
+    frames of the replay through the result screen twice and compare them with
+    `tools\frame_diff.py`. In the test, 25 of 25 dumps were identical.
