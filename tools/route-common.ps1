@@ -37,9 +37,12 @@ function Use-RouteSave([string]$Dir, [datetime]$Since) {
     }
     $real = Join-Path $ProjectRoot 'saves\memcard_a.raw'
     if (Test-Path $real) {
-        $backup = 'memcard_a.{0}.backup.raw' -f (Get-Date -Format 'yyyyMMdd-HHmmss')
-        Copy-Item $real (Join-Path $ProjectRoot "saves\$backup")
-        "Backed up your previous memory card to saves\$backup."
+        # The folder and the name Game > Save data lists (kind "route").
+        $backups = Join-Path $ProjectRoot 'saves\backups'
+        New-Item -ItemType Directory -Force $backups | Out-Null
+        $backup = 'memcard_a.{0}.route.raw' -f (Get-Date -Format 'yyyyMMdd-HHmmss')
+        Copy-Item $real (Join-Path $backups $backup)
+        "Backed up your previous memory card to saves\backups\$backup."
     }
     Copy-Item $card $real -Force
     'Your memory card now has the progress you saved. Start the game normally to continue from it.'

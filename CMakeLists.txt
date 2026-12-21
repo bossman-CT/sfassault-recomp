@@ -55,6 +55,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/versus_bots.cpp ${CMAKE_SOURCE_DIR}/src/bot_nav.cpp
           ${CMAKE_SOURCE_DIR}/src/cpu_screens.cpp
           ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp
+          ${CMAKE_SOURCE_DIR}/src/save_summary.cpp
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
 

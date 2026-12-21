@@ -12,10 +12,9 @@
 //   loaded from a card: the game's card-in-use byte is set and both copies hold the save's
 //   version and size. Until then the request waits. The menu pauses the game, so a button
 //   used in the menu takes effect when the menu closes.
-// - The card: the first button used in a run backs the card up first
-//   (<card>.<yyyyMMdd-HHmmss>.backup.raw beside it, as Game > Save data's import does).
-//   The button runs on the main thread while the menu holds the game, so the card is not
-//   being written then.
+// - The card: the first button used in a run backs the card up first, as an "unlock" backup in
+//   saves\backups (save_data::back_up, the same as Game > Save data's Backups). The button runs
+//   on the main thread while the menu holds the game, so the card is not being written then.
 // - The run is marked as modified: `cheats.unlocks_used` (Cheat flag) is set and kept in
 //   settings.txt, since the card stays changed.
 // - Only on the card a normal run plays on: not in netplay (the other player's game would
@@ -77,35 +76,6 @@ bool save_loaded() {
            mem_r32(kCommitted) == kVersion && mem_r32(kCommitted + 4) == kBodySize;
 }
 
-// Paths are UTF-8 strings here; fs::path takes and gives them through char8_t in C++20.
-fs::path u8path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
-std::string utf8(const fs::path& p) {
-    const auto u = p.u8string();
-    return std::string(u.begin(), u.end());
-}
-
-// <stem>.<yyyyMMdd-HHmmss>.backup<ext> beside the card, as save_data.cpp names its backups.
-bool back_up_card() {
-    const fs::path p = u8path(save_data::card_path());
-    std::error_code ec;
-    if (!fs::exists(p, ec)) return true;  // no card yet: nothing to lose
-    char stamp[32];
-    const time_t now = time(nullptr);
-    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", localtime(&now));
-    for (int n = 1;; n++) {
-        const std::string name = utf8(p.stem()) + "." + stamp + (n > 1 ? "-" + std::to_string(n) : "") + ".backup" +
-                                 utf8(p.extension());
-        const fs::path to = p.parent_path() / u8path(name);
-        if (fs::exists(to, ec)) continue;
-        if (!fs::copy_file(p, to, ec) || ec) {
-            fprintf(stderr, "[unlock] cannot back the card up to %s: %s\n", utf8(to).c_str(), ec.message().c_str());
-            return false;
-        }
-        fprintf(stderr, "[unlock] card backed up to %s\n", utf8(to).c_str());
-        return true;
-    }
-}
-
 // The main thread: a button, or the test switch.
 void ask(uint32_t mask) {
     if (netplay::wanted() || !save_data::playing_on_card()) {
@@ -113,7 +83,12 @@ void ask(uint32_t mask) {
         return;
     }
     if (!g_backed_up) {
-        if (!back_up_card()) return;  // no backup, no change
+        const save_data::BackupResult b = save_data::back_up(save_data::card_path(), "unlock", true);
+        if (!b.ok) {  // no backup, no change
+            fprintf(stderr, "[unlock] cannot back the card up: %s\n", b.err.c_str());
+            return;
+        }
+        if (b.made) fprintf(stderr, "[unlock] card backed up to %s\n", b.path.c_str());
         g_backed_up = true;
     }
     g_pending.fetch_or(mask);
@@ -179,13 +154,13 @@ const bool g_hint = (menu::hint(hint), true);
 constexpr const char* kPath = "Cheats/Unlocks";
 constexpr const char* kConfirm =
     "This change is permanent on this memory card: the game cannot lock it again. The port backs the card up "
-    "first, beside it in saves\\. The game writes the change to the card at its next save. Unlock?";
+    "first, in saves\\backups\\. The game writes the change to the card at its next save. Unlock?";
 
 const bool g_page =
     (menu::note(kPath,
                 "Unlocks versus content on the memory card you play on, as if you had earned it. The change is "
-                "permanent on that card. Before the first change, the card is backed up beside it in saves\\ "
-                "(memcard_a.<date>.backup.raw). The game writes the change at its next save, for example after a "
+                "permanent on that card. Before the first change, the card is backed up in saves\\backups\\ "
+                "(see Game > Save data, where you can restore it). The game writes the change at its next save, for example after a "
                 "versus match. Using a button marks the run as modified."),
      menu::button(kPath, "Peppy", [] { ask(1u << 0); }, "Peppy on Select Player. Earned after 15 versus matches.",
                   kConfirm),
