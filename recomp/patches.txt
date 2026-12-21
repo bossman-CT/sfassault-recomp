@@ -251,3 +251,13 @@
 # +0x1BC (the turret's aim to the side, set from it directly in the tests) and +0x1B0 (the hull's
 # turn). The horizontal aim speed scales the hull's turn; the turret's reach to the side stays.
 8002FFDC ~FDF1 { void sfassault_lm_input_mul(CPU*, int, int, int); sfassault_lm_input_mul(c, 0, 1, 0); }  # +0x1B0
+
+# The Controller Setting a new profile and Guest start with (issue #209, src/modern_default.cpp).
+# A profile's byte at +0x10 is its Controller Setting (0 Single Stick, 1 Dual Stick, 2 R Button
+# Run: the menu's order). The game gives it 0 in three places: a new profile (fn_8001CBE8), the menu's working
+# copy of the profile it makes (fn_8001CC8C, the copy that is kept), and Guest at boot
+# (fn_8001CD30). Each stores what sfa_default_controller makes of the game's 0: 1 (Dual Stick) with the
+# setting controls.dual_stick_default on, which a new player's first start turns on.
+8001CC3C ~4B58 { extern uint32_t sfa_default_controller(uint32_t); ST8((c->r[30] + (uint32_t)16), sfa_default_controller(c->r[3])); }  # new profile
+8001CCB4 ~230B { extern uint32_t sfa_default_controller(uint32_t); ST8((c->r[31] + (uint32_t)16), sfa_default_controller(c->r[3])); }  # the menu's working copy
+8001CD88 ~2FAE { extern uint32_t sfa_default_controller(uint32_t); ST8((c->r[4] + (uint32_t)452), sfa_default_controller(c->r[3])); }  # Guest, at boot

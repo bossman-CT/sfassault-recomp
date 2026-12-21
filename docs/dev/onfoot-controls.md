@@ -396,14 +396,45 @@ Players did not know that the port has a Modern scheme, so a new player now star
 - **The hint.** `controls.modern_hint` (not in the menu) is `pending` after a first start.
   The first time a player is on foot or in the Landmaster, the hint line shows "Controls:
   Modern" and where Original is, for 10 seconds, and the value becomes `shown`. With a
-  controller setting other than Dual Stick it says that Modern needs Dual Stick. A fresh
-  memory card's profiles and Guest are Single Stick, so a new player sees that one first.
-  If the player already chose Original, nothing shows.
+  controller setting other than Dual Stick it says that Modern needs Dual Stick. Since #209
+  a new player's profile and Guest are Dual Stick, so that one shows only to a player who
+  changed the setting (see below). If the player already chose Original, nothing shows.
 - **Controls > Presets.** Modern and Original set all of the values above together, and put
   every moved action back on its layout's button.
 
 `tools\netplay.ps1` now gives each side an empty settings file, not a missing one, so its
 runs are no first start.
+
+## Dual Stick for new players (#209)
+
+Every Modern control needs the game's Controller Setting "Dual Stick", but the game starts
+a new profile and Guest on Single Stick, so a new player saw the Dual Stick hint first
+(`src/modern_default.cpp`, `recomp/patches.txt`):
+
+- **Where the game keeps it.** A profile (0x1B4 bytes; the save's body holds up to 20 from
+  offset 0xDC, see save-data.md) has its Controller Setting at **+0x10**, in the menu's
+  order: 0 Single Stick, 1 Dual Stick, 2 R Button Run. When a player takes the profile
+  (`fn_81821D2C`, in the menu module), the game maps it to its other numbering (0 Single
+  Stick, 1 R Button Run, 2 Dual Stick, as at the pilot's +0x136 above) in a 7-byte entry per
+  player at 0x802A2C80, and from there it goes to the pilot. Guest is a profile too, in the
+  game's memory, made at every boot, and not on the card.
+- **Where the game sets the default (0).** Three stores, all patched: a new profile
+  (`fn_8001CBE8`, 0x8001CC3C), the menu's working copy of the profile it is making
+  (`fn_8001CC8C`, 0x8001CCB4: User Settings fills it in and copies it over the new profile)
+  and Guest (`fn_8001CD30`, 0x8001CD88, at boot). Each stores what `sfa_default_controller`
+  makes of 0: 1, Dual Stick.
+- **The setting.** `controls.dual_stick_default` (Controls > Presets, off by default).
+  A first start turns it on (the rule of #173: no `settings.txt`, no memory card), the Modern
+  preset turns it on and the Original preset turns it off. It is an AffectsGuest setting, so
+  a recording holds it. Off, `sfa_default_controller` returns the game's 0.
+- **Who gets it.** A new player: Guest and the first profile start on Dual Stick, and the
+  value is in `settings.txt`, so Guest is Dual Stick at each start. A player with a
+  `settings.txt` or a memory card has no such line, so nothing changes. A profile that
+  exists keeps the byte the card holds, and Options > User Settings changes it as before.
+  A player who presses Modern later gets Dual Stick for Guest at the next start and for
+  profiles made from then on, not for the profiles they have.
+- **Replays.** The setting's default is off, so a recording from before #209 replays as it
+  did. `regress.ps1` is no first start.
 
 ## Testing without the story
 

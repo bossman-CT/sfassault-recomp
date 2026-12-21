@@ -257,13 +257,15 @@ controls: no `settings.txt` and no memory card in `saves\` yet. Modern is:
 
 The first time you are on foot or in the Landmaster, a hint at the bottom right says so, once.
 Modern needs the game's **Dual Stick** controller setting (Options > User Settings > your
-player > Controller Setting). With another setting, the game's own controls stay, and the hint
-tells you where to change it.
+player > Controller Setting). A new player's profile and Guest start on it. With another
+setting, the game's own controls stay, and the hint tells you where to change it.
 
 To go back to the GameCube controls: F1, then **Controls > Presets > Original**. **Controls >
-Presets > Modern** sets Modern again. Each setting also stays on its own page. A player who
-already has a `settings.txt` or a memory card keeps the controls they have: the new defaults
-are for new players only, and a recording replays with the settings it was recorded with.
+Presets > Modern** sets Modern again. Each setting also stays on its own page. **Original**
+also lets Guest and new profiles start on the game's own Single Stick. A player who already has
+a `settings.txt` or a memory card keeps the controls they have, and the controller setting of
+every profile on the card: the new defaults are for new players only, and a recording replays
+with the settings it was recorded with.
 
 **On foot** (the menu, F1: **Controls > On foot > Buttons**): **Layout = Modern** gives the
 controller a current shooter's buttons while you are on foot. Original keeps the game's

@@ -129,6 +129,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] Modern controls on foot and in the Landmaster for new players, with a one-time hint, and
       Controls > Presets to set Modern or Original together (#173,
       [onfoot-controls.md](dev/onfoot-controls.md))
+- [x] New players' profile and Guest start on the game's Dual Stick controller setting, which
+      Modern needs (#209, [onfoot-controls.md](dev/onfoot-controls.md))
 - [x] The Landmaster's aim: the turret's pitch at the original speed at 120 fps, and a
       horizontal and a vertical aim speed, 1 by default (#163, [frame-rate.md](dev/frame-rate.md))
 - [ ] Versus bots (#50). Step 1 is done: optional sparring bots on foot, 0 to 3, Easy to Hard
