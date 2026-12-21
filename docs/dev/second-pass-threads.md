@@ -1,0 +1,173 @@
+# The second pass on other threads (study)
+
+A study for issue #195: can the second pass (`docs/dev/second-pass.md`) run on other CPU
+threads, so that draw distance 8x costs less time on the guest thread? This note is a design.
+There is no prototype: the reasons are in "Why no prototype".
+
+## The problem
+
+At 8x in Corneria (mission 7, recording `20261218-150808`, frames 14,400-21,000), the second
+pass takes 12-15 ms of guest-thread time a frame. Almost all of it is in the marked objects'
+callbacks: the game's own model code, run again for about 57 objects. The GPU is idle there
+(2.4 ms a frame). Ten objects make 76% of the pass's display lists, and one object takes 3.3 ms.
+
+The rules: 60 and 120 fps are real game updates, never interpolated. Input lag must not grow.
+Original stays exact. The game's state must stay bit-identical for replays, regress and
+netplay.
+
+## 1. Can recompiled code run on a second host thread?
+
+Not today. The generated code and the runtime keep the machine's state in process-wide
+globals. A second thread that runs guest code at the same time as the guest thread breaks each
+of these:
+
+| State | Where | What blocks a second thread | What a worker would need |
+|---|---|---|---|
+| Memory base | `g_mem` (Windows), or the constant `GCN_MEM_BASE` (Android), in `HOST()` in `runtime/recomp.h` | Every load and store of every thread goes to the same guest RAM. A worker's writes are seen by the game, and the game's writes are seen by the worker. | Its own view of RAM at a different host address, so a base per thread or per CPU in the generated code (`c->mem` in place of `g_mem`). On Windows a load from `c` costs the same as the load of `g_mem`. A `thread_local` base costs a TLS lookup at every access. |
+| Virtual clock | `g_vcount`, `g_vlimit` (volatile), `IRQ_CHECK()` at every back-edge | A worker's back-edges add to the game's count. That changes the guest's time and breaks replays. `clock_uncounted_begin()` does not help: the guest thread runs counted code at the same time. | A counter of its own that never polls (per CPU, or a second build of the code without `IRQ_CHECK`). |
+| Interrupts | `irq_poll()` from `IRQ_CHECK()` | A worker could deliver the game's interrupts on the wrong thread. | Never poll (as above). |
+| Write journal | `mem_journal_begin` / `mem_journal_end_undone` in `runtime/cpu.cpp` | One journal for the process. It makes all of RAM read-only and saves a page at the first write fault from any thread. It is not thread-safe. | None, if the worker writes only its own copy of RAM. It still needs the runs it wrote (the redo runs the walk swaps in): a diff of the pages it wrote against the snapshot. |
+| Write-gather pipe and GX diversion | `g_gp_buf`, `g_gp_len` (inline in `gp_store32/16/8`), `g_divert`, `gp_divert_begin` in `runtime/gx/fifo.cpp` | A worker's pipe stores go into the game's line buffer, between the game's own bytes. | A pipe of its own. What it writes goes into a buffer, and the guest thread feeds the buffers to the CP in object order at the join. |
+| FIFO and CP | `pi_fifo_wptr()`, `cp_feed`, the skim | Only reached through the pipe. | Covered by a pipe of its own. A worker must never flush into the FIFO. |
+| Guest threads | `runtime/threads.cpp`: one baton, one guest thread runs at a time; `cpu_current()` is `thread_local` | A worker host thread has no `t_self`, so `cpu_current()` is null in HLE paths. | A registration as a worker, outside the baton. |
+| Runtime services | `call_indirect` (binds module code on first call), `hle_mfspr` (time base), `hle_dcbz`, MMIO reads | Each reads or writes runtime globals. | An audit of each call the callbacks make. Most can stay as they are if the worker only reads them. |
+| Game-side state | `s_pass2`, `s_object`, `s_marks` in `src/second_pass.cpp`; the hooks of `src/draw_distance.cpp` and `src/wide_cull.cpp`, which run inside the callbacks and read memory with `mem_r32` (the global base) | Shared statics, and reads of the wrong RAM. | `thread_local` state and accessors that use the worker's base. |
+
+So the minimum in gcn-recomp is a guest memory base and a clock that belong to the CPU (or to a
+second build of the generated code), and a pipe per worker. All of these are generic. They
+belong in the gcn-recomp fork, behind an option that is off by default.
+
+Two ways to get the same result without a change to the code generator, both worse:
+
+- **A worker process.** The same exe in a worker mode, with its own globals and its own RAM.
+  The guest thread sends the dirty pages of RAM, the module bases (`g_rel_base`) and the
+  marked objects. It gets back the display lists, the segments, the entries and the redo runs.
+  This needs no change to the generated code, but it needs a copy of every runtime and game
+  global that the callbacks read, and inter-process transfer of 1-2 MB a frame.
+- **The generated code built a second time** into a DLL, loaded once per worker under a
+  different file name, so that each copy has its own globals. This doubles the build of the
+  generated code, which is already the longest part of the build.
+
+## 2. A copy of guest RAM, and the guest thread goes on
+
+The pass only reads the frame's state: the journal puts back every write. So the workers can
+run on a copy of RAM taken when `fn_8003CA20` is done, while the guest thread continues.
+
+**Copy cost.** RAM is 24 MB.
+
+- A full copy each frame: about 0.5-2 ms of the guest thread (an estimate, not measured; the
+  9800X3D's 96 MB L3 holds it). At 120 fps a frame is 8.3 ms, so this is too much.
+- Only the pages written since the last frame: `MEM_WRITE_WATCH` on the RAM reservation and
+  `GetWriteWatch`. The cost depends on how many pages the game writes a frame. That is not
+  measured yet. The display-list buffer half alone is 1.5 MB.
+- Copy-on-write: RAM as a section, mapped a second time for each worker with `FILE_MAP_COPY`.
+  The worker's writes become private pages. The guest thread's writes still reach the workers'
+  views, so the guest thread must save a page before its first write (a fault per page, as the
+  journal does today, about 2 us each). The journal's "hot pages" method (copy the pages the
+  game writes every frame up front) keeps the faults down.
+
+**Where the guest thread must wait (the join).** The pass's results are used twice in the same
+guest frame:
+
+1. At the next return of the game's flush (`fn_80176C74`, 80176D4C): the second flush links
+   the pass's sort-list entries. This is soon after the pass.
+2. At the walk of the queues (8017522C): the segments are spliced in, and the redo runs are
+   swapped in.
+
+To overlap with more of the frame, the second flush must move to the start of the walk. The
+flush records it needs (`s_flushes`) are all known there. This must be checked with
+`GCN_STATE_HASH` and pictures, but nothing in the code needs the second flush to run earlier.
+The workers then have until the walk. The overlap is the guest time between the end of
+`fn_8003CA20` and the walk: not measured yet. A trace with the host time at the X and W points
+of `SFASSAULT_DRAW_TRACE` gives it.
+
+**Input lag.** The guest thread waits at the walk of the same frame, if the workers are not
+done. The frame's far objects are drawn from that frame's state and camera. Nothing is
+interpolated, and no frame is held back. The frame ends earlier than today, so the lag gets
+shorter, not longer.
+
+Work past the walk (the next frame's game logic) would need the front end to accept a hole in
+its queue that a worker fills later. The walk's nodes run guest code with the redo runs
+swapped into RAM, and the front end reads vertex arrays from RAM when it reaches each draw. That
+is a much larger change, and not part of this design.
+
+## 3. The marked objects on several workers
+
+Yes, with these parts:
+
+- **Room.** Each worker gets its own part of the pass's region (`kArenaSize`, 2.75 MB a half)
+  for its display lists and queue nodes. The guard (`room_for_more`, `kHardFreeBytes`) works
+  per part. A worker that runs out undoes only its own objects.
+- **Segments.** Each object's queue runs hang from the anchor of that object in the game's own
+  pass (`s_placed`). They do not depend on the other objects. Runs with the same anchor are
+  joined in object order at the join, as `add_segment` does now.
+- **Sort-list entries.** Kept per object and merged in object order before the second flush,
+  so the sort sees them in the same order as today.
+- **Redo runs.** Per worker. Two workers can write the same game address (for example a
+  shared model's matrix cache). The walk swaps in all runs before the nodes run, so the run of
+  the later object wins, as in the serial pass. Runs must be applied in object order.
+- **Diverted pipe bytes.** Per worker, fed to the CP in object order at the join.
+- **Balance.** The cost is very uneven (one object 3.3 ms of about 14 ms). Hand out the objects
+  heaviest first, with each object's cost from the last frame (`draw_distance::drawn_in_pass`
+  already measures it), to the worker that is free first. With 4 workers the pass then takes
+  about 3.5-4.5 ms of wall time in place of 12-15 ms. The user's PC has 8 cores. The guest, the
+  front end, two transform workers, the renderer and the audio are already six busy threads,
+  so 2-3 workers are realistic. With 2 workers the pass takes about 7 ms.
+
+**A risk to check.** In the serial pass, object 2's callback sees what object 1's callback
+wrote (the GX library's record of the state it set, flags in a shared model, caches). On
+separate workers, each callback sees the frame's state only. The guest state is not affected
+(all of it is thrown away), but the display lists can differ. For example, the GX library
+writes a register only when its record says the value changed. On a worker each callback
+starts from the game's record, so it can write more registers, not fewer. A test must compare
+the frames of a serial pass and a split pass, byte for byte.
+
+## 4. Replays, regress and netplay
+
+The game's state stays bit-identical if these hold:
+
+- The workers never write the game's RAM: they write their own copy and the pass's region,
+  which is outside the console's RAM.
+- The workers never touch `g_vcount`, `g_vlimit`, interrupts, the pipe or the FIFO of the guest
+  thread.
+- The guest thread's wait at the join is host time. The virtual clock does not move while it
+  waits.
+- The second flush, the splices and the walk run on the guest thread, uncounted, as today.
+
+Then `GCN_STATE_HASH`, the pipe log and the draw trace (without its P, Q and G lines) must be
+the same with the workers on and off, and the same as at Original. Netplay compares guest
+state only, so it is not affected. Regress compares pictures too: at 8x, a split pass could
+change pictures (the risk in section 3). With one worker, the pictures must be the same as
+today's.
+
+## Why no prototype
+
+The task allowed a prototype if it is safe to build in a few hours. It is not:
+
+- The first step, a memory base and a clock per CPU, changes the code generator and every
+  load, store and back-edge of the generated code of every game that uses gcn-recomp. It must
+  be measured for speed on the guest thread before anything else, and it needs a full rebuild.
+- The second pass (`src/second_pass.cpp`, about 1,000 lines) must be split into a part that
+  prepares the work on the guest thread, a part that runs on a worker, and a join. The second
+  flush must move to the walk.
+- Each test needs replays of several minutes, and only one heavy process may run at a time.
+
+## Proposed order of work
+
+1. Measure, with no change to behaviour: the pages the game writes a frame (`GetWriteWatch`),
+   and the host time between the end of `fn_8003CA20` and the walk.
+2. Move the second flush to the start of the walk. Check `GCN_STATE_HASH` and pictures. This is
+   useful alone, and is needed for any overlap.
+3. In gcn-recomp, behind an option that is off by default: a memory base and a clock per CPU.
+   Measure the guest thread's speed with the option on and off.
+4. One worker, fork-join (the guest thread waits at once): the worker runs on a copy-on-write
+   view of RAM. Pictures must be the same as the serial pass.
+5. Several workers, heaviest first. Compare pictures with the serial pass.
+6. Move the join to the walk.
+
+The measurement for each step: mission 7, recording `20261218-150808`, guest frames
+14,400-21,000, at 8x with Adaptive off and on: presented frames/s, p99 frame time, and the
+guest thread's time in the pass (`SFASSAULT_PASS_TIMES`).
+
+Until then, the cheaper options in #195 stay first: adaptive drops the heaviest objects first,
+and faster recompiled model code in gcn-recomp helps the game's own pass as well.
