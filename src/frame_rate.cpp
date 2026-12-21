@@ -34,9 +34,9 @@
 // SFASSAULT_FRAMELOG_PEEK adds guest memory to each line (write_peeks, below).
 // SFASSAULT_FPS_MULT=2 or 4 holds that multiple of the game's rate wherever 120 applies,
 // instead of following the game's rate: 2 is how 120 ran before the game's 30 fps scenes
-// went to 4. SFASSAULT_FPS_MULT_FROM=<frame> holds it only from that guest frame on, so a
-// route recorded at 120 replays as recorded and plays on at the multiple (a 30 fps scene at
-// 60, say).
+// went to 4. 1 holds the game's own rate (Original). SFASSAULT_FPS_MULT_FROM=<frame> holds
+// it only from that guest frame on, so a route recorded at 120 replays as recorded and plays
+// on at the multiple (a 30 fps scene at 60 or at its own 30, say).
 //
 // See docs/dev/frame-rate.md for what is covered and what is not.
 #include "runtime.h"
@@ -348,7 +348,10 @@ struct FrameRate {
         const char* e = getenv("SFASSAULT_FPS");
         g_forced = e && atoi(e) == 120;
         if (const char* at = getenv("SFASSAULT_FPS_AT")) g_forced_at = (uint64_t)(atof(at) * TB_FREQ);
-        if (const char* m = getenv("SFASSAULT_FPS_MULT")) g_forced_mult = atoi(m) == 2 || atoi(m) == 4 ? atoi(m) : 0;
+        if (const char* m = getenv("SFASSAULT_FPS_MULT")) {
+            const int v = atoi(m);
+            g_forced_mult = v == 1 || v == 2 || v == 4 ? v : 0;
+        }
         if (const char* f = getenv("SFASSAULT_FPS_MULT_FROM")) g_forced_mult_from = (uint32_t)strtoul(f, nullptr, 10);
         if (const char* path = getenv("SFASSAULT_FRAMELOG")) g_frame_log = fopen(path, "w");
         if (const char* p = getenv("SFASSAULT_FRAMELOG_PEEK")) parse_peeks(p);
