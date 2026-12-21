@@ -55,6 +55,7 @@ frames. These environment variables are for testing:
 - `SFASSAULT_FRAMELOG_PEEK=<addr>:<bytes>[,...]` adds guest memory, in hex words, to each
   line of the frame log. `*<addr>` first reads the address that `<addr>` holds. For
   example, `*802A2B60:400` gives player 1's pilot object.
+  `**802A2B60+100:300` follows a second pointer, at +0x100 of that object: the vehicle it rides.
 - `SFASSAULT_FPS_MULT=2` (or 4) holds the multiple at that value, outside the menus.
   `SFASSAULT_FPS_MULT=1` holds the game's own rate (Original) with the 120 setting on (#211).
 - `SFASSAULT_FPS_MULT_FROM=<frame>`, with it, holds the multiple only from that guest frame
@@ -373,6 +374,9 @@ second.
   what the game computes.
 - **Not the same:** the game smooths the C-stick once a frame. At 120 the pitch reaches its
   full rate in about a quarter of the original's 0.15 s. The rate it reaches is the same.
+- **The mouse** (#118) turns the hull and the turret by the same angle for each count at 30, 60
+  and 120, since it counts time and not frames
+  ([onfoot-controls.md](onfoot-controls.md#mouse-aiming-in-the-vehicles-and-gyro-and-invert-y-per-mode-118)).
 
 **Controls > Landmaster > Aiming** adds a horizontal and a vertical aim speed, 0.25 to 2,
 1 (the original) by default. The vertical speed scales the pitch's step. The horizontal

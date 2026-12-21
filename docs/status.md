@@ -103,12 +103,13 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] A closer substitute system font, made from M PLUS Rounded 1c (Dolphin PR 14929), as the
       fallback; the Droid Sans substitute stays selectable (#135)
 - [ ] Upscaling: FSR first (vendor-neutral), DLSS after it if motion vectors are feasible. FSR 1 is in (#13 phase 1)
-- [ ] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming,
-      rumble, several controllers for versus. In: remapping of each player's controller,
-      keyboard and mouse buttons in the menu, with PlayStation names (#40, Controls > Remap);
-      controllers moved between players 1-4 (Controls > Players); rumble strength; gyro on a
-      stick; mouse and gyro aiming on foot. Still to do: mouse aiming in the Arwing and the
-      Landmaster, and a test with four real controllers.
+- [x] Controls: per-controller remapping, keyboard and mouse, mouse and gyro aiming, rumble:
+      remapping of each player's controller, keyboard and mouse buttons in the menu, with
+      PlayStation names (#40, Controls > Remap); controllers moved between players 1-4 (Controls >
+      Players); rumble strength; gyro on a stick; mouse and gyro aiming on foot, in the Arwing and
+      in the Landmaster, with gyro and invert Y per mode (#118,
+      [onfoot-controls.md](dev/onfoot-controls.md))
+- [ ] Controls: a versus round with four real controllers
 - [x] Audio: separate music, effects and voice volume (Audio > Volume), the console's AX
       compressor, and an optional Even out loudness (#172; see `docs/dev/audio.md`)
 - [x] Audio quality: a clean 32-to-48 kHz step, the DSP's own voice filters, and an optional

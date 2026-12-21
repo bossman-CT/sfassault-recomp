@@ -180,6 +180,9 @@ bool main_stick(Mode m, Controls c, const PadState& p, bool& aims) {
 
 }  // namespace
 
+// Full stick, given at 100 degrees a second, turns the pilot about 200 degrees a second.
+float foot_gyro_turn() { return foot_gyro() ? 2.0f * s_foot_gyro_speed.get() : 0.0f; }
+
 unsigned apply(int port, PadState& p, Mode m, Controls c, bool modern_gyro) {
     if (port < 0 || port > 3) return 0;
     unsigned want = 0;

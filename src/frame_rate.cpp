@@ -69,22 +69,25 @@ int g_mult = 1;        // how many times the game's own rate it runs at now: 1, 
 
 // SFASSAULT_FRAMELOG_PEEK=<hex>[:<bytes>],... adds guest memory to each line of the frame
 // log, as hex words: an address with a * in front is a pointer, and the bytes are read
-// from where it points (*802A2B60:200 is the first player's pilot object). For telling
-// apart, at two frame rates, what moves by time and what by frame.
+// from where it points (*802A2B60:200 is the first player's pilot object). A +<hex> after a
+// pointer adds to it, and a second * reads a pointer there again: **802A2B60+100:300 is the
+// vehicle that pilot rides. For telling apart, at two frame rates, what moves by time and what
+// by frame.
 struct Peek {
-    uint32_t addr, bytes;
-    bool deref;
+    uint32_t addr, bytes, plus;
+    int deref;  // how many pointers to follow
 };
 Peek g_peeks[8];
 int g_npeeks;
 void parse_peeks(const char* s) {
     while (*s && g_npeeks < 8) {
         Peek& p = g_peeks[g_npeeks];
-        p.deref = *s == '*';
-        if (p.deref) s++;
+        for (p.deref = 0; *s == '*'; s++) p.deref++;
         char* end;
         p.addr = (uint32_t)strtoul(s, &end, 16);
         p.bytes = 4;
+        p.plus = 0;
+        if (*end == '+') p.plus = (uint32_t)strtoul(end + 1, &end, 16);
         if (*end == ':') p.bytes = (uint32_t)strtoul(end + 1, &end, 16);
         if (end == s) break;
         g_npeeks++;
@@ -95,7 +98,11 @@ void parse_peeks(const char* s) {
 void write_peeks(FILE* f) {
     for (int i = 0; i < g_npeeks; i++) {
         uint32_t a = g_peeks[i].addr, v = 0;
-        if (g_peeks[i].deref && !vm_peek32(a, &a)) a = 0;
+        for (int d = 0; d < g_peeks[i].deref && a; d++) {
+            if (d) a += g_peeks[i].plus;
+            if (!vm_peek32(a, &a)) a = 0;
+        }
+        if (g_peeks[i].deref == 1 && a) a += g_peeks[i].plus;
         fputs(" |", f);
         for (uint32_t o = 0; o < g_peeks[i].bytes; o += 4)
             fprintf(f, " %08x", a && vm_peek32(a + o, &v) ? v : 0u);

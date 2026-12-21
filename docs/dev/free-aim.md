@@ -309,8 +309,9 @@ small, and the game's framing stays.
   goes through the same `fn_800335CC`, so the reticle and the box move the same way.
 - **Dual Stick only**, as above. The game's Invert Y and Controls > Aiming flips apply to the
   C-stick, which Free takes away; the camera has its own inverts.
-- **Gyro** is not read yet. Aiming = Modern's gyro feeds the C-stick, which Free centres;
-  a later change can feed it through `add_turn()`.
+- **Gyro** turns the camera since #118, through `add_turn()`: with Aiming = Modern's Gyro aiming
+  at its Gyro speed, else with Controls > On foot's Gyro at On. Tested with a scripted gyro only
+  (`SFASSAULT_GYRO_TEST`), not with a real controller.
 - **The scope with the mouse** was not tested: the versus route's pilot has no scope weapon.
 - The mouse is player 1's only, as `input_ports` gives it.
 - The turn's size follows host time, so it does not change with the frame rate (60 or 120).

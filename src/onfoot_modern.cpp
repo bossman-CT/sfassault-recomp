@@ -151,6 +151,7 @@ State g_state[4];
 }  // namespace
 
 bool enabled() { return modern(); }
+float gyro_turn() { return modern() && s_gyro ? s_gyro_sens.get() : 0.0f; }
 
 unsigned apply(int port, PadState& p, bool active) {
     if (port < 0 || port > 3) return 0;

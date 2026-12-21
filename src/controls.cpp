@@ -46,7 +46,8 @@ auto& s_flip_onfoot =
         .help("Flips up and down for aiming on foot, and for the gun on an Arwing's wing, on top of the game's own Invert Y Axis for the pilot. With "
               "the game's default (YES: up looks down), turning this on makes up look up. Flips the C-stick in "
               "Dual Stick, the control stick in R Button Run, and the control stick while R is held in Single "
-              "Stick. It flips the gyro on foot too (and the mouse with Aiming = Modern).");
+              "Stick. It flips the gyro on foot too, and the mouse with Aiming = Modern. With Camera = Free the "
+              "camera's own inverts apply instead (Controls > On foot).");
 auto& s_flip_arwing =
     settings::toggle("controls.arwing.flip_y", kPath, "Flip up/down in the Arwing", false)
         .help("Flips the flight stick's up and down, on top of the game's own Invert Y Axis for the Arwing. With "
@@ -87,8 +88,29 @@ void flip_aim(PadState& p, Controls c) {
     }
 }
 
+// SFASSAULT_GYRO_TEST=<x>,<y>,<frame>,<frames>: while a filter wants port 1's gyro, it reads
+// that many degrees a second (right and up positive) from the submitted frame on, for tests with
+// no controller.
+struct GyroTest {
+    float x = 0, y = 0;
+    unsigned from = 0, frames = 0;
+    GyroTest() {
+        if (const char* e = getenv("SFASSAULT_GYRO_TEST")) sscanf(e, "%f,%f,%u,%u", &x, &y, &from, &frames);
+    }
+};
+const GyroTest g_gyro_test;
+
 void filter(int port, PadState& p) {
     if (port < 0 || port > 3) return;
+    if (g_gyro_test.frames && port == 0 && (input_ports::wanted(0) & input_ports::WantGyro) &&
+        (unsigned)gx::g_frames_submitted.load() - g_gyro_test.from < g_gyro_test.frames) {
+        input_ports::Raw r;
+        input_ports::raw(0, r);
+        r.gyro = true;
+        r.gx = g_gyro_test.x;
+        r.gy = g_gyro_test.y;
+        input_ports::set_raw(0, r);
+    }
     const Mode m = game_mode::of_player(port);
     if (g_modelog) {
         const Controls c = game_mode::controls_of(port);

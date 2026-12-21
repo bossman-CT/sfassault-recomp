@@ -21,8 +21,10 @@
 #include "input_ports.h"
 #include "mmu.h"
 #include "netplay.h"
+#include "onfoot_modern.h"
 #include "runtime.h"
 #include "settings.h"
+#include "vehicle_aim.h"
 
 #include <algorithm>
 #include <atomic>
@@ -260,6 +262,13 @@ void filter(int port, PadState& p) {
     if (use_mouse) {
         dyaw += -r.mx * s_mouse_speed.get() * (s_mouse_invert_x ? -1.0f : 1.0f);
         dpitch += -r.my * s_mouse_speed.get() * (s_mouse_invert_y ? -1.0f : 1.0f);
+    }
+    // The gyro, where it is on for on foot (Aiming = Modern's, else the mode's own, #118): the
+    // camera turns with the controller. Tilting it up looks up.
+    if (r.gyro) {
+        const float modern = onfoot_modern::gyro_turn(), k = (modern > 0.0f ? modern : vehicle_aim::foot_gyro_turn()) * dt;
+        dyaw += -r.gx * k;
+        dpitch += r.gy * k;
     }
     // The game does not turn the pilot from the C-stick: the guest does it.
     p.cstick_x = p.cstick_y = 0x80;

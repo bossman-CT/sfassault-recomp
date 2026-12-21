@@ -90,7 +90,7 @@ there, so they are taken to follow the on-foot rule. Which of the game's two Inv
 The camera's table, `0x802A6620`, is no guide to the mode: in versus each entry is the
 player's pilot or vehicle, but in a story mission on foot the camera follows a camera object
 of its own.
-`SFASSAULT_MODELOG=1` prints each player's mode as it changes.
+`SFASSAULT_MODELOG=1` prints each player's mode as it changes, with the frame.
 
 ## What the port adds
 
@@ -435,6 +435,67 @@ a new profile and Guest on Single Stick, so a new player saw the Dual Stick hint
   profiles made from then on, not for the profiles they have.
 - **Replays.** The setting's default is off, so a recording from before #209 replays as it
   did. `regress.ps1` is no first start.
+
+## Mouse aiming in the vehicles, and gyro and invert Y per mode (#118)
+
+`src/vehicle_aim.cpp`, called from the input filter in `src/controls.cpp`. All of it is off by
+default.
+
+| Setting | Menu | Default |
+|---|---|---|
+| `controls.arwing.mouse`, `controls.arwing.mouse_speed` | Controls > Arwing | off, 1 |
+| `controls.landmaster.mouse`, `controls.landmaster.mouse_speed` | Controls > Landmaster > Aiming | off, 1 |
+| `controls.arwing.gyro_stick`, `..._speed` | Controls > Arwing | From Controls > Controller, 1 |
+| `controls.landmaster.gyro_stick`, `..._speed` | Controls > Landmaster > Aiming | From Controls > Controller, 1 |
+| `controls.onfoot.gyro_stick`, `..._speed` | Controls > On foot | From Controls > Controller, 1 |
+| `controls.onfoot.flip_y`, `controls.arwing.flip_y`, `controls.landmaster.flip_y` | Controls > Aiming | off (#40) |
+
+**The mouse** (port 1) goes onto the stick that aims: the control stick in the Arwing, with every
+controller setting, and the C-stick in the Landmaster, with Dual Stick only. Left button
+shoots. Right button drops a bomb in the Arwing and boosts in the Landmaster. The window holds
+the cursor in the vehicle, and lets it go on the pause screen, in the menu and out of the
+vehicle.
+
+- In both vehicles the stick sets a rate, and the game steps that rate by its time step
+  ([frame-rate.md](frame-rate.md)). So each count of movement is kept as an amount of "full stick
+  for a time": 1.2 ms a count at Mouse speed 1.
+- At each input poll, the time since the last poll takes off what the last deflection gave. The
+  new deflection gives what is left over about 0.06 s, up to full stick. At most 0.5 s of full
+  stick is kept, so a flick past the top rate catches up a moment later.
+- The time is the guest's clock. The host polls about every 4 ms, several times a frame, and
+  neither the number of polls nor the frame rate changes how far a count turns.
+- No lag is added: the counts of a poll go into the pad that this poll gives the game.
+- A deflection follows the response measured on foot (above): 14 is the slowest that turns, 75
+  the top rate.
+
+**The gyro.** Each mode has its own choice. "From Controls > Controller" is the port's gyro, the
+same in every mode, as before. Off turns it off in that mode. On puts it on the stick that aims in
+that mode, in the same way as the mouse: a turn of 100 degrees a second is full stick at Gyro
+speed 1. It uses the port's gyro dead zone, smoothing, hold button and inversion. On foot, Aiming =
+Modern's own Gyro aiming comes first when it is on. With Camera = Free either one turns the camera
+([free-aim.md](free-aim.md)); before #118 the free camera dropped the gyro.
+
+**Invert Y.** The mouse forward and the gyro tilted up both push the stick up. The switches in
+Controls > Aiming flip the stick after that, so one switch for each mode flips the stick, the
+gyro and the mouse together. The free camera on foot has its own inverts.
+
+Only the pad changes, and the input log records it, so replays and netplay need nothing more.
+`SFASSAULT_AIMLOG=1` prints each poll that brings mouse movement or gives a deflection.
+`SFASSAULT_GYRO_TEST=<x>,<y>,<frame>,<frames>` stands in for a controller's gyro on port 1, in
+degrees a second.
+
+### Tests
+
+`python tools/test_vehicle_mouse.py` cuts a recording at a frame, plays on with scripted mouse
+movement (right, then back) and reads the vehicle's object. It checks that the mouse moves the
+aim, that 120 gives the same movement for each count as 60, and that nothing happens with the
+option off. Where the object (pilot +0x100) holds the aim: the pitch and the heading at +0x90 and
++0x94 (65536 is a full turn), the Landmaster's turret pitch at +0x2E4, and, on rails, the ship's
+offset from its path at +0x2B4 and +0x2B8.
+
+@@TABLE@@
+
+Not tested: a real mouse or gyro in play, and four real controllers in versus (still open in #118).
 
 ## Testing without the story
 

@@ -12,5 +12,8 @@ bool enabled();
 // pending. Returns what it wants from input_ports (input_ports::Want bits: the gyro, the
 // mouse), for the caller to ask for together with what other schemes want.
 unsigned apply(int port, PadState& p, bool active);
+// Degrees the view turns for a degree the controller turns, with Aiming = Modern and its Gyro
+// aiming on: for the free camera (free_aim.cpp). 0 otherwise.
+float gyro_turn();
 
 }  // namespace onfoot_modern

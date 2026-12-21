@@ -244,6 +244,13 @@ per port, or for one kind of controller:
 - **Remapping:** any GameCube control from any button, key or joystick: `A = gamepad circle`.
 - **Gyro aiming** on a DS4, DualSense or Switch Pro controller: `gyro = stick`, with
   sensitivity, dead zone, smoothing, invert and an optional hold-to-aim button.
+  **Gyro** in **Controls > Arwing**, **Controls > Landmaster > Aiming** and **Controls > On foot**
+  turns it on or off for each of the three.
+- **Mouse aiming** (player 1), off until you turn it on: **Controls > Arwing** and **Controls >
+  Landmaster > Aiming** (Dual Stick), each with a speed. Left button shoots; right button drops a
+  bomb, or boosts in the Landmaster. On foot it is in **Controls > On foot**.
+- **Invert up and down** for each of the three in **Controls > Aiming**: the stick, the gyro and
+  the mouse together. The free camera on foot has its own inverts.
 - **A second player on the keyboard:** `[port 2]` with `connected = always` and some keys.
 
 **Modern or Original on foot and in the Landmaster.** A new player starts with the Modern

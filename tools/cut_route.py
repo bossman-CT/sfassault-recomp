@@ -10,6 +10,7 @@ is live, so GCN_INPUT presses at later frames land on the same moment every time
 The route holds your inputs and memory card: keep it under saves/ (ignored by git).
 """
 import os
+import re
 import shutil
 import sys
 
@@ -19,6 +20,7 @@ def cut(src_dir, dst_dir, frame):
     with open(src, encoding='ascii') as f:
         lines = f.read().splitlines()
     keep, after = [], None
+    ticks = int(re.match(r'# gcn-recomp input log v(\d+)', lines[0]).group(1)) >= 6
     for line in lines:
         if line.startswith('# end'):
             continue
@@ -30,17 +32,22 @@ def cut(src_dir, dst_dir, frame):
             if int(w[1]) <= frame:
                 keep.append(line)
         elif w[0] in ('pose', 'jump'):
-            keep.append(line)
+            # A log without clock ticks (before v6) has only its order to say what came later.
+            if after is None or ticks:
+                keep.append(line)
         elif int(w[1]) <= frame:
             keep.append(line)
         elif after is None:
             after = w
     if after is None:
         raise SystemExit(f'the recording ends before frame {frame}')
-    # The end is the poll and the clock tick before the first pad change after the frame.
-    end_poll, end_tick = int(after[0]) - 1, int(after[-1]) - 1
-    out = [l for l in keep if not (l.startswith('jump') and int(l.split()[1]) > end_tick)]
-    out.append(f'# end {end_poll} {frame} {end_tick}')
+    # The end is the poll (and the clock tick) before the first pad change after the frame.
+    end = f'# end {int(after[0]) - 1} {frame}'
+    if ticks:
+        end_tick = int(after[-1]) - 1
+        keep = [l for l in keep if not (l.startswith('jump') and int(l.split()[1]) > end_tick)]
+        end += f' {end_tick}'
+    out = keep + [end]
     os.makedirs(dst_dir, exist_ok=True)
     with open(os.path.join(dst_dir, 'inputs.txt'), 'w', encoding='ascii', newline='\n') as f:
         f.write('\n'.join(out) + '\n')
