@@ -194,6 +194,12 @@ shrinks while that happens:
   lateness, so the cut shows in the measure first. The ceiling moves to the level after each
   step. Before the steps the scenery fell continuously, and went on falling while the measure
   lagged: one late burst at 6.4x took it to 1.85x. Other rules tried are under "Steps", below.
+- **Fallback.** Frames late for 2 s with nothing left to shed (no object or type of 0.1 ms or
+  more, and the rest under the steps' gate) cost what the measure does not see, such as GPU
+  time. Then the whole scenery is cut in steps again, sized as above, while its extra drawing
+  costs 0.1 ms or more. After a step the level does not grow for a hold, as a shed object is
+  held: 10 s at first, twice as long when cut again within 20 s of growing back, up to 160 s,
+  and 160 s at once within 2 s. When shedding is enough, the fallback does not act.
 - **Ships.** Once the scenery is cheap (above) and the ships cost, the scenery goes to Original
   and the level falls at 0.6 a second, up to 3.5 times faster the later the frames are.
 - **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
@@ -490,30 +496,33 @@ the same load.
 
 | Run | Presented/s | p99 frame | Frames > 12 ms | Scenery mean, min | Factor changes | Shortest time back |
 |---|---|---|---|---|---|---|
-| Mission 7 on foot, before | 113.9 | 14.0 ms | 130 | 2.73, 1.38 | 14 | - |
-| Mission 7 on foot, after | 116.5 | 10.7 ms | 28 | 8.00, 8.00 | 0 | 1.1 s (once) |
+| Mission 7 on foot, before | 113.8 | 14.2 ms | 141 | 2.67, 1.27 | 15 | - |
+| Mission 7 on foot, after | 116.4 | 10.2 ms | 18 | 8.00, 8.00 | 0 | 0.6 s (once) |
 | Mission 9, before | 114.8 | 11.7 ms | 119 | 3.93, 1.93 | 22 | - |
-| Mission 9, after | 116.5 | 10.2 ms | 52 | 8.00, 8.00 | 0 | 3.6 s |
-| Versus, before (3 runs) | 104.2-109.2 | 13.8-14.7 ms | 50-135 | 1.98-2.14 | 1-3 | - |
-| Versus, after (3 runs, first version) | 95.8-105.9 | 14.5-17.6 ms | 78-403 | 8.00, 8.00 | 0 | 0.9 s (once) |
+| Mission 9, after | 116.5 | 10.1 ms | 50 | 8.00, 8.00 | 0 | 0.9 s (once) |
+| Versus, before (3 runs) | 108.3-109.9 | 13.8-14.5 ms | 49-80 | 2.05-2.30, 1.35-1.94 | 1-3 | - |
+| Versus, after (3 runs) | 110.2-111.6 | 12.8-13.4 ms | 32-40 | 5.21-5.70, 1.03-1.22 | 5-8 | 0.6 s |
 
-"Factor changes" counts the cuts of the whole scenery's factor. "Shortest time back" is the
-shortest time a shed object was drawn again before it was shed again.
+"Factor changes" counts the changes of the whole scenery's factor; the steps of one cut count
+one each. "Shortest time back" is the shortest time a shed object was drawn again before it was
+shed again. The mission 9 before run is from an earlier pair (same load as its first after
+run, which gave 116.6, 9.8 ms, 25).
 
-- The scenery's factor stays at 8x in every frame. In the city 9-22 objects are shed at a
-  time, most of them the heavy generic models (`fn_80072658`) of 0.1 ms or more; about 80 cheap
-  ones stay at 8x.
+- Mission 7 and 9: the scenery's factor stays at 8x in every frame, and the fallback never
+  acts. In the city 9-24 objects are shed at a time, most of them the heavy generic models
+  (`fn_80072658`) of 0.1 ms or more; about 80 cheap ones stay at 8x.
 - Shed objects come back about every 3 s, and a camera turn that makes the frames late sheds
-  3-6 of them at once: in mission 9 four times in 121 s, after 4-53 s back. So a few far objects
-  still change state, but at a camera turn, not on a cycle of a few seconds.
+  3-6 of them at once: in mission 9 four times in 121 s, most after 5-53 s back. The one that
+  came back last can go again within a second at such a turn; it is then held 160 s. So a few
+  far objects still change state, but at a camera turn, not on a cycle of a few seconds.
 - A first version held an object only twice as long when it was shed again soon. In mission 9
   one 2 ms object (`0x80DD87A0`) then came back for 0.7 s every 40 s. Now one shed again within
   2 s is held 160 s.
-- Versus: the extra scenery costs 0.3-0.8 ms of host time a frame, under the 10% gate, so the
-  after runs cut nothing. The before runs cut to about 2x and present 2-3 frames a second more
-  (one after run, 95.8, ran under a heavier load). That gain is probably GPU or render time,
-  which the measure of cost does not see. The p99 frame is about the same. These after runs
-  used the first version (the 2 s rule above was not in it).
+- Versus: the extra scenery costs only 0.3-0.8 ms of host time a frame, under the 10% gate,
+  but the before runs, which cut to about 2x, presented 2-3 frames a second more than heaviest
+  first alone (95.8-105.9, p99 14.5-17.6 ms): GPU or render time, which the measure does not
+  see. With the fallback the scenery stays at 8x to guest frame 21,500, then is cut in steps to
+  about 1.1x and held there to the end of the stretch.
 
 
 Mission 4 (issue #175), from the user's recording, 4:3. At 2x and 8x the far cliffs, towers

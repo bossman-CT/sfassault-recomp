@@ -154,7 +154,8 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 //
 // - Late (smoothed frame time more than kLate over the budget for kLateFor): shed the heaviest
 //   scenery objects (heaviest first, below), else cut the scenery by a measured step
-//   (kStepMin), or once it is cheap, shed the ships, faster the later. A
+//   (kStepMin), or, late for kStuckFor with nothing left to shed, cut it in steps and hold the
+//   cut (fallback, below), or once it is cheap, shed the ships, faster the later. A
 //   shorter time over holds the level: single late frames come about twice a second
 //   in the mission 3 space battle even at Original (issue #176), and each one used to lower the
 //   ceiling and restart kHold, so the level stayed low for many seconds after a real cut. The
@@ -247,6 +248,14 @@ constexpr double kObjRetry = 20.0;   // s after it came back: shed again this so
 constexpr double kObjQuick = 2.0;    // s after it came back: shed again this soon, held kObjHoldMax
 constexpr double kObjGap = 3.0;      // s between two objects coming back
 constexpr double kObjForget = 30.0;  // s an object not drawn (and not shed) is forgotten
+// Fallback (issue #195): frames late for kStuckFor with nothing left to shed (no object or type
+// of kObjMinMs or more, and the rest under the steps' gate) cost what the measure does not see,
+// such as GPU time: in a versus match on Corneria the extra scenery cost 0.3-0.8 ms of host time
+// a frame, yet the cut to about 2x presented 2-3 frames a second more. Then the whole scenery is
+// cut in steps again, sized from its cost (as the steps above), while it costs kObjMinMs or more.
+// After a step the level does not grow for the objects' hold: kObjHold at first, twice as long
+// when cut again within kObjRetry of growing back, kObjHoldMax at once within kObjQuick.
+constexpr double kStuckFor = 2.0;    // s late with nothing to shed before the whole scenery is cut
 constexpr int64_t kObjPresent = 500000000;  // ns: drawn this recently, an object counts
 constexpr int64_t kObjReset = 1000000000;  // ns: a gap this long (a load) forgets them all
 constexpr size_t kShedMax = 64;
@@ -267,6 +276,8 @@ struct Adaptive {
     uint64_t frame_actor_ns = 0, frame_actor_bytes = 0;  // this guest frame's so far (drawn_in_pass)
     uint64_t frame_pass_ns = 0;                          // and the whole pass's (pass_done)
     int64_t last_back = 0;  // when a shed object last came back
+    double cut_hold = kObjHold;              // s, the next fallback cut's hold (fallback, above)
+    int64_t cut_until = 0, cut_back_at = 0;  // its end, and when the level last grew back after one
 } s_adapt;
 
 // The scenery's objects the second pass draws (heaviest first, above). An entry with object 0
@@ -494,6 +505,8 @@ void adapt(uint32_t guest_frame) {
     latency::last_presented(&frame, &at);
     if (!s_adaptive.get() || top <= 1.0 || clock_scale() <= 0 || !fps) {
         d.level = d.ceiling = kLevels;
+        d.cut_hold = kObjHold;
+        d.cut_until = d.cut_back_at = 0;
         d.ema_ms = 0.0;
         d.late = false;
         d.fps = 0;
@@ -546,6 +559,23 @@ void adapt(uint32_t guest_frame) {
                     d.ceiling = d.level;
                     d.late = true;
                     d.over_since = at - (int64_t)((kLateFor - kSettle) * 1e9);
+                } else if (d.level > 1.0 && d.scenery_ms >= kObjMinMs &&
+                           at - d.over_since >= (int64_t)(kStuckFor * 1e9)) {
+                    // Still late with nothing left to shed (fallback, above): one step of the
+                    // whole scenery, held as a shed object is held; then settle.
+                    const double need = (d.ema_ms - d.best_ms) / d.scenery_ms;
+                    const double cut = pinned ? kStepMax : std::clamp(need, kStepMin, kStepMax);
+                    d.level = 1.0 + (d.level - 1.0) * (1.0 - cut);
+                    d.ceiling = d.level;
+                    if (d.cut_back_at && at - d.cut_back_at < (int64_t)(kObjQuick * 1e9))
+                        d.cut_hold = kObjHoldMax;
+                    else if (d.cut_back_at && at - d.cut_back_at < (int64_t)(kObjRetry * 1e9))
+                        d.cut_hold = std::min(d.cut_hold * 2.0, kObjHoldMax);
+                    else if (d.cut_back_at && at - d.cut_back_at > (int64_t)(kObjHoldMax * 1e9))
+                        d.cut_hold = kObjHold;
+                    d.cut_until = at + (int64_t)(d.cut_hold * 1e9);
+                    d.late = true;
+                    d.over_since = at - (int64_t)((kStuckFor - kSettle) * 1e9);
                 } else if (!scenery_costs && actors_cost && d.level > 0.0) {
                     // The scenery costs little (it goes to Original), the ships enough: shed them.
                     if (!d.late) d.ceiling = std::max(0.0, std::min(d.level, 1.0) - kMargin);
@@ -558,8 +588,12 @@ void adapt(uint32_t guest_frame) {
                 d.late = false;
                 if (r < kOnTime && at - d.grow_from > (int64_t)(kHold * 1e9)) {
                     if (at - d.late_at > (int64_t)(kForget * 1e9)) d.ceiling = kLevels;
-                    if (d.level < kLevels || !any_shed())
+                    if (d.level > 1.0 && d.level < kLevels && at < d.cut_until) {
+                        // A fallback cut's hold (fallback, above): the scenery stays as cut.
+                    } else if (d.level < kLevels || !any_shed()) {
+                        if (d.cut_until && d.cut_back_at < d.cut_until && d.level < kLevels) d.cut_back_at = at;
                         d.level += (d.level < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
+                    }
                     else if (at - d.last_back >= (int64_t)(kObjGap * 1e9) && bring_back(at))
                         d.last_back = at;  // the scenery is whole again: the shed objects, one at a time
                 }
