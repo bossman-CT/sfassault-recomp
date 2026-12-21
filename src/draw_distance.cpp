@@ -237,12 +237,14 @@ constexpr double kCostTau = 0.5;     // s
 // come back one at a time, the cheapest first, kObjGap apart, and none before its hold is over.
 // One that comes back and is shed again within kObjRetry was what made the frames late, so it
 // is held twice as long each time, up to kObjHoldMax: it does not appear and go again every few
-// seconds.
+// seconds. One shed again within kObjQuick of coming back is clearly too costly for this scene,
+// and is held for kObjHoldMax at once (mission 9: a 2 ms object came back for 0.7 s every 40 s).
 constexpr double kObjMinMs = 0.1;    // ms a frame an object must cost to be shed alone
 constexpr double kStepShare = 0.25;  // of the budget: what the cheaper objects must cost for a step
 constexpr double kObjHold = 10.0;    // s an object stays shed at first
 constexpr double kObjHoldMax = 160.0;
 constexpr double kObjRetry = 20.0;   // s after it came back: shed again this soon, held twice as long
+constexpr double kObjQuick = 2.0;    // s after it came back: shed again this soon, held kObjHoldMax
 constexpr double kObjGap = 3.0;      // s between two objects coming back
 constexpr double kObjForget = 30.0;  // s an object not drawn (and not shed) is forgotten
 constexpr int64_t kObjPresent = 500000000;  // ns: drawn this recently, an object counts
@@ -359,7 +361,9 @@ bool shed_heaviest(double need_ms, int64_t at) {
                 if (!o.shed && at - o.seen_at < kObjPresent && o.ms >= kObjMinMs && (!best || o.rank() > best->rank()))
                     best = &o;
         if (!best) break;
-        if (best->back_at && at - best->back_at < (int64_t)(kObjRetry * 1e9))
+        if (best->back_at && at - best->back_at < (int64_t)(kObjQuick * 1e9))
+            best->hold = kObjHoldMax;
+        else if (best->back_at && at - best->back_at < (int64_t)(kObjRetry * 1e9))
             best->hold = std::min(best->hold * 2.0, kObjHoldMax);
         else if (best->back_at && at - best->back_at > (int64_t)(kObjHoldMax * 1e9))
             best->hold = kObjHold;  // it was drawn for long with no trouble: start again

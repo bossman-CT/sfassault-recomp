@@ -180,8 +180,11 @@ shrinks while that happens:
   widescreen culling asks for, stay at any factor.
 - **Holding them.** A shed object stays shed for at least 10 s. Back on time for a second, the
   shed objects come back one at a time, the cheapest first, 3 s apart. One that is shed again
-  within 20 s of coming back is held twice as long each time, up to 160 s. So an object that
-  the PC cannot afford does not appear and go again every few seconds. A gap of more than 1 s
+  within 20 s of coming back is held twice as long each time, up to 160 s, and one shed again
+  within 2 s is held for 160 s at once. So an object that
+  the PC cannot afford does not appear and go again every few seconds. On lateness the object
+  that came back last, if it came back less than 20 s ago, is shed first, whatever its cost:
+  it is the likely cause. A gap of more than 1 s
   between presented frames (a load) forgets all the objects.
 - **Steps.** Only when no object or type costs 0.1 ms or more, and the objects left together
   cost a quarter of the budget or more, is the whole scenery cut in steps. A step is sized from
@@ -414,8 +417,8 @@ Where the cost goes (`SFASSAULT_DRAW_TRACE` G and Q lines, guest frames 14,750-1
   vertices against 54,000 (`GCN_GXSTATS`).
 
 So no small change makes this cheaper. Ways to more distance in the city: let adaptive drop the
-heaviest objects first instead of cutting every object's distance alike, or make the
-recompiled model code faster (gcn-recomp).
+heaviest objects first instead of cutting every object's distance alike (done: "Heaviest
+first", below), or make the recompiled model code faster (gcn-recomp).
 
 ### Mission 9 low flight (issue #195)
 
@@ -476,6 +479,41 @@ start above 4x; the table gives the factor each one starts and ends at.
   None ends the mission 9 drops much higher, and each keeps more late frames: in the Corneria
   city a lateness lasts for seconds and the frames are late until the cut is deep enough. Run
   to run, p99 moves by about 1.5 ms with the PC's load.
+
+### Heaviest first (issue #195)
+
+The same two stretches and a versus match on Corneria (recording `20261220-003536`, guest frames
+20,400-22,300), paced as above at the user's settings: 4K, 16:9, 120, 8x, option on. Before: main
+at `49fb0b0` (the steps). After: Heaviest first and Holding them, above. Other sessions' replays
+ran on the PC during every run; each before and after pair ran one after the other, under about
+the same load.
+
+| Run | Presented/s | p99 frame | Frames > 12 ms | Scenery mean, min | Factor changes | Shortest time back |
+|---|---|---|---|---|---|---|
+| Mission 7 on foot, before | 113.9 | 14.0 ms | 130 | 2.73, 1.38 | 14 | - |
+| Mission 7 on foot, after | 116.5 | 10.7 ms | 28 | 8.00, 8.00 | 0 | 1.1 s (once) |
+| Mission 9, before | 114.8 | 11.7 ms | 119 | 3.93, 1.93 | 22 | - |
+| Mission 9, after | 116.5 | 10.2 ms | 52 | 8.00, 8.00 | 0 | 3.6 s |
+| Versus, before (3 runs) | 104.2-109.2 | 13.8-14.7 ms | 50-135 | 1.98-2.14 | 1-3 | - |
+| Versus, after (3 runs, first version) | 95.8-105.9 | 14.5-17.6 ms | 78-403 | 8.00, 8.00 | 0 | 0.9 s (once) |
+
+"Factor changes" counts the cuts of the whole scenery's factor. "Shortest time back" is the
+shortest time a shed object was drawn again before it was shed again.
+
+- The scenery's factor stays at 8x in every frame. In the city 9-22 objects are shed at a
+  time, most of them the heavy generic models (`fn_80072658`) of 0.1 ms or more; about 80 cheap
+  ones stay at 8x.
+- Shed objects come back about every 3 s, and a camera turn that makes the frames late sheds
+  3-6 of them at once: in mission 9 four times in 121 s, after 4-53 s back. So a few far objects
+  still change state, but at a camera turn, not on a cycle of a few seconds.
+- A first version held an object only twice as long when it was shed again soon. In mission 9
+  one 2 ms object (`0x80DD87A0`) then came back for 0.7 s every 40 s. Now one shed again within
+  2 s is held 160 s.
+- Versus: the extra scenery costs 0.3-0.8 ms of host time a frame, under the 10% gate, so the
+  after runs cut nothing. The before runs cut to about 2x and present 2-3 frames a second more
+  (one after run, 95.8, ran under a heavier load). That gain is probably GPU or render time,
+  which the measure of cost does not see. The p99 frame is about the same. These after runs
+  used the first version (the 2 s rule above was not in it).
 
 
 Mission 4 (issue #175), from the user's recording, 4:3. At 2x and 8x the far cliffs, towers
