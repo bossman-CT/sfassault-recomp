@@ -117,6 +117,45 @@ To test it without a browser, set `GCN_REPORT=1` with `GCN_MENU_OPEN=<frame>:Hel
 `GCN_MENU_SHOT=<dir>`. The game then prints the text and the link (gcn-recomp
 `docs/diagnostics.md`).
 
+## Save data
+
+**Game > Save data** (issues #171 and #225) is a section of the Game page. The code is in
+gcn-recomp: `runtime/save_data.{h,cpp}` (the work: import, export, backups) and
+`runtime/save_data_page.cpp` (the page), with the card's file system in `runtime/hw/card_file.*`.
+The game's part is `src/save_summary.cpp`, which gives the list of backups a line for each card
+(the players' names, the versus stages and rules unlocked, Peppy and Wolf, the versus matches,
+the number of saves; layout in [save-data.md](save-data.md)). Story progress and medals are not in
+it yet: where the game keeps them was not found.
+
+- **Backups.** A backup is a copy of the whole card in `saves\backups\`, named
+  `memcard_a.<yyyyMMdd-HHmmss>.<kind>.raw`. The kind says why: `manual` (Back up now), `start`
+  (the game started), `import`, `restore` (before a restore), `unlock` (Cheats > Unlocks) and
+  `route` (`tools\route.ps1 play -KeepSave`). All kinds but `manual` are automatic: only the
+  newest N are kept (Game > Save data > Automatic backups to keep, `saves.backups_keep`, default
+  10, 1 to 50). A backup that equals the newest one is not made again, so a restart does not add
+  one. Backups an older version put beside the card (`memcard_a.<stamp>.backup.raw`) are listed
+  like the others and never deleted by the game.
+- **Restore** asks first, backs the current card up (`restore`), writes the card through a
+  temporary file, reads it back, and restarts the game (`overlay::reset_console`, as an import
+  does). It works from any screen. Writing the file while the game runs is not safe: the game
+  keeps the card's directory in its own memory and the emulated card keeps the whole image and
+  writes it back at its next save, so a file written under a running game is lost or splits the
+  card. A restart drops both copies and loads the card again. The menu pauses the game at a frame
+  boundary, and the emulated card finishes each command at once, so no card command is under way.
+  The page says to restore from the title screen when possible, because progress not saved is lost.
+  A backup is restorable only when it is a card of the size the port plays on (4 Mbit) with a good
+  directory and block table. The list shows the others and greys out Restore.
+- **Delete** asks first and removes the file.
+- **Import and export** work as in #171.
+- Only on the card a normal run plays on, not in a replay or a netplay session.
+- Command line, with the game closed: `--backup-save`, `--list-backups`,
+  `--restore-save=<backup file name>`, `--delete-backup=<backup file name>`, besides
+  `--import-save` and `--export-save`. The file name is the one `--list-backups` prints.
+
+To look at the page without a person, use `GCN_MENU_OPEN=<frame>:Game`, `GCN_MENU_SHOT=<dir>` and
+`GCN_MENU_SCROLL=<pixels>` (gcn-recomp `docs/diagnostics.md`). To test the work, run the command line
+in a folder of its own, on a test card.
+
 ## Update
 
 The game looks for a newer release itself (issue #129). `Play.bat` also does (#110), but
@@ -633,7 +672,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 
 Unlocks (#203) has a button for Peppy, Wolf, every versus stage and every versus rule. A button
 asks first, since the change is permanent on the card, and the first one in a run backs the card
-up (`memcard_a.<date>.backup.raw`). The flags are set in both of the game's copies of its save
+up (an "unlock" backup in `saves\backups`, see [Save data](#save-data)). The flags are set in both of the game's copies of its save
 body at the end of a guest frame, once a save is loaded, and the game writes them at its next
 save with its own checksum. Using one sets `cheats.unlocks_used` (the `Cheat` flag; hidden, kept
 in settings.txt). Not in netplay. Missions, medals and bonus extras are still to do.
