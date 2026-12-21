@@ -30,7 +30,7 @@ picture on the screen.
 | 0x15 | s8 | Lives |
 | 0x18, 0x1A | s16 | The pilot's health, and the full amount |
 | 0x1C, 0x1E | s16 | The vehicle's health, and the full amount |
-| 0x20 | float | Boost gauge, 1.0 when full |
+| 0x20 | float | Boost gauge (hover in the Landmaster), 1.0 when full |
 
 ## The pilot
 
@@ -55,7 +55,7 @@ The high byte at +0x04 is the kind: 6 is the Arwing, 7 is the Landmaster.
 |---|---|---|
 | 0xE7 | u8 | Smart bombs, 9 at the most |
 | 0xEA, 0xEC | s16 | Health, and the full amount (1200 for the Arwing) |
-| 0xEE | s16 | Landmaster: boost, 1001 when full |
+| 0xEE | s16 | Landmaster: the hover gauge, 1001 when full. Its boost does not use a gauge |
 | 0x330 | float | Arwing in all-range mode (update function 0x8004AE38): boost, 180 when full |
 | 0x380 | float | Arwing on rails (update function 0x800514B8): boost, 180 when full |
 
@@ -74,4 +74,16 @@ bombs, lives and the mode each time they change.
 A replay starts from the default settings. To test a cheat on a recorded route, copy the route
 and add a line `setting 0 cheats.infinite_health on` to its input log.
 
-The results are in the pull request for #227.
+## Checked in play
+
+Replays with every cheat on:
+
+- On foot (mission 2): each hit takes health, and the same frame puts it back to 600. A weapon
+  stays at 999 through 769 shots. Lives go from 4 to 99.
+- Arwing on rails (mission 1): hits to 1100 and 1050 go back to 1200, bombs go back to 9 after
+  each one, and the boost stays full.
+- Arwing in all-range mode (versus on Great Fox): the boost stays full. Lives do not change.
+- Landmaster (mission 2): the hover gauge stays full. The first press of Hover starts the hover,
+  and the second press stops it.
+
+With every cheat off, `tools\regress.ps1` shows SAME on its three routes.

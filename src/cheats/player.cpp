@@ -4,7 +4,7 @@
 // away what the frame cost. Nothing else changes: with every toggle off, no guest memory is
 // written and the game stays exact.
 //
-// docs/dev/cheats.md has the addresses and how they were found. In short:
+// docs/dev/cheats.md has the addresses. In short:
 //
 // - The pilot (player table 0x802A2B60, +0) has its health at +0xDE and the full amount at
 //   +0xE0. Its vehicle (pilot +0x100) has its own at +0xEA and +0xEC. A value of 0 is left
@@ -12,7 +12,8 @@
 // - Ammo is an array in the pilot, one s16 for each weapon ID. Below 0 is unlimited, 0 is a
 //   weapon the pilot does not have. The most a weapon can hold is in the weapon table.
 // - Smart bombs are a byte in the Arwing, 9 at the most.
-// - Boost has a place and a full amount for each kind of vehicle.
+// - Boost has a place and a full amount for each kind of vehicle. In the Landmaster the gauge is
+//   for the hover; its boost is free.
 // - Lives are a signed byte of their own, 99 at the most, for the story and the missions.
 //
 // The player table holds copies of these for the picture on the screen. They are set too, so
@@ -53,7 +54,7 @@ constexpr int kWeapons = 17;
 constexpr uint8_t kArwing = 6, kLandmaster = 7;
 constexpr uint32_t kRailArwing = 0x800514B8, kOpenArwing = 0x8004AE38;  // the update functions
 constexpr uint32_t kRailBoost = 0x380, kOpenBoost = 0x330;              // float, 180 when full
-constexpr uint32_t kTankBoost = 0xEE;                                   // s16, 1001 when full
+constexpr uint32_t kTankBoost = 0xEE;                                   // s16, 1001 when full: the hover
 constexpr uint32_t kArwingFull = 0x43340000;                            // 180.0f
 constexpr uint32_t kOne = 0x3F800000;                                   // 1.0f
 constexpr int kTankFull = 1001, kBombsFull = 9, kLivesFull = 99;
@@ -142,7 +143,7 @@ void boost(uint32_t frame) {
     } else if (kind(v) == kLandmaster) {
         const int had = s16(v + kTankBoost);
         if (had >= kTankFull) return;
-        put_back("Landmaster boost", had, kTankFull);
+        put_back("Landmaster hover", had, kTankFull);
         mem_w16(v + kTankBoost, kTankFull);
     } else {
         return;
@@ -180,10 +181,11 @@ settings::Typed<bool>* const g_cheats[] = {
     &cheat("cheats.infinite_bombs", "Infinite smart bombs (changes play)",
            "The Arwing always has 9 smart bombs, the most the game allows.", bombs),
     &cheat("cheats.infinite_boost", "Infinite boost (changes play)",
-           "The boost gauge of the Arwing and the Landmaster stays full.", boost),
+           "The gauge for the Arwing's boost and the Landmaster's hover stays full. The Landmaster hovers until you "
+           "press Hover again.", boost),
     &cheat("cheats.infinite_lives", "Infinite lives (changes play)",
            "You always have 99 lives, the most the game allows, in Story and Mission modes. When you turn it off, "
-           "you keep them until the game sets them again.",
+           "you keep the 99 lives, and the story saves them on the memory card.",
            lives),
 };
 constexpr size_t kCheats = sizeof(g_cheats) / sizeof(g_cheats[0]);

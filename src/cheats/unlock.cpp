@@ -85,7 +85,7 @@ void medals(uint32_t player) {
         if ((int8_t)mem_r8(player + 0x22 + m) < 5) mem_w8(player + 0x22 + m, 5);
 }
 
-// The versus weapons and items (0x91 to 0x9F), the extra versus vehicle (0xC4) and Xevious (0xC6).
+// The versus weapons and items (0x91 to 0x9F), the Wolfen in versus (0xC4) and Xevious (0xC6).
 // 0xC5 and 0xC7 stay as they are: this version's Bonus Game menu has only Xevious.
 void extras(uint32_t body) {
     for (uint32_t at : {0x91, 0x92, 0x93, 0x94, 0x95, 0x97, 0x9F, 0xC4, 0xC6}) mem_w8(body + at, 1);
@@ -210,6 +210,9 @@ const char* hint() {
 const bool g_hint = (menu::hint(hint), true);
 
 constexpr const char* kPath = "Cheats/Unlocks";
+// The page puts the buttons of one section on one line: short sections, so that none is cut off.
+constexpr const char* kSingle = "Cheats/Unlocks/Missions and extras";
+constexpr const char* kVersus = "Cheats/Unlocks/Versus";
 constexpr const char* kConfirm =
     "This change is permanent on this memory card: the game cannot lock it again. The port backs the card up "
     "first, in saves\\backups\\. The game writes the change to the card at its next save. Unlock?";
@@ -219,28 +222,29 @@ const bool g_page =
                 "Unlocks content on the memory card you play on, as if you had earned it. The change is "
                 "permanent on that card. Before the first change, the card is backed up in saves\\backups\\ "
                 "(see Game > Save data, where you can restore it). The game writes the change at its next save, for "
-                "example after a mission or a versus match. Using a button marks the run as modified. Every button except Story "
-                "only adds content; it does not change play."),
+                "example after a mission or a versus match. Using a button marks the run as modified. "
+                "Every button except Story only adds content; it does not change play."),
      menu::button(kPath, "Everything", [] { ask(kAll); }, "All of the buttons below, except Story.", kConfirm),
-     menu::button(kPath, "Every mission", [] { ask(bit("missions")); },
+     menu::button(kSingle, "Every mission", [] { ask(bit("missions")); },
                   "All 10 missions in Mission mode, and Survival mode, for every player on the card. Earned by "
                   "playing the story.",
                   kConfirm),
-     menu::button(kPath, "Every medal", [] { ask(bit("medals")); },
+     menu::button(kSingle, "Every medal", [] { ask(bit("medals")); },
                   "The bronze, silver and gold badges, the teammates' medal and the 5 flags of each mission, for "
                   "every player on the card. The scores do not change.",
                   kConfirm),
-     menu::button(kPath, "Bonus extras", [] { ask(bit("extras")); },
-                  "Xevious in Bonus Game (earned with every silver badge), and the weapons and the vehicle that versus "
-                  "matches and the flags earn for versus mode. The vehicle appears after the game loads the save again.",
+     menu::button(kSingle, "Bonus extras", [] { ask(bit("extras")); },
+                  "Xevious in Bonus Game (earned with every silver badge), and for versus mode the Wolfen and the "
+                  "weapons that versus matches and the flags earn. The Wolfen appears after the game loads the save "
+                  "again.",
                   kConfirm),
-     menu::button(kPath, "Peppy", [] { ask(bit("peppy")); }, "Peppy on Select Player. Earned after 15 versus matches.",
-                  kConfirm),
-     menu::button(kPath, "Wolf", [] { ask(bit("wolf")); },
+     menu::button(kVersus, "Peppy", [] { ask(bit("peppy")); },
+                  "Peppy on Select Player. Earned after 15 versus matches.", kConfirm),
+     menu::button(kVersus, "Wolf", [] { ask(bit("wolf")); },
                   "Wolf on Select Player. Earned with the teammates' medal on all 10 missions.", kConfirm),
-     menu::button(kPath, "Every stage", [] { ask(bit("stages")); },
+     menu::button(kVersus, "Every stage", [] { ask(bit("stages")); },
                   "Every versus stage on Select Stage, including those earned by versus matches.", kConfirm),
-     menu::button(kPath, "Every rule", [] { ask(bit("rules")); },
+     menu::button(kVersus, "Every rule", [] { ask(bit("rules")); },
                   "Every versus rule (the Rules list on Select Stage), including those earned by versus matches.",
                   kConfirm),
      menu::button("Cheats/Unlocks/Story", "Continue from this mission (changes play)", [] { ask(bit("story")); },

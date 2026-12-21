@@ -44,7 +44,7 @@ made or changed, and after a versus match.
 | 0xBA | 8 | Versus rules. A fresh save has 3 (Main, Sniper Showdown, Homing Launcher Clash); the ladder adds the other 5 |
 | 0xC2 | 1 | Peppy on Select Player |
 | 0xC3 | 1 | Wolf on Select Player |
-| 0xC4 | 1 | One more versus vehicle, on each stage that has the Arwing. The game reads it when it loads the save (0x800118A8), and adds the choice to its table of stages at 0x8021D06C |
+| 0xC4 | 1 | The Wolfen on Select Vehicle, on each versus stage that has the Arwing. The game reads it when it loads the save (0x800118A8), and adds the choice to its table of stages at 0x8021D06C |
 | 0xC5 | 3 | The entries of the Bonus Game menu. 0xC6 is Xevious. This version has no entry for 0xC5 and 0xC7 |
 | 0xD8 | 4 | Versus matches finished |
 | 0xDC | 0x1B4 × 20 | The players: name (16 bytes) first, then options and story progress (below) |
@@ -80,7 +80,7 @@ the first one still at 0 whose number of matches the count at 0xD8 has reached:
 | 90 | 0x97 |
 | 110 | 0xBE (a rule) |
 | 130 | 0xB2 (a stage) |
-| 150 | 0xC4 |
+| 150 | 0xC4 (the Wolfen) |
 | 170 | 0x92 |
 | 200 | 0x9F |
 | 230 | 0xBF (a rule) |
@@ -124,3 +124,10 @@ On test cards in a worktree (never a player's card), with `SFASSAULT_UNLOCK`:
 - Every stage: Select Stage shows Inner Sargasso, Fichina, Sauria, Corneria City and Space
   Station, which a fresh card does not have.
 - Every rule: the Rules list has 8 rules, against 3.
+- Missions and medals (#227), on a card with no progress: Single Mode offers Story, Mission and
+  Survival. The mission list has 10 missions, each with the medal, the three badges and 5 flags.
+  The totals are 10, 50, 10, 10 and 10.
+- Story: Continue shows Mission 10, Silver level, with 4 lives.
+- Extras: Bonus Game has one entry, Xevious, and it opens. After a save (Options >
+  User Settings > a player > Record) and a new start, Select Vehicle has the Wolfen beside the
+  pilot, the Landmaster and the Arwing. The versus weapons were not checked in a match.
