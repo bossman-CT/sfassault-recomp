@@ -165,7 +165,27 @@ shrinks while that happens:
   and the scenery swung between Original and 2.4-4x every 6-10 s there for no gain (the ground
   pattern around the Arwing grew and shrank). A scene that the extra drawing makes slow is slow
   in every frame: the fixed 8x Corneria run is still over for 104 of its 124 s.
-- **Steps.** On lateness the scenery is cut by one step, sized from its cost: its extra share
+- **Heaviest first** (issue #195). On lateness the scenery's own objects are shed first, the
+  ones that cost most first, instead of a cut of every object's distance. A shed object is
+  drawn as at Original; the others keep the slider's distance. Each object's cost is the host
+  time of its callback in the second pass (`draw_distance::drawn_in_pass`), smoothed over 0.5 s
+  over the frames it is drawn in; its first frame counts in full, so a camera turn that brings
+  heavy objects into view can shed them at once. An object that costs 0.1 ms a frame or more is
+  a choice of its own. The cheaper ones go by type (their draw callback): all the cheap objects
+  of one callback together. Objects and types are ranked by the cost of one object, so a type of
+  many cheap objects goes after every object that costs more alone, and comes back first. One
+  lateness sheds the heaviest that add up to it (smoothed frame time minus the budget), at least
+  one, and the next waits 0.25 s, as a step does. The gate is the cost of the objects that can
+  be shed, at least 10% of the budget, not the whole pass: its journals and flush, and what only
+  widescreen culling asks for, stay at any factor.
+- **Holding them.** A shed object stays shed for at least 10 s. Back on time for a second, the
+  shed objects come back one at a time, the cheapest first, 3 s apart. One that is shed again
+  within 20 s of coming back is held twice as long each time, up to 160 s. So an object that
+  the PC cannot afford does not appear and go again every few seconds. A gap of more than 1 s
+  between presented frames (a load) forgets all the objects.
+- **Steps.** Only when no object or type costs 0.1 ms or more, and the objects left together
+  cost a quarter of the budget or more, is the whole scenery cut in steps. A step is sized from
+  the cost: its extra share
   falls by (smoothed frame time - budget) / the scenery's cost, at least 15% and at most 50% of
   it, and 50% when the smoothed time is at its clamp. The next step waits for 0.25 s more of
   lateness, so the cut shows in the measure first. The ceiling moves to the level after each
@@ -195,11 +215,13 @@ For testing:
 - `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame: the guest frame, the latest
   presented frame and its swap time (ns), the smoothed frame time (ms), the level (0 to 2), the
   ceiling, the scenery's factor, the actors' factor, the objects marked for the extra
-  distance (count, then `object:callback` pairs), and after `cost` the smoothed host time of
-  the scenery's and the actors' extra drawing and the guest thread's spare time (ms a frame).
-- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors for each guest frame,
-  whatever the option or the pace. A log written by hand can so draw one class far and the
-  other at Original.
+  distance (count, then `object:callback` pairs), after `cost` the smoothed host time of
+  the scenery's and the actors' extra drawing (ms a frame), after `shed` the objects shed
+  (count, then addresses) and after `types` the types shed (count, then callbacks).
+- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors and its shed objects and
+  types for each guest frame, whatever the option or the pace. A log written by hand can so
+  draw one class far and the other at Original. A type in such a replay sheds every object of
+  its callback, also the costly ones that the paced run decided on alone.
 - `SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated>` replaces the list of actor
   callbacks, to see what a callback draws. An unpaced run of the same replay then dumps a paced run's frames
   exactly, without the dumps' cost changing what was chosen.

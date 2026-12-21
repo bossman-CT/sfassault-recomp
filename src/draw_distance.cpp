@@ -121,9 +121,9 @@ double max_factor() {
 
 auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics/Rendering",
                                     "Adaptive draw distance", true)
-                       .help("When the PC cannot keep up with the frame rate, draw less far than the draw "
-                             "distance until it can: the farthest extra objects fade out first and come back "
-                             "slowly. Never less than Original. Has no effect at Original.");
+                       .help("When the PC cannot keep up with the frame rate, draw less than the draw "
+                             "distance until it can: the extra objects that cost the most go back to Original "
+                             "first, and come back slowly. Never less than Original. Has no effect at Original.");
 
 // The adaptive distance. A share of the extra distance is drawn: the factor is
 // 1 + (max - 1) x share. It is worked out once a guest frame (adapt), so the game's own pass
@@ -152,8 +152,9 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // follows the smoothed frame time down only, slowly (kBestTau), so a brief burst of fast frames
 // after a late one does not lower it.
 //
-// - Late (smoothed frame time more than kLate over the budget for kLateFor): cut the scenery
-//   by a measured step (kStepMin), or once it is cheap, shed the ships, faster the later. A
+// - Late (smoothed frame time more than kLate over the budget for kLateFor): shed the heaviest
+//   scenery objects (heaviest first, below), else cut the scenery by a measured step
+//   (kStepMin), or once it is cheap, shed the ships, faster the later. A
 //   shorter time over holds the level: single late frames come about twice a second
 //   in the mission 3 space battle even at Original (issue #176), and each one used to lower the
 //   ceiling and restart kHold, so the level stayed low for many seconds after a real cut. The
@@ -206,6 +207,47 @@ constexpr double kActorCheapKb = 96.0;
 // (issue #195). Below that, cutting it could not end the lateness.
 constexpr double kSceneryShare = 0.10;
 constexpr double kCostTau = 0.5;     // s
+// Heaviest first (issue #195). In the Corneria city at 8x the second pass draws about 60 objects
+// a frame, and ten of them make three quarters of its cost (one, many buildings in one object,
+// 3.3 ms). Cutting every object's distance alike to pay for them took the far skyline down with
+// them, and it climbed back and was cut again every few seconds. So the scenery's own objects
+// are shed first, one whole object at a time, heaviest first: a shed object is drawn as at
+// Original (its share is 1), and the rest keep the full extra distance.
+//
+// An object that costs kObjMinMs or more a frame is a choice of its own. The cheaper ones are
+// shed by type (their draw callback): all the cheap objects of one callback together, for the
+// sum of their costs. Objects are ranked by the cost of one object, so a type (its sum over its
+// count) goes after every object that costs more alone, and comes back before them: the cheap
+// objects, most of the far buildings, are the last to go. In the city the cheap ones are about
+// 40 buildings (fn_80072658) and 40 effects (fn_800D6B24: smoke, trails, far shots), each under
+// 0.1 ms, about 1-2 ms a frame in all. Only when no object or type costs kObjMinMs, and the
+// objects left together cost kStepShare of the budget or more, is the whole scenery cut in
+// steps, as before. Steps after the heavy objects were shed took the whole skyline from 6x to
+// 2x and back in the city, and its frames were late at times even with the scenery at Original.
+//
+// Each object's cost is the host time of its callback in the second pass, smoothed over kCostTau
+// over the frames it is drawn in (its first frame counts in full: a camera turn can bring many
+// heavy objects into view at once), and kept as it was while the object is shed. Only the objects
+// drawn in the last kObjPresent count. A late frame sheds the heaviest of them whose costs add up
+// to the lateness (smoothed frame time - budget), at least one, then waits kSettle as a step
+// does. The lateness gate is the cost of these objects, not of the whole pass: the pass's
+// journals and flush, and what only widescreen culling asks for, stay at any factor.
+//
+// On time again for kHold, the scenery's level grows back first; then the shed objects and types
+// come back one at a time, the cheapest first, kObjGap apart, and none before its hold is over.
+// One that comes back and is shed again within kObjRetry was what made the frames late, so it
+// is held twice as long each time, up to kObjHoldMax: it does not appear and go again every few
+// seconds.
+constexpr double kObjMinMs = 0.1;    // ms a frame an object must cost to be shed alone
+constexpr double kStepShare = 0.25;  // of the budget: what the cheaper objects must cost for a step
+constexpr double kObjHold = 10.0;    // s an object stays shed at first
+constexpr double kObjHoldMax = 160.0;
+constexpr double kObjRetry = 20.0;   // s after it came back: shed again this soon, held twice as long
+constexpr double kObjGap = 3.0;      // s between two objects coming back
+constexpr double kObjForget = 30.0;  // s an object not drawn (and not shed) is forgotten
+constexpr int64_t kObjPresent = 500000000;  // ns: drawn this recently, an object counts
+constexpr int64_t kObjReset = 1000000000;  // ns: a gap this long (a load) forgets them all
+constexpr size_t kShedMax = 64;
 
 struct Adaptive {
     double level = kLevels, ceiling = kLevels;
@@ -222,7 +264,135 @@ struct Adaptive {
     double scenery_ms = 0.0;                  // the scenery's extra drawing a frame, smoothed
     uint64_t frame_actor_ns = 0, frame_actor_bytes = 0;  // this guest frame's so far (drawn_in_pass)
     uint64_t frame_pass_ns = 0;                          // and the whole pass's (pass_done)
+    int64_t last_back = 0;  // when a shed object last came back
 } s_adapt;
+
+// The scenery's objects the second pass draws (heaviest first, above). An entry with object 0
+// stands for a type: the objects of its callback that each cost less than kObjMinMs (or are new),
+// shed together. Its cost is theirs added up.
+struct Obj {
+    uint32_t object, callback;
+    double ms = 0.0;         // its extra drawing a frame, smoothed; kept while it is shed
+    uint64_t frame_ns = 0;   // this guest frame's so far (drawn_in_pass)
+    int64_t seen_at = 0;     // when it was last drawn
+    bool shed = false;
+    int64_t until = 0;       // shed: not back before this
+    double hold = kObjHold;  // s, how long its next shed lasts
+    int64_t back_at = 0;     // when it last came back
+    int count = 0;           // a type: how many objects its cost adds up
+    // Which goes first: the cost of one object, so a type of many cheap objects goes after every
+    // object that costs more alone, and comes back before them.
+    double rank() const { return object || count < 1 ? ms : ms / count; }
+};
+std::vector<Obj> s_objs;
+Obj* find_obj(uint32_t object, uint32_t callback) {
+    for (Obj& o : s_objs)
+        if (o.object == object && o.callback == callback) return &o;
+    return nullptr;
+}
+// The objects and types shed this guest frame, the same in both passes (factor).
+std::vector<uint32_t> s_shed, s_shed_types;
+uint32_t s_shed_gen = 1;  // changes every guest frame, for is_shed's cache
+bool is_shed(uint32_t object) {
+    static uint32_t last_object, last_gen;
+    static bool last;
+    if (object == last_object && last_gen == s_shed_gen) return last;
+    last_object = object;
+    last_gen = s_shed_gen;
+    last = false;
+    if (!object) return last;
+    if (std::find(s_shed.begin(), s_shed.end(), object) != s_shed.end()) return last = true;
+    if (s_shed_types.empty()) return last;
+    const uint32_t callback = mem_r32(object + 44);
+    if (std::find(s_shed_types.begin(), s_shed_types.end(), callback) == s_shed_types.end()) return last;
+    const Obj* o = find_obj(object, callback);  // a type covers the objects not decided alone
+    return last = !o || o->ms < kObjMinMs;
+}
+void set_shed(std::vector<uint32_t> objects, std::vector<uint32_t> types) {
+    s_shed = std::move(objects);
+    s_shed_types = std::move(types);
+    s_shed_gen++;
+}
+void forget_objects() {
+    s_objs.clear();
+    set_shed({}, {});
+}
+// Each frame: the types' costs, from their cheap objects drawn lately.
+void add_up_types(int64_t at) {
+    for (Obj& t : s_objs)
+        if (!t.object && !t.shed) {
+            t.ms = 0.0;
+            t.count = 0;
+        }
+    for (size_t i = 0, n = s_objs.size(); i < n; i++) {
+        const Obj o = s_objs[i];
+        if (!o.object || o.shed || o.ms >= kObjMinMs || at - o.seen_at >= kObjPresent) continue;
+        Obj* t = find_obj(0, o.callback);
+        if (!t) {
+            s_objs.push_back(Obj{0, o.callback});
+            t = &s_objs.back();
+        }
+        if (t->shed) continue;
+        t->ms += o.ms;
+        t->count++;
+        t->seen_at = at;
+    }
+}
+// Late: shed the heaviest objects and types that cost kObjMinMs or more, until they add up to
+// `need_ms`. False if none is left to shed.
+bool shed_heaviest(double need_ms, int64_t at) {
+    double got = 0.0;
+    size_t shed = 0;
+    for (const Obj& o : s_objs) shed += o.shed;
+    // The one that came back last, if it came back within kObjRetry, goes first: it is the
+    // likely cause, and the objects that stayed drawn all along then stay.
+    Obj* suspect = nullptr;
+    for (Obj& o : s_objs)
+        if (!o.shed && o.back_at && at - o.back_at < (int64_t)(kObjRetry * 1e9) && at - o.seen_at < kObjPresent &&
+            (!suspect || o.back_at > suspect->back_at))
+            suspect = &o;
+    while (got < need_ms && shed < kShedMax) {
+        Obj* best = suspect;
+        suspect = nullptr;
+        if (!best)
+            for (Obj& o : s_objs)
+                if (!o.shed && at - o.seen_at < kObjPresent && o.ms >= kObjMinMs && (!best || o.rank() > best->rank()))
+                    best = &o;
+        if (!best) break;
+        if (best->back_at && at - best->back_at < (int64_t)(kObjRetry * 1e9))
+            best->hold = std::min(best->hold * 2.0, kObjHoldMax);
+        else if (best->back_at && at - best->back_at > (int64_t)(kObjHoldMax * 1e9))
+            best->hold = kObjHold;  // it was drawn for long with no trouble: start again
+        best->shed = true;
+        best->until = at + (int64_t)(best->hold * 1e9);
+        got += best->ms;
+        shed++;
+    }
+    return got > 0.0;
+}
+// On time: the cheapest shed object whose hold is over comes back. False if none.
+bool bring_back(int64_t at) {
+    Obj* best = nullptr;
+    for (Obj& o : s_objs)
+        if (o.shed && at >= o.until && (!best || o.rank() < best->rank())) best = &o;
+    if (!best) return false;
+    best->shed = false;
+    best->back_at = at;
+    best->seen_at = at;
+    return true;
+}
+// The extra drawing that shedding could take away: the objects drawn lately and not shed.
+double unshed_ms(int64_t at) {
+    double ms = 0.0;
+    for (const Obj& o : s_objs)
+        if (o.object && !o.shed && at - o.seen_at < kObjPresent) ms += o.ms;
+    return ms;
+}
+bool any_shed() {
+    for (const Obj& o : s_objs)
+        if (o.shed) return true;
+    return false;
+}
 
 // The actors (above): objects whose draw callback is one of these. The fighters' callback
 // (fn_80055918) draws the wingmen's and Star Wolf's fighters.
@@ -261,6 +431,7 @@ std::vector<uint32_t> s_marked;  // for the log: objects marked for the extra di
 // dumps' cost changing them.
 struct Replayed {
     double factor = 0.0, actor_factor = 0.0;  // 0 where the log has none
+    std::vector<uint32_t> shed, shed_types;    // the objects and types shed (heaviest first)
 };
 std::vector<Replayed> s_replayed;  // by guest frame
 void load_replayed() {
@@ -276,7 +447,21 @@ void load_replayed() {
                    &actor_factor) != 8)
             continue;
         if (frame >= s_replayed.size()) s_replayed.resize(frame + 1);
-        s_replayed[frame] = {factor, actor_factor};
+        s_replayed[frame] = {factor, actor_factor, {}, {}};
+        // " shed <count> <object> ... types <count> <callback> ...". A type sheds every object of
+        // its callback in such a replay, also the ones the run decided on alone.
+        const auto list = [](const char* s, size_t skip, std::vector<uint32_t>* out) {
+            if (!s) return;
+            char* end;
+            unsigned long count = strtoul(s + skip, &end, 10);
+            for (s = end; count-- > 0; s = end) {
+                const unsigned long v = strtoul(s, &end, 16);
+                if (end == s) break;
+                out->push_back((uint32_t)v);
+            }
+        };
+        list(strstr(line, " shed "), 6, &s_replayed[frame].shed);
+        list(strstr(line, " types "), 7, &s_replayed[frame].shed_types);
     }
     fclose(f);
     fprintf(stderr, "[sfassault] adaptive draw distance: %zu frames from %s\n", s_replayed.size(), path);
@@ -293,6 +478,10 @@ void adapt(uint32_t guest_frame) {
         d.actor_kb += (d.frame_actor_bytes / 1024.0 - d.actor_kb) * k;
         d.scenery_ms += (scenery_ns / 1e6 - d.scenery_ms) * k;
         d.frame_actor_ns = d.frame_actor_bytes = d.frame_pass_ns = 0;
+        for (Obj& o : s_objs) {  // each scenery object's in the frames it is drawn in
+            if (o.frame_ns && !o.shed) o.ms = o.ms > 0.0 ? o.ms + (o.frame_ns / 1e6 - o.ms) * k : o.frame_ns / 1e6;
+            o.frame_ns = 0;
+        }
     }
     const double top = max_factor();
     const uint32_t fps = frame_rate::target();
@@ -304,11 +493,13 @@ void adapt(uint32_t guest_frame) {
         d.ema_ms = 0.0;
         d.late = false;
         d.fps = 0;
+        forget_objects();
     } else if (frame != d.frame) {
         const double rate_ms = 1000.0 / fps;
         const uint32_t n = frame - d.frame;
         const int64_t span = at - d.at;
         if (fps != d.fps || !d.ema_ms || !d.at || span <= 0 || span / n > kGap) {
+            if (fps != d.fps || !d.at || span <= 0 || span / n > kObjReset) forget_objects();
             if (fps != d.fps) d.best_ms = kBestMax * rate_ms;
             d.fps = fps;
             d.ema_ms = d.best_ms;  // afresh
@@ -326,18 +517,32 @@ void adapt(uint32_t guest_frame) {
                 // Over, but not for long yet: hold. One late frame (a hitch that comes at
                 // Original too) lifts the smoothed time over kLate for a few frames only.
             } else if (r > kLate) {
+                // What shedding or a step could take away: the objects drawn for the extra
+                // distance. The rest of the pass's cost (its journals and flush, what only
+                // widescreen culling asked for) stays at any factor, and in the Corneria city the
+                // frames were still late with the scenery at Original: cutting for that is a cycle.
+                add_up_types(at);
+                const double objects_ms = unshed_ms(at);
                 const bool scenery_costs = d.scenery_ms >= kSceneryShare * rate_ms;
+                const bool objects_cost = objects_ms >= kSceneryShare * rate_ms;
                 const bool actors_cost = d.actor_ms >= kActorCheapMs || d.actor_kb >= kActorCheapKb;
-                if (d.level > 1.0 && scenery_costs) {
-                    // One step of the scenery, sized from its cost; then settle.
-                    const bool pinned = d.ema_ms >= 0.95 * kClamp * rate_ms;
-                    const double need = (d.ema_ms - d.best_ms) / d.scenery_ms;
+                const bool pinned = d.ema_ms >= 0.95 * kClamp * rate_ms;
+                if (d.level > 1.0 && objects_cost &&
+                    shed_heaviest(pinned ? std::max(d.ema_ms - d.best_ms, kStepMax * objects_ms) : d.ema_ms - d.best_ms,
+                                  at)) {
+                    // The heaviest objects first (above); then settle, as after a step.
+                    d.late = true;
+                    d.over_since = at - (int64_t)((kLateFor - kSettle) * 1e9);
+                } else if (d.level > 1.0 && objects_ms >= kStepShare * rate_ms) {
+                    // No object costs enough alone, but together they cost much: one step of the
+                    // whole scenery, sized from its cost; then settle.
+                    const double need = (d.ema_ms - d.best_ms) / objects_ms;
                     const double cut = pinned ? kStepMax : std::clamp(need, kStepMin, kStepMax);
                     d.level = 1.0 + (d.level - 1.0) * (1.0 - cut);
                     d.ceiling = d.level;
                     d.late = true;
                     d.over_since = at - (int64_t)((kLateFor - kSettle) * 1e9);
-                } else if (actors_cost && d.level > 0.0) {
+                } else if (!scenery_costs && actors_cost && d.level > 0.0) {
                     // The scenery costs little (it goes to Original), the ships enough: shed them.
                     if (!d.late) d.ceiling = std::max(0.0, std::min(d.level, 1.0) - kMargin);
                     d.late = true;
@@ -349,13 +554,28 @@ void adapt(uint32_t guest_frame) {
                 d.late = false;
                 if (r < kOnTime && at - d.grow_from > (int64_t)(kHold * 1e9)) {
                     if (at - d.late_at > (int64_t)(kForget * 1e9)) d.ceiling = kLevels;
-                    d.level += (d.level < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
+                    if (d.level < kLevels || !any_shed())
+                        d.level += (d.level < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
+                    else if (at - d.last_back >= (int64_t)(kObjGap * 1e9) && bring_back(at))
+                        d.last_back = at;  // the scenery is whole again: the shed objects, one at a time
                 }
             }
             d.level = std::clamp(d.level, 0.0, kLevels);
             // The ships' share falls only while they cost enough for the cut to help.
             if (d.level < 1.0 && d.actor_ms < kActorCheapMs && d.actor_kb < kActorCheapKb) d.level = 1.0;
+            // Objects not drawn for a while (out of range, gone) are forgotten unless shed.
+            s_objs.erase(std::remove_if(s_objs.begin(), s_objs.end(),
+                                        [at](const Obj& o) {
+                                            return !o.shed && at - o.seen_at > (int64_t)(kObjForget * 1e9);
+                                        }),
+                         s_objs.end());
         }
+    }
+    {
+        std::vector<uint32_t> objects, types;
+        for (const Obj& o : s_objs)
+            if (o.shed) (o.object ? objects : types).push_back(o.object ? o.object : o.callback);
+        set_shed(std::move(objects), std::move(types));
     }
     d.frame = frame;
     d.at = at;
@@ -370,12 +590,17 @@ void adapt(uint32_t guest_frame) {
     if (replaying && guest_frame < s_replayed.size() && s_replayed[guest_frame].factor > 0.0) {
         d.factor = s_replayed[guest_frame].factor;
         d.actor_factor = s_replayed[guest_frame].actor_factor;
+        set_shed(s_replayed[guest_frame].shed, s_replayed[guest_frame].shed_types);
     }
     if (FILE* f = adaptive_log()) {
         fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %.3f %zu", guest_frame, frame, (long long)at, d.ema_ms, d.level,
                 d.ceiling, d.factor, d.actor_factor, s_marked.size());
         for (uint32_t o : s_marked) fprintf(f, " %X:%X", o, mem_r32(o + 44));  // object:its draw callback
         fprintf(f, " cost %.3f %.3f", d.scenery_ms, d.actor_ms);
+        fprintf(f, " shed %zu", s_shed.size());
+        for (uint32_t o : s_shed) fprintf(f, " %X", o);
+        fprintf(f, " types %zu", s_shed_types.size());
+        for (uint32_t c : s_shed_types) fprintf(f, " %X", c);
         fputc('\n', f);
         s_marked.clear();
     }
@@ -389,7 +614,9 @@ struct Adapt {
 // slider's factor, or less with the option on.
 double factor() {
     if (!s_adapt.started) return max_factor();
-    return is_actor(second_pass::current_object()) ? s_adapt.actor_factor : s_adapt.factor;
+    const uint32_t object = second_pass::current_object();
+    if (is_actor(object)) return s_adapt.actor_factor;
+    return is_shed(object) ? 1.0 : s_adapt.factor;  // a shed object (heaviest first) as at Original
 }
 
 // Free extra drawing. The game's own draw pass runs exactly as on the console: every read of
@@ -544,7 +771,23 @@ namespace draw_distance {
 void pass_done(uint64_t ns) { s_adapt.frame_pass_ns += ns; }
 
 void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns) {
-    if (!is_actor(object)) return;
+    if (!is_actor(object)) {
+        // A scenery object drawn for the extra distance: its cost, for heaviest first. Only with
+        // the option at work (adapt clears the list otherwise), and not for an object only wide
+        // culling asked for, which shedding would not take out of the pass.
+        if (!s_adapt.fps || !object || !(second_pass::marks() & second_pass::kDrawDistance)) return;
+        const uint32_t callback = mem_r32(object + 44);
+        Obj* o = find_obj(object, callback);
+        if (!o && s_objs.size() < 512) {
+            s_objs.push_back(Obj{object, callback});
+            o = &s_objs.back();
+        }
+        if (o) {
+            o->frame_ns += ns;
+            o->seen_at = s_adapt.at;
+        }
+        return;
+    }
     s_adapt.frame_actor_ns += ns;
     s_adapt.frame_actor_bytes += bytes;
 }
