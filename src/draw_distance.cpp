@@ -307,8 +307,8 @@ Obj* find_obj(uint32_t object, uint32_t callback) {
 std::vector<uint32_t> s_shed, s_shed_types;
 uint32_t s_shed_gen = 1;  // changes every guest frame, for is_shed's cache
 bool is_shed(uint32_t object) {
-    static uint32_t last_object, last_gen;
-    static bool last;
+    static SP_LOCAL uint32_t last_object, last_gen;
+    static SP_LOCAL bool last;
     if (object == last_object && last_gen == s_shed_gen) return last;
     last_object = object;
     last_gen = s_shed_gen;
@@ -683,19 +683,20 @@ double factor() {
 // at full strength (almost faded out, it is skipped), so the game's own pass draws it faded,
 // as on the console, and the second pass draws it again at full strength. The faded copy
 // blends over the full one, which looks the same.
-CPU s_copy;
-bool s_shadow;
-double s_shadow_scale = 1.0;  // what the shadow's reads are multiplied by
-double s_pending = -1.0;      // the shadow's share
-bool s_pending_on;
-double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
+// SP_LOCAL (second_pass.h): each worker thread of the second pass has its own.
+SP_LOCAL CPU s_copy;
+SP_LOCAL bool s_shadow;
+SP_LOCAL double s_shadow_scale = 1.0;  // what the shadow's reads are multiplied by
+SP_LOCAL double s_pending = -1.0;      // the shadow's share
+SP_LOCAL bool s_pending_on;
+SP_LOCAL double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
 
 // Widescreen (issue #149): fn_80068C7C also tests the model against the game's 4:3 view
 // (wide_cull.h), so a model wholly in a strip widescreen adds is "not in view". In the game's
 // own pass the shadow evaluation sees the wide frame's view, and a model only it draws marks
 // its object as draw distance does; in the second pass the call itself sees the wide view.
-wide_cull::SavedView s_wide_view;  // the camera's own view, while the second pass's call runs
-uint32_t s_game_drew = 0;          // second pass: the object whose model the game drew at full
+SP_LOCAL wide_cull::SavedView s_wide_view;  // the camera's own view, while the second pass's call runs
+SP_LOCAL uint32_t s_game_drew = 0;          // second pass: the object whose model the game drew at full
 void end_wide_view() {
     wide_cull::restore_view(s_wide_view);
     s_wide_view = wide_cull::SavedView();
@@ -740,9 +741,14 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     const bool widened = wide && !pass2 && wide_cull::widen_view(&view);
     second_pass::Timed timed(second_pass::kTimeShadow);
     s_shadow = true;
-    const uint64_t count = g_vcount;
+#ifdef GCN_THREAD_CONTEXT
+    volatile uint64_t& clock = *t_gcn.vcount;  // the thread's own clock (a worker's, in the pass)
+#else
+    volatile uint64_t& clock = g_vcount;
+#endif
+    const uint64_t count = clock;
     fn(&s_copy);
-    g_vcount = count;
+    clock = count;
     s_shadow = false;
     if (widened) wide_cull::restore_view(view);
     s_pending = s_copy.f[1].d;

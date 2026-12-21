@@ -36,6 +36,7 @@
 #include "game_mode.h"
 #include "menu.h"
 #include "runtime.h"
+#include "second_pass.h"
 #include "settings.h"
 #include "gx/render.h"
 
@@ -205,6 +206,7 @@ const bool g_page =
 // Called by the patches at 8001CC3C, 8001CCB4 and 8001CD88, where the game stores a new
 // profile's or Guest's Controller Setting: `def` is its 0 (Single Stick). Guest thread.
 extern "C" uint32_t sfa_default_controller(uint32_t def) {
+    SECOND_PASS_REFUSE_ON_WORKER(def);
     if (!s_dual.get()) return def;
     static int logged = 0;
     if (logged++ < 4) fprintf(stderr, "[sfassault] a new profile or Guest starts on Dual Stick (Controller Setting)\n");

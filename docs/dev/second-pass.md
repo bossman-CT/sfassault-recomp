@@ -205,6 +205,11 @@ slow: see `docs/dev/draw-distance.md`, "Mission 3".
   (`docs/dev/second-pass-threads.md`). It adds about 1.7 ms a frame.
 - `SFASSAULT_FLUSH2_AT_WALK=1` runs the second flush at the start of the walk, not at the
   game's next flush (`docs/dev/second-pass-threads.md`). Guest state and pictures are the same.
+- `SFASSAULT_PASS_WORKERS=<n>`, in a build configured with `-DGCN_THREAD_CONTEXT=ON`, splits
+  each pass over n threads: the guest thread and n - 1 more, each on its own copy of RAM
+  (`docs/dev/second-pass-threads.md`). A pass whose parts can't be used runs again on the guest
+  thread alone. With `SFASSAULT_SECOND_PASS_LOG=1`, a `[pass workers]` line every 600 frames
+  counts both, with the last reason.
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. Each callback also gets its host time and display-list bytes:

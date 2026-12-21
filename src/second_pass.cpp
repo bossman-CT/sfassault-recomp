@@ -14,6 +14,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#ifdef GCN_THREAD_CONTEXT
+#include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
+
+#include "platform.h"
+#endif
 
 uint32_t& pi_fifo_wptr();  // gcn-recomp's write-gather pipe (diagnostics)
 
@@ -75,7 +83,20 @@ bool arena_ready(int half) {
     return true;
 }
 
-bool s_pass2;  // the second pass is running (below)
+SP_LOCAL bool s_pass2;  // the second pass is running (below)
+
+#ifdef GCN_THREAD_CONTEXT
+// A worker thread's part of the room while it runs a part of a pass (workers, below): its lists
+// go up from lo and its nodes down from hi. In place of the guard, each check of the room notes
+// how much of its part is in use, and the guest thread works out afterwards what the guard would
+// have said had the pass run on it alone.
+struct WorkerRoom {
+    uint32_t lo = 0, hi = 0;
+    uint32_t most_used = 0;
+    bool checked = false, short_of_room = false;
+};
+thread_local WorkerRoom* t_room;
+#endif
 
 uint32_t g_min_free = 0xFFFFFFFFu, g_half = 0;
 uint64_t s_regions;        // models drawn in the second pass (below)
@@ -89,6 +110,20 @@ uint64_t s_undone_passes;  // passes undone because a callback took too much roo
 // In the second pass the room is its own (above), else the game's half.
 bool room_for_more() {
     const uint32_t state = mem_r32(kWriteState);
+#ifdef GCN_THREAD_CONTEXT
+    if (t_room) {
+        const uint32_t cur = in_ram(state) ? mem_r32(state + 8) : 0u;
+        const uint32_t top = mem_r32(kQueueTable + (mem_r32(kHalfIndex) & 1) * 4 + 40);
+        if (cur < t_room->lo || top > t_room->hi || top <= cur) {
+            t_room->short_of_room = true;
+            return false;
+        }
+        const uint32_t used = (cur - t_room->lo) + (t_room->hi - top);
+        if (used > t_room->most_used) t_room->most_used = used;
+        t_room->checked = true;
+        return true;
+    }
+#endif
     const uint32_t half = s_pass2 ? s_arena_size : mem_r32(kTotalSize) / 2;
     if (!in_ram(state) || half == 0) return false;
     const uint32_t cur = mem_r32(state + 8);
@@ -253,14 +288,14 @@ int s_extra_half;  // the half the pass's entries were drawn for
 CPU s_pass2_cpu;
 
 uint32_t s_trace_frame;  // the guest frame, for the diagnostics
-uint32_t s_object;  // the object whose callback fn_8003CA20 is running
+SP_LOCAL uint32_t s_object;  // the object whose callback fn_8003CA20 is running
 int s_depth;        // fn_8003CA20's nesting
 struct Far {
     int depth;
     uint32_t object;
     unsigned features;  // the second_pass::Feature bits that marked it
 };
-unsigned s_marks;  // in the second pass, the features that marked the object being drawn
+SP_LOCAL unsigned s_marks;  // in the second pass, the features that marked the object being drawn
 Far s_far[4096];
 int s_far_count;
 
@@ -360,18 +395,31 @@ struct Entry {
     int flush;  // the game's flush the entry belongs to (FlushRecord), -1 if not known
 };
 Entry s_extra[2][4096];
-int s_entry_flush = -1;  // the flush the entries of the callback running in the pass belong to
+SP_LOCAL int s_entry_flush = -1;  // the flush the entries of the callback running in the pass belong to
 int s_extra_count[2];
 uint32_t s_extra_frame = ~0u;  // the guest frame they were drawn in
 // How many entries of each list were there before the pass's own: the game's.
-uint32_t s_listed[2];
+SP_LOCAL uint32_t s_listed[2];
+// Where a thread collects them: s_extra, or a worker thread's own (workers, below).
+#ifdef GCN_THREAD_CONTEXT
+struct Entries {
+    Entry (*e)[4096];
+    int* count;
+};
+thread_local Entries t_entries = {s_extra, s_extra_count};
+#define SP_EXTRA t_entries.e
+#define SP_EXTRA_COUNT t_entries.count
+#else
+#define SP_EXTRA s_extra
+#define SP_EXTRA_COUNT s_extra_count
+#endif
 // The pass's entries so far, into s_extra.
 void collect_entries() {
     for (int l = 0; l < 2; l++) {
         const uint32_t base = mem_r32(kSortList[l] + 28);
         const uint32_t count = mem_r32(kSortList[l]);
-        for (uint32_t i = s_listed[l]; i < count && s_extra_count[l] < 4096; i++)
-            s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4), s_entry_flush};
+        for (uint32_t i = s_listed[l]; i < count && SP_EXTRA_COUNT[l] < 4096; i++)
+            SP_EXTRA[l][SP_EXTRA_COUNT[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4), s_entry_flush};
         if (count > s_listed[l]) s_listed[l] = count;
     }
 }
@@ -741,6 +789,387 @@ void add_too_big(uint32_t object) {
 uint64_t s_bad_segments;  // passes undone because their nodes didn't make segments
 }  // namespace
 
+#ifdef GCN_THREAD_CONTEXT
+// Worker threads (second_pass.h, docs/dev/second-pass-threads.md). SFASSAULT_PASS_WORKERS=<n>
+// splits a pass's objects, in their order, into n parts of about the same cost (each object's
+// host time the last time a pass drew it), and the room into n parts after their room then.
+// The guest thread runs the first part and n - 1 threads the others, each as a guest worker
+// (gcn-recomp): on its own copy of RAM, which it brings up to date at the start, so the game's
+// memory stays as it is while they run and needs no journal. When all are done, the guest thread
+// takes their results in order, as the pass would have made them: the room's lists and nodes,
+// the segments, the sort-list entries, the writes to redo at the walk, and what each part sent
+// down the pipe. A part that cannot be run so, or whose results the pass alone would not have
+// made the same (its guard, a hook that refuses a worker, a hardware access), throws all the
+// parts away, and the pass runs again on the guest thread alone, from the same memory.
+//
+// What may still differ from the pass on the guest thread alone: a part's first callback finds
+// the GX library's record of the state it set (and other memory the callbacks leave) as the
+// game's own pass left it, not as the part before left it; a byte that two parts wrote, the
+// second the same as the game's, is redone with the first's; and the room a later pass in the
+// frame has is the last part's, with the others' left over unused.
+namespace workers {
+
+int wanted() {
+    static const int n = [] {
+        const char* e = getenv("SFASSAULT_PASS_WORKERS");
+        const int v = e ? atoi(e) : 0;
+        return v < 0 ? 0 : v > 8 ? 8 : v;
+    }();
+    return n;
+}
+
+thread_local bool t_on;              // this thread runs a part of a pass
+thread_local const char* t_refused;  // the first hook that refused to run on it
+
+// What an object cost the last time a pass drew it.
+struct Cost {
+    uint64_t ns;
+    uint32_t bytes;
+};
+std::unordered_map<uint32_t, Cost> s_costs;
+void note(uint32_t object, uint32_t bytes, uint64_t ns) {
+    if (s_costs.size() > 8192) s_costs.clear();
+    s_costs[object] = {ns, bytes};
+}
+
+struct Drawn {
+    int index;  // into s_far
+    uint32_t bytes;
+    uint64_t ns;
+};
+
+struct Job {
+    GuestWorker* w = nullptr;
+    int from = 0, to = 0;  // its objects: s_far[from, to)
+    WorkerRoom room;
+    CPU cpu;
+    Queues before;  // the queues before the pass
+    MemRange skip[12];
+    int nskip = 0;
+    // Its results.
+    const char* why = nullptr;  // why they can't be used; null if they can
+    uint32_t hardware = 0;      // the first hardware access it could not do
+    uint32_t cur = 0, top = 0;  // where its lists and its nodes ended
+    std::vector<Segment> segs;
+    Entry extra[2][4096];
+    int extra_count[2] = {};
+    std::vector<uint8_t> redo;
+    std::vector<Drawn> drawn;
+};
+
+// A part of the pass, as the loop in sfassault_draw_list_done runs it, on this thread's worker.
+void run(Job& j) {
+    j.why = nullptr;
+    j.hardware = 0;
+    j.segs.clear();
+    j.redo.clear();
+    j.drawn.clear();
+    j.extra_count[0] = j.extra_count[1] = 0;
+    j.room.most_used = 0;
+    j.room.checked = j.room.short_of_room = false;
+    guest_worker_enter(j.w);
+    t_on = true;
+    t_refused = nullptr;
+    t_room = &j.room;
+    t_entries = {j.extra, j.extra_count};
+    const uint32_t state = mem_r32(kWriteState);
+    const uint32_t top_at = queue_top_address();
+    mem_w32(state + 8, j.room.lo);
+    mem_w32(top_at, j.room.hi);
+    for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
+    CPU* p = &j.cpu;
+    s_pass2 = true;
+    for (int i = j.from; i < j.to && !j.why; i++) {
+        const uint32_t object = s_far[i].object;
+        const uint32_t callback = mem_r32(object + 44);
+        if (!callback || !(mem_r16(object + 6) & 1)) continue;  // as fn_8003CA20 checks
+        if (too_big(object)) continue;
+        if (!second_pass::room_for_more()) {
+            j.why = "its part of the room";
+            break;
+        }
+        // An object with nowhere noted to hang its nodes: the pass alone may undo itself there.
+        if (!s_placed[i].set || s_placed[i].at.at != j.before.at) {
+            j.why = "an object not placed";
+            break;
+        }
+        s_marks = s_far[i].features;
+        p->r[3] = object;
+        p->ctr = callback;
+        p->lr = 0x8003CA68u;
+        Queues before_callback;
+        before_callback.take();
+        s_entry_flush = s_placed[i].flush;
+        const uint32_t outer = sfassault_draw_callback(object);
+        const uint32_t cur0 = mem_r32(state + 8), top0 = mem_r32(top_at);
+        const uint64_t q0 = second_pass::now_ns();
+        call_indirect(p, callback);
+        const uint64_t ns = second_pass::now_ns() - q0;
+        const uint32_t cur1 = mem_r32(state + 8), top1 = mem_r32(top_at);
+        j.drawn.push_back({i, (cur1 >= cur0 ? cur1 - cur0 : 0) + (top0 >= top1 ? top0 - top1 : 0), ns});
+        sfassault_draw_callback_done(outer);
+        collect_entries();
+        if (!take_segments(before_callback, s_placed[i].at, &j.segs)) j.why = "its nodes not a run";
+        else if (free_room() < 0) j.why = "its lists ran into its nodes";
+        else if (t_refused) j.why = t_refused;
+    }
+    s_pass2 = false;
+    s_entry_flush = -1;
+    collect_entries();
+    j.cur = mem_r32(state + 8);
+    j.top = mem_r32(top_at);
+    if (!j.why && (j.cur < j.room.lo || j.top > j.room.hi || j.cur > j.top)) j.why = "its lists ran into its nodes";
+    if (!j.why && j.room.short_of_room) j.why = "its part of the room";
+    if (!j.why && t_refused) j.why = t_refused;
+    t_room = nullptr;
+    t_entries = {s_extra, s_extra_count};
+    t_on = false;
+    guest_worker_leave(j.w);
+    if (!j.why && guest_worker_unsupported(j.w, &j.hardware)) j.why = "a hardware access";
+    if (j.why) return;
+    RedoTo r{&j.redo};
+    memcpy(r.skip, j.skip, sizeof r.skip);
+    r.nskip = j.nskip;
+    guest_worker_diff(j.w, record_undone, &r);
+}
+
+// The threads: each waits for its job of the next pass.
+struct Pool {
+    std::mutex m;
+    std::condition_variable go, done;
+    uint64_t generation = 0;
+    int busy = 0;
+    std::vector<Job*> jobs;  // jobs[0] is the guest thread's; null: no part this pass
+};
+Pool* s_pool;
+std::vector<Job*> s_jobs;
+bool s_broken;  // no memory for a worker: the pass stays on the guest thread
+
+struct ThreadArg {
+    int index;
+};
+void* thread_main(void* arg) {
+    const int index = static_cast<ThreadArg*>(arg)->index;
+    delete static_cast<ThreadArg*>(arg);
+    uint64_t seen = 0;
+    for (;;) {
+        Job* j;
+        {
+            std::unique_lock<std::mutex> lk(s_pool->m);
+            s_pool->go.wait(lk, [&] { return s_pool->generation != seen; });
+            seen = s_pool->generation;
+            j = s_pool->jobs[index];
+        }
+        if (j) run(*j);
+        std::lock_guard<std::mutex> lk(s_pool->m);
+        if (--s_pool->busy == 0) s_pool->done.notify_one();
+    }
+    return nullptr;
+}
+
+// The threads and the workers, on first use (never freed: the threads wait until the end).
+bool ready(int n) {
+    if (s_broken) return false;
+    if ((int)s_jobs.size() >= n) return true;
+    if (!s_pool) s_pool = new Pool;
+    while ((int)s_jobs.size() < n) {
+        Job* j = new Job;
+        j->w = guest_worker_create();
+        if (!j->w) {
+            delete j;
+            s_broken = true;
+            fprintf(stderr, "[second pass] no memory for a worker thread's RAM: the pass stays on the guest thread\n");
+            return false;
+        }
+        const int index = (int)s_jobs.size();
+        s_jobs.push_back(j);
+        {
+            std::lock_guard<std::mutex> lk(s_pool->m);
+            s_pool->jobs.push_back(nullptr);
+        }
+        if (index > 0 && !plat_thread_start(thread_main, new ThreadArg{index}, 64u << 20)) {
+            s_broken = true;
+            fprintf(stderr, "[second pass] could not start a worker thread: the pass stays on the guest thread\n");
+            return false;
+        }
+    }
+    return true;
+}
+
+// For the log (SFASSAULT_SECOND_PASS_LOG).
+uint64_t s_split, s_rerun;
+const char* s_last_why;
+struct Log {
+    Log() {
+        if (!getenv_log() || !wanted()) return;
+        settings::on_guest_frame([](uint32_t frame) {
+            if (frame % 600) return;
+            fprintf(stderr, "[pass workers] frame %u: %llu passes split over %d threads, %llu run again on the guest thread (last: %s)\n",
+                    frame, (unsigned long long)s_split, wanted(), (unsigned long long)s_rerun, s_last_why ? s_last_why : "-");
+        });
+    }
+} s_log;
+
+uint32_t align32(uint32_t v) { return (v + 31u) & ~31u; }
+
+// The pass (from sfassault_draw_list_done, with its objects s_far[first, s_far_count), the queues
+// before it and the ranges of the game's bookkeeping), split over the threads. False if it was
+// not, or its results can't be used: the pass then runs on the guest thread alone.
+bool pass(CPU* c, int first, int half, const Queues& before, const RedoTo& bookkeeping_ranges) {
+    const int want = wanted();
+    if (!want || s_trace.on() || s_diff.on() || study::on()) return false;
+    const int n = s_far_count - first;
+    const int k = std::min(want, n);
+    if (k < 1 || !ready(k)) return false;
+    // Each object's cost, as last drawn; one not drawn lately costs the mean.
+    std::vector<uint64_t> ns(n);
+    std::vector<uint32_t> bytes(n);
+    uint64_t known_ns = 0, known_bytes = 0;
+    int known = 0;
+    for (int i = 0; i < n; i++) {
+        const auto it = s_costs.find(s_far[first + i].object);
+        if (it == s_costs.end()) continue;
+        ns[i] = it->second.ns + 1;
+        bytes[i] = it->second.bytes;
+        known_ns += ns[i];
+        known_bytes += bytes[i];
+        known++;
+    }
+    const uint64_t mean_ns = known ? known_ns / known : 100000;
+    const uint32_t mean_bytes = known ? (uint32_t)(known_bytes / known) : 0x8000u;
+    uint64_t total = 0;
+    for (int i = 0; i < n; i++) {
+        if (!ns[i]) {
+            ns[i] = mean_ns;
+            bytes[i] = mean_bytes;
+        }
+        total += ns[i];
+    }
+    // The parts, in order, each about a k-th of the cost; then their parts of the room. Each but
+    // the last gets what its objects took last time and a margin; the last gets the rest.
+    const uint32_t lo = s_arena_cur[half], hi = s_arena_top[half];
+    const uint32_t room = hi - lo;
+    int from = first;
+    uint64_t acc = 0;
+    uint32_t at = lo;
+    for (int g = 0; g < k; g++) {
+        Job& j = *s_jobs[g];
+        j.from = from;
+        uint64_t part_bytes = 0;
+        const int left_parts = k - g - 1;
+        while (from < s_far_count - left_parts) {
+            acc += ns[from - first];
+            part_bytes += bytes[from - first];
+            from++;
+            if (g < k - 1 && acc * k >= total * (uint64_t)(g + 1)) break;
+        }
+        if (g == k - 1) from = s_far_count;
+        j.to = from;
+        j.room.lo = at;
+        if (g == k - 1) {
+            j.room.hi = hi;
+        } else {
+            const uint64_t want_bytes = part_bytes + part_bytes / 4 + 0x10000u;
+            if (want_bytes + (at - lo) + kKeepFreeBytes > room) return false;  // little room: the pass alone
+            at = align32(at + (uint32_t)want_bytes);
+            j.room.hi = at;
+        }
+        j.cpu = *c;
+        j.before = before;
+        memcpy(j.skip, bookkeeping_ranges.skip, sizeof j.skip);
+        j.nskip = bookkeeping_ranges.nskip;
+    }
+    if (s_jobs[k - 1]->room.hi <= s_jobs[k - 1]->room.lo + kKeepFreeBytes) return false;
+    // Run them: the guest thread the first part, the threads the others.
+    guest_workers_prepare();
+    clock_uncounted_begin();  // time stands still for every part, as for the pass alone
+    {
+        std::lock_guard<std::mutex> lk(s_pool->m);
+        for (int g = 0; g < (int)s_pool->jobs.size(); g++) s_pool->jobs[g] = g < k ? s_jobs[g] : nullptr;
+        s_pool->busy = (int)s_pool->jobs.size() - 1;
+        s_pool->generation++;
+    }
+    s_pool->go.notify_all();
+    run(*s_jobs[0]);
+    {
+        std::unique_lock<std::mutex> lk(s_pool->m);
+        s_pool->done.wait(lk, [] { return s_pool->busy == 0; });
+    }
+    // Usable only if the pass alone would have made the same: no part failed, its guard would
+    // have let every check through, and it would not have undone itself for want of room.
+    const char* why = nullptr;
+    int64_t prefix = 0;
+    for (int g = 0; g < k && !why; g++) {
+        const Job& j = *s_jobs[g];
+        if (j.why) {
+            why = j.why;
+            break;
+        }
+        if (j.room.checked && (int64_t)room - prefix - (int64_t)j.room.most_used <= (int64_t)kKeepFreeBytes) why = "the guard";
+        prefix += (int64_t)(j.cur - j.room.lo) + (int64_t)(j.room.hi - j.top);
+        if ((int64_t)room - prefix < (int64_t)kHardFreeBytes) why = "a callback that took too much room";
+    }
+    if (why) {
+        clock_uncounted_end();
+        s_rerun++;
+        s_last_why = why;
+        return false;
+    }
+    // Their results, in order.
+    for (int g = 0; g < k; g++) {
+        const Job& j = *s_jobs[g];
+        guest_worker_copy_out(j.w, j.room.lo, j.cur - j.room.lo);
+        guest_worker_copy_out(j.w, j.top, j.room.hi - j.top);
+    }
+    for (int g = 0; g < k; g++)
+        for (const Segment& sg : s_jobs[g]->segs) add_segment(sg, half);
+    for (int g = 0; g < k; g++)
+        for (int l = 0; l < 2; l++)
+            for (int e = 0; e < s_jobs[g]->extra_count[l] && s_extra_count[l] < 4096; e++)
+                s_extra[l][s_extra_count[l]++] = s_jobs[g]->extra[l][e];
+    std::vector<uint8_t>& redo = s_redo[half];
+    for (int g = 0; g < k; g++) {
+        const std::vector<uint8_t>& r = s_jobs[g]->redo;
+        if (redo.size() + r.size() <= kRedoMax) redo.insert(redo.end(), r.begin(), r.end());
+    }
+    // What the parts sent down the pipe, as the pass alone sends it: under a journal, for what
+    // the GPU or the FIFO writes to the game's memory meanwhile.
+    {
+        RedoTo pipe_redo{&redo};
+        memcpy(pipe_redo.skip, bookkeeping_ranges.skip, sizeof pipe_redo.skip);
+        pipe_redo.nskip = bookkeeping_ranges.nskip;
+        const uint32_t fill = g_gp_len;
+        mem_journal_begin(nullptr, 0);
+        const bool diverted = gp_divert_begin();
+        for (int g = 0; g < k; g++)
+            for (uint8_t b : guest_worker_pipe(s_jobs[g]->w)) gp_write8(b);
+        if (diverted) gp_divert_end();
+        else pipe_restore(fill);
+        s_journal_pages += mem_journal_pages();
+        mem_journal_end_undone(record_undone, &pipe_redo);
+    }
+    const Job& last = *s_jobs[k - 1];
+    s_arena_cur[half] = last.cur;
+    s_arena_top[half] = last.top;
+    clock_uncounted_end();
+    // Each object's cost, for adaptive draw distance and the next split.
+    s_pass2 = true;
+    for (int g = 0; g < k; g++)
+        for (const Drawn& d : s_jobs[g]->drawn) {
+            s_marks = s_far[d.index].features;
+            draw_distance::drawn_in_pass(s_far[d.index].object, d.bytes, d.ns);
+            note(s_far[d.index].object, d.bytes, d.ns);
+            s_regions++;
+        }
+    s_pass2 = false;
+    s_marks = 0;
+    s_split++;
+    return true;
+}
+
+}  // namespace workers
+#endif
+
 extern "C" void sfassault_draw_list_done(CPU* c) {
     trace_point('X');
     if (s_pass2) return;
@@ -779,6 +1208,12 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     redo.nskip = bookkeeping(redo.skip, before);
     if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
     s_extra_frame = s_trace_frame;
+#ifdef GCN_THREAD_CONTEXT
+    if (workers::pass(c, first, half, before, redo)) {  // split over worker threads (below)
+        s_far_count = first;
+        return;
+    }
+#endif
     for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
     const int extra_before[2] = {s_extra_count[0], s_extra_count[1]};
     bool undo = false, too_much = false, bad_run = false;
@@ -824,6 +1259,9 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
             const uint32_t cur1 = mem_r32(state + 8), top1 = mem_r32(top_at);
             const uint32_t bytes = (cur1 >= cur0 ? cur1 - cur0 : 0) + (top0 >= top1 ? top0 - top1 : 0);
             draw_distance::drawn_in_pass(object, bytes, ns);
+#ifdef GCN_THREAD_CONTEXT
+            if (workers::wanted()) workers::note(object, bytes, ns);
+#endif
             if (s_trace.on())
                 fprintf(s_trace.f, "Q %08X %08X %llu ns %u bytes%c", object, callback, (unsigned long long)ns, bytes,
                         '\n');
@@ -1120,6 +1558,9 @@ uint32_t second_pass::current_object() { return s_object; }
 bool second_pass::running() { return s_pass2; }
 bool second_pass::room_for_more() {
     const bool room = ::room_for_more();
+#ifdef GCN_THREAD_CONTEXT
+    if (t_room) return room;
+#endif
     static uint32_t held_frame = ~0u;
     if (!room && s_pass2 && held_frame != s_trace_frame) {
         held_frame = s_trace_frame;
@@ -1136,7 +1577,16 @@ uint64_t second_pass::now_ns() {
     return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 void second_pass::time_add(Timer t, uint64_t ns) {
+#ifdef GCN_THREAD_CONTEXT
+    if (on_worker()) return;  // the guest thread times the pass as a whole
+#endif
     s_time_ns[t] += ns;
     s_time_count[t]++;
 }
 FILE* second_pass::trace() { return !s_pass2 && s_trace.on() ? s_trace.f : nullptr; }
+#ifdef GCN_THREAD_CONTEXT
+bool second_pass::on_worker() { return workers::t_on; }
+void second_pass::worker_refused(const char* hook) {
+    if (!workers::t_refused) workers::t_refused = hook;
+}
+#endif

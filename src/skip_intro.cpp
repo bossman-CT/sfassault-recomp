@@ -20,6 +20,7 @@
 // the input log: a replay boots the way its recording did. It is read when the logos are
 // on screen, so a change applies the next time the game starts (or Game > Reset).
 #include "runtime.h"
+#include "second_pass.h"
 #include "settings.h"
 
 #include <cstdint>
@@ -44,6 +45,7 @@ bool g_boot_movie_next;
 
 // Called by the patch at 800111C0, the logo task's step from state 1 to `next` (2).
 extern "C" uint32_t sfa_logos_next_state(uint32_t next) {
+    SECOND_PASS_REFUSE_ON_WORKER(next);
     g_boot_movie_next = true;
     if (s_skip.get() == kOff) return next;
     fprintf(stderr, "[sfassault] skipping the logos\n");
@@ -53,6 +55,7 @@ extern "C" uint32_t sfa_logos_next_state(uint32_t next) {
 // Called by the patch at 8000F19C, where the flow's state 3 starts a movie: true to leave
 // it out.
 extern "C" int sfa_skip_boot_movie(void) {
+    SECOND_PASS_REFUSE_ON_WORKER(0);
     const bool boot = g_boot_movie_next;
     g_boot_movie_next = false;
     if (!boot || s_skip.get() != kLogosAndMovie) return 0;

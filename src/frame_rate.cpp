@@ -40,6 +40,7 @@
 //
 // See docs/dev/frame-rate.md for what is covered and what is not.
 #include "runtime.h"
+#include "second_pass.h"
 #include "frame_rate.h"
 #include "input_log.h"
 #include "mmu.h"
@@ -124,6 +125,7 @@ void fps_rewrite() {
 // Called by the game's stores to the fps variable (recomp/patches.txt) with the value it
 // stores; returns what to store instead.
 extern "C" uint32_t sfassault_fps_store(uint32_t fps) {
+    SECOND_PASS_REFUSE_ON_WORKER(fps);
     g_fps_known = true;
     g_fps_game = fps;
     return g_fps_shown = fps_shown(fps);
@@ -142,6 +144,7 @@ uint32_t g_retraces;  // callback runs
 bool g_retrace_whole;  // this one ends a console field
 }  // namespace
 extern "C" void sfassault_retrace(void) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     const uint32_t n = (uint32_t)(vi_rate() + 0.5);
     g_retrace_whole = n <= 1 || ++g_retraces % n == 0;
 }
@@ -186,6 +189,7 @@ void set_single(CPU* c, int d, double x) {
 }
 }  // namespace
 extern "C" void sfassault_ease_mul(CPU* c, int d, int k, int t, int o) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     set_single(c, d, sfassault_ease_k(c->f[k].d, c->f[t].d) * c->f[o].d);
 }
 // The pilot's height, stepped as the original steps it. The game integrates a jump or a fall
@@ -226,6 +230,7 @@ bool on_boundary(uint32_t obj) {
 }  // namespace
 
 extern "C" void sfassault_kick_mul(CPU* c, int d, int a, int t, int obj) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     Phase& p = phase_of(c->r[obj]);
     p.origin = p.last = g_frame;
     set_single(c, d, c->f[a].d * sfassault_kick_dt2(c->f[t].d));
@@ -236,6 +241,7 @@ extern "C" void sfassault_kick_mul(CPU* c, int d, int a, int t, int obj) {
 // speed, in 1/N-size units. The vertical drag (the speed times its share) is power 2: the
 // share at the game's own rate. N^power is 1 at the game's own rate, the game's own fma.
 extern "C" void sfassault_vstep(CPU* c, int d, int a, int b, int v, int sign, int power, int obj) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     if (!on_boundary(c->r[obj])) {
         set_single(c, d, c->f[v].d);
         return;

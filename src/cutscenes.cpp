@@ -22,6 +22,7 @@
 // the input log, and a replay does what its recording did. A kept press follows the guest's
 // own pad and tasks, so a replay keeps it the same way.
 #include "runtime.h"
+#include "second_pass.h"
 #include "settings.h"
 
 #include <cstdint>
@@ -72,11 +73,13 @@ Kept g_movie, g_scene;
 // The patch at 800C327C, the movie task's first instruction after its prologue, every
 // frame it runs: `pad` is the pad's pressed bits.
 extern "C" void sfa_movie_frame(uint32_t task, uint32_t pad) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     if (s_skip.get()) g_movie.note(task, pad & kStart);
 }
 
 // The patch at 800C3374: the movie `task` tests Start, `pressed` this frame or 0.
 extern "C" uint32_t sfa_movie_start(uint32_t task, uint32_t pressed) {
+    SECOND_PASS_REFUSE_ON_WORKER(pressed);
     if (!s_skip.get()) return pressed;
     return g_movie.task == task && g_movie.pressed ? kStart : pressed;
 }
@@ -87,6 +90,7 @@ extern "C" int32_t sfa_movie_skip_after(void) { return s_skip.get() ? 1 : 30; }
 // The patch at 800ABE38: the scene `task` tests Start, `pressed` this frame or 0. It does
 // so every frame it plays, so its kept press lasts until it ends.
 extern "C" uint32_t sfa_scene_start(uint32_t task, uint32_t pressed) {
+    SECOND_PASS_REFUSE_ON_WORKER(pressed);
     if (!s_skip.get()) return pressed;
     return g_scene.note(task, pressed) ? kStart : 0;
 }

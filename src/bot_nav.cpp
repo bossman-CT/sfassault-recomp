@@ -32,6 +32,7 @@
 #include "gx/render.h"
 #include "mmu.h"
 #include "runtime.h"
+#include "second_pass.h"
 
 #include <algorithm>
 #include <atomic>
@@ -603,6 +604,7 @@ void reset() {
 
 // The patch at 80078734, in fn_8007871C (the pilot's update), r3 the pilot.
 extern "C" void sfa_bots_pilot(CPU* c) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     using namespace bot_nav;
     if (g_reset.exchange(false, std::memory_order_relaxed)) {
         g_map.clear();

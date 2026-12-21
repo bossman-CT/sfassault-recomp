@@ -53,4 +53,29 @@ struct Timed {
     }
 };
 
+// Worker threads (docs/dev/second-pass-threads.md). In a build with gcn-recomp's
+// GCN_THREAD_CONTEXT, SFASSAULT_PASS_WORKERS=<n> splits the pass's objects over n guest workers
+// (the guest thread and n - 1 more), each on its own copy of RAM. A static that the pass or a
+// feature's hooks change while it runs is SP_LOCAL: each thread's own there, a plain static in
+// other builds. A hook that changes state the threads share refuses to run on a worker
+// (SECOND_PASS_REFUSE_ON_WORKER, with what it is to return): the pass is then thrown away and
+// runs again on the guest thread alone.
+#ifdef GCN_THREAD_CONTEXT
+#define SP_LOCAL thread_local
+bool on_worker();
+void worker_refused(const char* hook);
+#define SECOND_PASS_REFUSE_ON_WORKER(...)          \
+    do {                                           \
+        if (second_pass::on_worker()) {            \
+            second_pass::worker_refused(__func__); \
+            return __VA_ARGS__;                    \
+        }                                          \
+    } while (0)
+#else
+#define SP_LOCAL
+#define SECOND_PASS_REFUSE_ON_WORKER(...) \
+    do {                                  \
+    } while (0)
+#endif
+
 }  // namespace second_pass
