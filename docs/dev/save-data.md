@@ -80,6 +80,17 @@ and 0xC5 to 0xC7.
 The REL code of the versus menus checks these bytes before it offers a character, a stage, a
 rule or an item (for example 0x8182D33C, which maps an item to its flag).
 
+## Backups
+
+The menu's backups (#225, [menu.md](menu.md#save-data)) show a line for each card, made by
+`src/save_summary.cpp` from the fields above: the players' names (up to 4), the versus stages
+(of 16) and rules (of 8) unlocked, Peppy and Wolf, the versus matches, and the count of the
+slot with the higher count (how many times the game saved). It reads the slot with the
+STARFOX mark and the size 0x22EC at 0x10 and the higher count. It does not check the slot's
+checksum. Story progress and medals are not in it: the 10-bit field at player +0x1A was not
+checked against play, and no field for medals was found. A card with story progress showed
+12 stages unlocked, a fresh one 6.
+
 ## Checked in play
 
 On test cards in a worktree (never a player's card), with `SFASSAULT_UNLOCK`:
