@@ -171,6 +171,17 @@ A 4-player versus round on Corneria with three bots and only player 1's view sho
 6.5-7.5 ms a guest frame when it ran for all four views, and 1.7-2.0 ms when it runs for the
 shown view only. The guest frame took 18.4-20.8 ms, then 11.0 ms.
 
+The Corneria city on foot at 8x (issue #195, recording `20261218-150808`): the pass draws about
+60 objects a frame, 10-15 ms of host time on the guest thread, almost all of it in the generic
+model callback (`fn_80072658`). The cost is very uneven: one object (0x80D42640, many buildings
+in one) takes 3.3 ms, the ten heaviest take three quarters of it, and about 80 objects each cost
+less than 0.1 ms. So adaptive draw distance measures the pass object by object: after each
+callback the pass reports the object, its host time and the display-list room it took
+(`draw_distance::drawn_in_pass`), and adaptive sheds the heaviest objects first
+(`docs/dev/draw-distance.md`, "Heaviest first"). A shed object is drawn as at Original, so the
+game's own pass does not mark it, and the second pass does not draw it again (except in the
+strips widescreen adds, as at Original).
+
 Mission 3 in the Arwing at 8x (issue #165), paced, with `SFASSAULT_PASS_TIMES=1`: the pass costs
 0.5-0.9 ms of host time a frame (journal begin about 0.18 ms, journal end 0.17 ms, the callbacks
 0.2-0.6 ms, the second flush 0.27 ms, the shadow evaluations about 0.05 ms for 400-700 calls),

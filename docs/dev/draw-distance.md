@@ -165,12 +165,41 @@ shrinks while that happens:
   and the scenery swung between Original and 2.4-4x every 6-10 s there for no gain (the ground
   pattern around the Arwing grew and shrank). A scene that the extra drawing makes slow is slow
   in every frame: the fixed 8x Corneria run is still over for 104 of its 124 s.
-- **Steps.** On lateness the scenery is cut by one step, sized from its cost: its extra share
+- **Heaviest first** (issue #195). On lateness the scenery's own objects are shed first, the
+  ones that cost most first, instead of a cut of every object's distance. A shed object is
+  drawn as at Original; the others keep the slider's distance. Each object's cost is the host
+  time of its callback in the second pass (`draw_distance::drawn_in_pass`), smoothed over 0.5 s
+  over the frames it is drawn in; its first frame counts in full, so a camera turn that brings
+  heavy objects into view can shed them at once. An object that costs 0.1 ms a frame or more is
+  a choice of its own. The cheaper ones go by type (their draw callback): all the cheap objects
+  of one callback together. Objects and types are ranked by the cost of one object, so a type of
+  many cheap objects goes after every object that costs more alone, and comes back first. One
+  lateness sheds the heaviest that add up to it (smoothed frame time minus the budget), at least
+  one, and the next waits 0.25 s, as a step does. The gate is the cost of the objects that can
+  be shed, at least 10% of the budget, not the whole pass: its journals and flush, and what only
+  widescreen culling asks for, stay at any factor.
+- **Holding them.** A shed object stays shed for at least 10 s. Back on time for a second, the
+  shed objects come back one at a time, the cheapest first, 3 s apart. One that is shed again
+  within 20 s of coming back is held twice as long each time, up to 160 s, and one shed again
+  within 2 s is held for 160 s at once. So an object that
+  the PC cannot afford does not appear and go again every few seconds. On lateness the object
+  that came back last, if it came back less than 20 s ago, is shed first, whatever its cost:
+  it is the likely cause. A gap of more than 1 s
+  between presented frames (a load) forgets all the objects.
+- **Steps.** Only when no object or type costs 0.1 ms or more, and the objects left together
+  cost a quarter of the budget or more, is the whole scenery cut in steps. A step is sized from
+  the cost: its extra share
   falls by (smoothed frame time - budget) / the scenery's cost, at least 15% and at most 50% of
   it, and 50% when the smoothed time is at its clamp. The next step waits for 0.25 s more of
   lateness, so the cut shows in the measure first. The ceiling moves to the level after each
   step. Before the steps the scenery fell continuously, and went on falling while the measure
   lagged: one late burst at 6.4x took it to 1.85x. Other rules tried are under "Steps", below.
+- **Fallback.** Frames late for 2 s with nothing left to shed (no object or type of 0.1 ms or
+  more, and the rest under the steps' gate) cost what the measure does not see, such as GPU
+  time. Then the whole scenery is cut in steps again, sized as above, while its extra drawing
+  costs 0.1 ms or more. After a step the level does not grow for a hold, as a shed object is
+  held: 10 s at first, twice as long when cut again within 20 s of growing back, up to 160 s,
+  and 160 s at once within 2 s. When shedding is enough, the fallback does not act.
 - **Ships.** Once the scenery is cheap (above) and the ships cost, the scenery goes to Original
   and the level falls at 0.6 a second, up to 3.5 times faster the later the frames are.
 - **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
@@ -195,11 +224,13 @@ For testing:
 - `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame: the guest frame, the latest
   presented frame and its swap time (ns), the smoothed frame time (ms), the level (0 to 2), the
   ceiling, the scenery's factor, the actors' factor, the objects marked for the extra
-  distance (count, then `object:callback` pairs), and after `cost` the smoothed host time of
-  the scenery's and the actors' extra drawing and the guest thread's spare time (ms a frame).
-- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors for each guest frame,
-  whatever the option or the pace. A log written by hand can so draw one class far and the
-  other at Original.
+  distance (count, then `object:callback` pairs), after `cost` the smoothed host time of
+  the scenery's and the actors' extra drawing (ms a frame), after `shed` the objects shed
+  (count, then addresses) and after `types` the types shed (count, then callbacks).
+- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors and its shed objects and
+  types for each guest frame, whatever the option or the pace. A log written by hand can so
+  draw one class far and the other at Original. A type in such a replay sheds every object of
+  its callback, also the costly ones that the paced run decided on alone.
 - `SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated>` replaces the list of actor
   callbacks, to see what a callback draws. An unpaced run of the same replay then dumps a paced run's frames
   exactly, without the dumps' cost changing what was chosen.
@@ -392,8 +423,8 @@ Where the cost goes (`SFASSAULT_DRAW_TRACE` G and Q lines, guest frames 14,750-1
   vertices against 54,000 (`GCN_GXSTATS`).
 
 So no small change makes this cheaper. Ways to more distance in the city: let adaptive drop the
-heaviest objects first instead of cutting every object's distance alike, or make the
-recompiled model code faster (gcn-recomp).
+heaviest objects first instead of cutting every object's distance alike (done: "Heaviest
+first", below), or make the recompiled model code faster (gcn-recomp).
 
 ### Mission 9 low flight (issue #195)
 
@@ -454,6 +485,44 @@ start above 4x; the table gives the factor each one starts and ends at.
   None ends the mission 9 drops much higher, and each keeps more late frames: in the Corneria
   city a lateness lasts for seconds and the frames are late until the cut is deep enough. Run
   to run, p99 moves by about 1.5 ms with the PC's load.
+
+### Heaviest first (issue #195)
+
+The same two stretches and a versus match on Corneria (recording `20261220-003536`, guest frames
+20,400-22,300), paced as above at the user's settings: 4K, 16:9, 120, 8x, option on. Before: main
+at `49fb0b0` (the steps). After: Heaviest first and Holding them, above. Other sessions' replays
+ran on the PC during every run; each before and after pair ran one after the other, under about
+the same load.
+
+| Run | Presented/s | p99 frame | Frames > 12 ms | Scenery mean, min | Factor changes | Shortest time back |
+|---|---|---|---|---|---|---|
+| Mission 7 on foot, before | 113.8 | 14.2 ms | 141 | 2.67, 1.27 | 15 | - |
+| Mission 7 on foot, after | 116.4 | 10.2 ms | 18 | 8.00, 8.00 | 0 | 0.6 s (once) |
+| Mission 9, before | 114.8 | 11.7 ms | 119 | 3.93, 1.93 | 22 | - |
+| Mission 9, after | 116.5 | 10.1 ms | 50 | 8.00, 8.00 | 0 | 0.9 s (once) |
+| Versus, before (3 runs) | 108.3-109.9 | 13.8-14.5 ms | 49-80 | 2.05-2.30, 1.35-1.94 | 1-3 | - |
+| Versus, after (3 runs) | 110.2-111.6 | 12.8-13.4 ms | 32-40 | 5.21-5.70, 1.03-1.22 | 5-8 | 0.6 s |
+
+"Factor changes" counts the changes of the whole scenery's factor; the steps of one cut count
+one each. "Shortest time back" is the shortest time a shed object was drawn again before it was
+shed again. The mission 9 before run is from an earlier pair (same load as its first after
+run, which gave 116.6, 9.8 ms, 25).
+
+- Mission 7 and 9: the scenery's factor stays at 8x in every frame, and the fallback never
+  acts. In the city 9-24 objects are shed at a time, most of them the heavy generic models
+  (`fn_80072658`) of 0.1 ms or more; about 80 cheap ones stay at 8x.
+- Shed objects come back about every 3 s, and a camera turn that makes the frames late sheds
+  3-6 of them at once: in mission 9 four times in 121 s, most after 5-53 s back. The one that
+  came back last can go again within a second at such a turn; it is then held 160 s. So a few
+  far objects still change state, but at a camera turn, not on a cycle of a few seconds.
+- A first version held an object only twice as long when it was shed again soon. In mission 9
+  one 2 ms object (`0x80DD87A0`) then came back for 0.7 s every 40 s. Now one shed again within
+  2 s is held 160 s.
+- Versus: the extra scenery costs only 0.3-0.8 ms of host time a frame, under the 10% gate,
+  but the before runs, which cut to about 2x, presented 2-3 frames a second more than heaviest
+  first alone (95.8-105.9, p99 14.5-17.6 ms): GPU or render time, which the measure does not
+  see. With the fallback the scenery stays at 8x to guest frame 21,500, then is cut in steps to
+  about 1.1x and held there to the end of the stretch.
 
 
 Mission 4 (issue #175), from the user's recording, 4:3. At 2x and 8x the far cliffs, towers
