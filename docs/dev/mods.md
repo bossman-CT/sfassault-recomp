@@ -73,7 +73,10 @@ the models of the maps and the voices, are only in the `.fpc`.
 
 A byte at `0x80386148` (sda-28632) says where the game reads from: 1 is an `.fpc`, 0 is the files by
 themselves. The first story mission reads `fpc/s_01_01.fpc`, and not the files that it has copies of.
-**So a mod that replaces only `nud_pack_31.pac` does nothing there.**
+A versus match on Katina reads `fpc/s_02_01.fpc` in the same way.
+**So a mod that replaces only a `nud_pack` file does nothing there.** Apart from sound, films
+and code, both runs read only `nud_pack_00.pac`, `tex_pack_00.nut`, `ns_logos.nut` and `effect.efb` by
+themselves.
 
 ### How the game reads an `.fpc`
 
@@ -102,8 +105,8 @@ table and the headers must agree, and an entry cannot move to another place.
 
 `nud_pack` files are the example. `0x8001710C` runs when one is complete. It goes from block to block
 by the distance at `0x04`, and with each block it takes the next number from a list in `main.dol`
-(the table of lists is at `0x80221C7C`). That number is the model's number in the game. It stops at the end
-of the chain or of the list. So:
+(the table of lists is at `0x80221C7C`). That number is the model's number in the game. It stops at
+the end of the chain or of the list. So:
 
 - A block can have another size. Nothing else in the pack has its offset.
 - The place of a block says which model it is. A block cannot be removed or added in the middle.
@@ -129,6 +132,46 @@ of the chain or of the list. So:
 
 If a check fails, the function returns -1 and the entry is not added to the list. The entries after
 it then get the wrong data, because the loader goes by the order alone.
+
+### How much is free
+
+The largest use by one mission's `.fpc`, from the sizes of its entries:
+
+| Area | Size | Largest use | Mission |
+|---|---|---|---|
+| models | `0x4CC000` | `0x49D260`, with `nud_pack_00` | `s_09_01` |
+| collision | `0x140000` | `0x13A140` | `s_04_01` |
+| textures | `0x500000` | `0x43CDA0`, without `tex_pack_00` | `s_03_01` |
+| motions | `0xCD000` | `0x77D00` | `s_09_01` |
+
+So `s_09_01` can have about 190 KB more models and `s_04_01` only about 24 KB more collision. In the
+first mission, the heap has `0x1E1F60` bytes free, and `0x1C53E0` in one piece.
+
+### What a changed entry does
+
+Changed copies of `fpc/s_01_01.fpc`, with the route `fortuna` to frame 12000:
+
+| Change | Result |
+|---|---|
+| built again without a change | the same frames |
+| one model 64 KB larger | works. The load ends at another time, so the replay goes another way |
+| 4 KB more on 42 entries, and on one block in each of 4 more, but not on the fixed-size ones | works. One of the 39 frames compared differs, by a few pixels |
+| 4 models replaced by larger ones of the same pack | works, and one of 5 frames compared shows the change |
+| the pixels of two texture packs changed, with the same sizes (to frame 8000) | works, and the picture shows it. The hit count is the same |
+| headers of textures in one pack damaged | the game does not stop. The rest of that pack is not loaded, and its objects do not show |
+| 4 KB more on 9 entries at the end, with fixed-size ones | the heap is damaged, and the picture is black |
+| one model 5 MB larger, more than the area holds | the game stops with a memory fault |
+
+`nud_pack_00.pac` with an entry 64 KB larger also works, to the title screen.
+
+So a loader must know the areas and the fixed sizes, and refuse what does not fit before the game
+starts. The game itself does not stop with a clear message.
+
+### The tool
+
+`tools\pack_files.py` reads the packs of your own disc image. It lists the entries of a pack and what
+each one is a copy of, extracts an entry, and builds a pack with changed entries. It writes only below
+`build\packs`. What it writes is game data: never commit, share or attach it.
 
 ## Test
 
