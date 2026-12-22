@@ -32,6 +32,8 @@ saves/
 settings.txt
 settings.txt.tmp
 controls.txt
+# The player's texture packs (docs/texture-packs.md).
+/textures/
 # The player's launcher choices (launcher.txt: check_updates = false), and Play.bat's update
 # download and backup while an update installs.
 launcher.txt

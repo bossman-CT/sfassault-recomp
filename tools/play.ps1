@@ -133,7 +133,7 @@ $updAdded = Join-Path $updBackup 'added.txt'
 $updProblem = $false
 
 # The update never writes or deletes these, even if the new ZIP has them.
-$protectedDirs = @('saves/', 'rom/', 'build/', 'tools/toolchain/', '.update/', '.git/')
+$protectedDirs = @('saves/', 'rom/', 'build/', 'textures/', 'tools/toolchain/', '.update/', '.git/')
 $protectedFiles = @('settings.txt', 'settings.txt.tmp', 'controls.txt', 'launcher.txt')
 function Test-Protected([string]$rel) {
     $r = $rel.Replace('\', '/').TrimStart('/')
