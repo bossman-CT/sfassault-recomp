@@ -16,8 +16,12 @@
 #include <vector>
 #ifdef GCN_THREAD_CONTEXT
 #include <algorithm>
+#include <array>
 #include <condition_variable>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 #include "platform.h"
@@ -836,7 +840,69 @@ struct Drawn {
     int index;  // into s_far
     uint32_t bytes;
     uint64_t ns;
+    uint32_t cur, top;  // where its lists and its nodes began (for the check below)
 };
+
+// Bytes of guest memory.
+struct Run {
+    uint32_t at;
+    std::vector<uint8_t> bytes;
+};
+using Runs = std::vector<Run>;
+
+// The draw state that outlives an object: what the game last set (it skips setting it again) and
+// the GX library's record of the registers (which it changes a field at a time). An object that
+// leaves some of it alone draws with what the object before it left, so a part of a split pass
+// must start with it. The words after the GX library's record are the game's own, whether there
+// is fog (802FA094) among them. SFASSAULT_PASS_CHECK finds what is missing here.
+constexpr MemRange kDrawState[] = {{0x802952B8u, 0x80295490u}, {0x802F9AE0u, 0x802FA0A0u}};
+constexpr uint32_t kStateWords = (0x80295490u - 0x802952B8u + 0x802FA0A0u - 0x802F9AE0u) / 4;
+struct State {
+    uint32_t w[kStateWords];  // as in memory, not swapped
+};
+void take_state(State& s) {  // as this thread sees it
+    uint32_t* to = s.w;
+    for (const MemRange& r : kDrawState) {
+        memcpy(to, mem_ptr(r.low), r.high - r.low);
+        to += (r.high - r.low) / 4;
+    }
+}
+void put_state(const State& s) {
+    const uint32_t* from = s.w;
+    for (const MemRange& r : kDrawState) {
+        memcpy(mem_ptr(r.low), from, r.high - r.low);
+        from += (r.high - r.low) / 4;
+    }
+}
+uint32_t state_address(uint32_t word) {
+    for (const MemRange& r : kDrawState) {
+        if (word < (r.high - r.low) / 4) return r.low + word * 4;
+        word -= (r.high - r.low) / 4;
+    }
+    return 0;
+}
+
+// What each object left of it the last time a pass drew it, and which words the pass had
+// changed by then: a part's start is made of these and, for the others, of what the game's own
+// pass leaves this frame.
+struct Left {
+    State after;
+    bool changed[kStateWords];
+};
+std::unordered_map<uint32_t, Left> s_left_by;
+void note_left(uint32_t object, const State& after, const State& start) {
+    if (s_left_by.size() > 2048) s_left_by.clear();
+    Left& l = s_left_by[object];
+    l.after = after;
+    for (uint32_t i = 0; i < kStateWords; i++) l.changed[i] = after.w[i] != start.w[i];
+}
+bool predict(uint32_t object, State& s) {  // s: as the pass starts; becomes as the object leaves it
+    const auto it = s_left_by.find(object);
+    if (it == s_left_by.end()) return false;
+    for (uint32_t i = 0; i < kStateWords; i++)
+        if (it->second.changed[i]) s.w[i] = it->second.after.w[i];
+    return true;
+}
 
 struct Job {
     GuestWorker* w = nullptr;
@@ -846,6 +912,10 @@ struct Job {
     Queues before;  // the queues before the pass
     MemRange skip[12];
     int nskip = 0;
+    Runs seed;  // written to its memory before it starts (the check below)
+    bool clear = false;   // its room is cleared first (the check below)
+    bool seeded = false;  // it starts with this draw state
+    State start;
     // Its results.
     const char* why = nullptr;  // why they can't be used; null if they can
     uint32_t hardware = 0;      // the first hardware access it could not do
@@ -855,6 +925,7 @@ struct Job {
     int extra_count[2] = {};
     std::vector<uint8_t> redo;
     std::vector<Drawn> drawn;
+    std::vector<State> left;  // the draw state after each object drawn
 };
 
 // A part of the pass, as the loop in sfassault_draw_list_done runs it, on this thread's worker.
@@ -864,6 +935,7 @@ void run(Job& j) {
     j.segs.clear();
     j.redo.clear();
     j.drawn.clear();
+    j.left.clear();
     j.extra_count[0] = j.extra_count[1] = 0;
     j.room.most_used = 0;
     j.room.checked = j.room.short_of_room = false;
@@ -872,6 +944,10 @@ void run(Job& j) {
     t_refused = nullptr;
     t_room = &j.room;
     t_entries = {j.extra, j.extra_count};
+    if (j.clear) memset(mem_ptr(j.room.lo), 0, j.room.hi - j.room.lo);
+    if (j.seeded) put_state(j.start);
+    for (const Run& r : j.seed)
+        for (uint32_t i = 0; i < r.bytes.size(); i++) mem_w8(r.at + i, r.bytes[i]);
     const uint32_t state = mem_r32(kWriteState);
     const uint32_t top_at = queue_top_address();
     mem_w32(state + 8, j.room.lo);
@@ -906,9 +982,11 @@ void run(Job& j) {
         call_indirect(p, callback);
         const uint64_t ns = second_pass::now_ns() - q0;
         const uint32_t cur1 = mem_r32(state + 8), top1 = mem_r32(top_at);
-        j.drawn.push_back({i, (cur1 >= cur0 ? cur1 - cur0 : 0) + (top0 >= top1 ? top0 - top1 : 0), ns});
+        j.drawn.push_back({i, (cur1 >= cur0 ? cur1 - cur0 : 0) + (top0 >= top1 ? top0 - top1 : 0), ns, cur0, top0});
         sfassault_draw_callback_done(outer);
         collect_entries();
+        j.left.emplace_back();
+        take_state(j.left.back());
         if (!take_segments(before_callback, s_placed[i].at, &j.segs)) j.why = "its nodes not a run";
         else if (free_room() < 0) j.why = "its lists ran into its nodes";
         else if (t_refused) j.why = t_refused;
@@ -933,6 +1011,48 @@ void run(Job& j) {
     guest_worker_diff(j.w, record_undone, &r);
 }
 
+std::vector<Job*> s_jobs;
+
+// What the first k jobs wrote, for the walk: as one pass would have left it. A job knows its
+// writes only by what differs from RAM, so a later job's that put a byte back to what it was
+// are missing, and an earlier job's value would stay there. So where a later job changed any of
+// a run an earlier one wrote, the whole run is taken from the later one's memory. (The draw
+// state, all of which each job starts with, is the last job's alone: pass() leaves it out of the
+// others'.)
+struct Span {
+    uint32_t at, len;
+};
+std::vector<Span> spans(const std::vector<uint8_t>& redo) {
+    std::vector<Span> v;
+    for (size_t i = 0; i + 8 <= redo.size();) {
+        const uint8_t* p = &redo[i];
+        const Span s{uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3], uint32_t(p[4]) << 24 | p[5] << 16 | p[6] << 8 | p[7]};
+        v.push_back(s);
+        i += 8 + s.len;
+    }
+    return v;
+}
+void merge(int k, std::vector<uint8_t>* out) {
+    std::vector<Span> earlier;
+    std::vector<uint8_t> bytes;
+    for (int g = 0; g < k; g++) {
+        const Job& j = *s_jobs[g];
+        if (out->size() + j.redo.size() > kRedoMax) return;
+        out->insert(out->end(), j.redo.begin(), j.redo.end());
+        std::vector<Span> own = spans(j.redo);
+        std::sort(own.begin(), own.end(), [](const Span& a, const Span& b) { return a.at < b.at; });
+        for (const Span& e : earlier) {
+            const uint32_t lo = e.at & ~3u, hi = (e.at + e.len + 3) & ~3u;
+            const auto it = std::lower_bound(own.begin(), own.end(), lo, [](const Span& s, uint32_t a) { return s.at + s.len <= a; });
+            if (it == own.end() || it->at >= hi) continue;
+            bytes.resize(e.len);
+            guest_worker_read(j.w, e.at, bytes.data(), e.len);
+            record_run(out, e.at, bytes.data(), e.len);
+        }
+        earlier.insert(earlier.end(), own.begin(), own.end());
+    }
+}
+
 // The threads: each waits for its job of the next pass.
 struct Pool {
     std::mutex m;
@@ -942,7 +1062,6 @@ struct Pool {
     std::vector<Job*> jobs;  // jobs[0] is the guest thread's; null: no part this pass
 };
 Pool* s_pool;
-std::vector<Job*> s_jobs;
 bool s_broken;  // no memory for a worker: the pass stays on the guest thread
 
 struct ThreadArg {
@@ -998,6 +1117,8 @@ bool ready(int n) {
 
 // For the log (SFASSAULT_SECOND_PASS_LOG).
 uint64_t s_split, s_rerun;
+uint64_t s_starts, s_starts_wrong;           // parts' starts, and those the part before left otherwise
+std::map<uint32_t, uint64_t> s_wrong_words;  // the words in which they were
 const char* s_last_why;
 struct Log {
     Log() {
@@ -1006,11 +1127,295 @@ struct Log {
             if (frame % 600) return;
             fprintf(stderr, "[pass workers] frame %u: %llu passes split over %d threads, %llu run again on the guest thread (last: %s)\n",
                     frame, (unsigned long long)s_split, wanted(), (unsigned long long)s_rerun, s_last_why ? s_last_why : "-");
+            std::vector<std::pair<uint64_t, uint32_t>> words;
+            for (const auto& [at, n] : s_wrong_words) words.push_back({n, at});
+            std::sort(words.rbegin(), words.rend());
+            std::string text;
+            char one[40];
+            for (size_t i = 0; i < words.size() && i < 24; i++) {
+                snprintf(one, sizeof one, " %08X x%llu", words[i].second, (unsigned long long)words[i].first);
+                text += one;
+            }
+            fprintf(stderr, "[pass workers] frame %u: %llu of %llu parts started with a draw state not quite as the part before left it, in %zu words:%s\n",
+                    frame, (unsigned long long)s_starts_wrong, (unsigned long long)s_starts, words.size(), text.c_str());
         });
     }
 } s_log;
 
+// A job's ranges not to redo; but for the last, the draw state too (merge).
+void set_skip(Job& j, const RedoTo& bookkeeping_ranges, bool last) {
+    memcpy(j.skip, bookkeeping_ranges.skip, sizeof j.skip);
+    j.nskip = bookkeeping_ranges.nskip;
+    if (last) return;
+    for (const MemRange& r : kDrawState)
+        if (j.nskip < 12) j.skip[j.nskip++] = r;
+}
+
 uint32_t align32(uint32_t v) { return (v + 31u) & ~31u; }
+
+// Runs the first k jobs at once: the guest thread the first, the threads the others.
+void run_jobs(int k) {
+    {
+        std::lock_guard<std::mutex> lk(s_pool->m);
+        for (int g = 0; g < (int)s_pool->jobs.size(); g++) s_pool->jobs[g] = g < k ? s_jobs[g] : nullptr;
+        s_pool->busy = (int)s_pool->jobs.size() - 1;
+        s_pool->generation++;
+    }
+    s_pool->go.notify_all();
+    run(*s_jobs[0]);
+    std::unique_lock<std::mutex> lk(s_pool->m);
+    s_pool->done.wait(lk, [] { return s_pool->busy == 0; });
+}
+
+// SFASSAULT_PASS_CHECK=<n>: every n frames, finds what a split changes. The pass runs whole on
+// one worker, then in two parts at every place it can be split, each part at the addresses the
+// whole pass used, so that all they write must be the same. What is not is printed, with the
+// object whose lists it is in, or the address it was left at. Nothing of it is drawn. Needs
+// SFASSAULT_PASS_WORKERS=2 or more; slow (every checked pass runs once for each of its objects).
+// Each split is tried five times: as the pass is split; with all the first part left in RAM given
+// to the second (nothing may differ then); with what it left in the game's static data; and with
+// the draw state it left (kDrawState); and with that as predicted, which is what the pass does. The first of these that differs in nothing says what the
+// second part needs.
+namespace check {
+int env(const char* name) {
+    const char* e = getenv(name);
+    return e ? atoi(e) : 0;
+}
+int every() {
+    static const int n = env("SFASSAULT_PASS_CHECK");
+    return n;
+}
+struct Tally {
+    uint64_t count = 0;
+    uint32_t whole = 0, split = 0, before = 0, frame = 0;
+};
+void add_run(uint32_t addr, const uint8_t* now, uint32_t len, void* user) {
+    static_cast<Runs*>(user)->push_back({addr, std::vector<uint8_t>(now, now + len)});
+}
+uint32_t phys(uint32_t a) { return a & 0x01FFFFFF; }
+void overlay(std::vector<uint8_t>& image, const Runs& runs) {
+    for (const Run& r : runs) memcpy(&image[phys(r.at)], r.bytes.data(), r.bytes.size());
+}
+void revert(std::vector<uint8_t>& image, const Runs& runs) {
+    for (const Run& r : runs) memcpy(&image[phys(r.at)], g_mem + phys(r.at), r.bytes.size());
+}
+uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+bool draw_state(uint32_t a) {
+    for (const MemRange& r : kDrawState)
+        if (a >= r.low && a < r.high) return true;
+    return false;
+}
+
+enum Seed { kNone, kAll, kStatic, kDraw, kPredicted, kSeeds };
+constexpr const char* kSeedName[kSeeds] = {"as split", "seeded with all", "seeded with static data", "seeded with the draw state",
+                                         "seeded as predicted"};
+uint64_t s_splits, s_differ[kSeeds], s_differ_lists[kSeeds];
+constexpr uint32_t kStaticEnd = 0x8038C000u;
+using Key = std::array<uint32_t, 4>;  // object, the whole pass's word, the split's, the word before it
+std::map<uint32_t, Tally> s_left[kSeeds];  // by address: words left differing in RAM
+std::map<Key, Tally> s_in[kSeeds];         // words differing in an object's lists
+
+bool in_sort_list(uint32_t a) {  // their entries are collected part by part (collect_entries)
+    for (uint32_t l : kSortList) {
+        const uint32_t at = mem_r32(l + 28);
+        if (a >= at && a < at + 0x8000u) return true;
+        if (a >= l && a < l + 0x40u) return true;
+    }
+    return false;
+}
+
+// jobs[0] is set up for the whole pass.
+void pass(uint32_t frame) {
+    const auto whole_job = std::make_unique<Job>(*s_jobs[0]);
+    const uint32_t lo = whole_job->room.lo, hi = whole_job->room.hi;
+    Job &a = *s_jobs[0], &b = *s_jobs[1];
+    guest_workers_prepare();
+    a.clear = true;
+    a.seeded = false;
+    run(a);
+    if (a.why) {
+        fprintf(stderr, "[pass check] frame %u: the whole pass failed: %s\n", frame, a.why);
+        return;
+    }
+    const std::vector<Drawn> drawn = a.drawn;
+    const uint32_t end_cur = a.cur, end_top = a.top;
+    const std::vector<uint8_t> pipe = guest_worker_pipe(a.w);
+    Runs whole;
+    guest_worker_diff(a.w, add_run, &whole);
+    // The pass's room is above RAM, free from lo to hi, and the parts' results go there anyway.
+    guest_worker_copy_out(a.w, lo, end_cur - lo);
+    guest_worker_copy_out(a.w, end_top, hi - end_top);
+    const std::vector<uint8_t> room(g_mem + phys(lo), g_mem + phys(hi));
+    static std::vector<uint8_t> iw, is;
+    iw.assign(g_mem, g_mem + 0x01800000);
+    is = iw;
+    overlay(iw, whole);
+    int needs_shown = 0;
+    for (int seed = 0; seed < kSeeds; seed++)
+    for (size_t d = 1; d < drawn.size(); d++) {
+        const Drawn& at = drawn[d];
+        a.from = whole_job->from;
+        a.to = at.index;
+        a.room = whole_job->room;
+        b.from = at.index;
+        b.to = whole_job->to;
+        b.room = whole_job->room;
+        b.room.lo = at.cur;
+        b.room.hi = at.top;
+        a.cpu = b.cpu = whole_job->cpu;
+        b.before = whole_job->before;
+        b.clear = true;
+        b.seeded = seed == kPredicted;
+        if (b.seeded) {
+            take_state(b.start);
+            predict(s_far[drawn[d - 1].index].object, b.start);
+        }
+        memcpy(a.skip, whole_job->skip, sizeof a.skip);
+        memcpy(b.skip, whole_job->skip, sizeof b.skip);
+        a.nskip = b.nskip = whole_job->nskip;
+        if (seed != kNone)  // as pass() has it
+            for (const MemRange& r : kDrawState)
+                if (a.nskip < 12) a.skip[a.nskip++] = r;
+        Runs ra, rb;
+        guest_workers_prepare();
+        if (seed && seed != kPredicted) {
+            run(a);
+            guest_worker_diff(a.w, add_run, &ra);
+            for (const Run& r : ra)
+                for (uint32_t i = 0; i < r.bytes.size(); i++)
+                    if (seed == kAll || (seed == kStatic && r.at + i < kStaticEnd) || (seed == kDraw && draw_state(r.at + i))) b.seed.push_back({r.at + i, {r.bytes[i]}});
+            run(b);
+            b.seed.clear();
+        } else {
+            run_jobs(2);
+            guest_worker_diff(a.w, add_run, &ra);
+        }
+        guest_worker_diff(b.w, add_run, &rb);
+        if (seed == kNone) s_splits++;
+        if (a.why || b.why) {
+            fprintf(stderr, "[pass check] frame %u, split at %d of %d (%08X): failed: %s\n", frame, (int)d,
+                    (int)drawn.size(), s_far[at.index].object, a.why ? a.why : b.why);
+            continue;
+        }
+        std::vector<uint8_t> redo;
+        merge(2, &redo);
+        for (size_t i = 0; i + 8 <= redo.size();) {
+            const uint32_t at = be32(&redo[i]), len = be32(&redo[i + 4]);
+            memcpy(&is[phys(at)], &redo[i + 8], len);
+            i += 8 + len;
+        }
+        bool any = false, lists = false;
+        for (const Runs* rs : {&whole, &ra, &rb})
+            for (const Run& r : *rs)
+                for (uint32_t w = r.at & ~3u; w < r.at + r.bytes.size(); w += 4) {
+                    const uint32_t p = phys(w);
+                    if (!memcmp(&iw[p], &is[p], 4)) continue;
+                    // Nor the stack below the pass's frame, which nothing reads again.
+                    const uint32_t sp = whole_job->cpu.r[1];
+                    bool skip = (w < sp && w >= sp - 0x8000u) || in_sort_list(w);
+                    for (int n = 0; n < b.nskip; n++) skip |= w >= b.skip[n].low && w < b.skip[n].high;
+                    if (!skip) {
+                        Tally& t = s_left[seed][w];
+                        if (!t.count++) t = {1, be32(&iw[p]), be32(&is[p]), be32(g_mem + p), frame};
+                        any |= w >= kStaticEnd;
+                    }
+                    memcpy(&is[p], &iw[p], 4);  // counted once a split
+                }
+        for (const Runs* rs : {&whole, &ra, &rb}) revert(is, *rs);
+        // The lists and the nodes. The first part's are the whole pass's own up to the split.
+        guest_worker_copy_out(b.w, at.cur, b.cur - at.cur);
+        guest_worker_copy_out(b.w, b.top, at.top - b.top);
+        if (b.cur != end_cur || b.top != end_top) {
+            s_in[seed][Key{0, end_cur - at.cur, b.cur - at.cur, 0}].count++;
+            lists = true;
+        }
+        const uint8_t* now = g_mem + phys(lo);
+        size_t in = d;
+        for (uint32_t o = at.cur - lo; o + 4 <= end_cur - lo; o += 4) {
+            while (in + 1 < drawn.size() && drawn[in + 1].cur <= lo + o) in++;
+            if (!memcmp(&room[o], now + o, 4)) continue;
+            s_in[seed][Key{s_far[drawn[in].index].object, be32(&room[o]), be32(now + o), o >= 4 ? be32(&room[o - 4]) : 0}].count++;
+            lists = true;
+        }
+        if (memcmp(&room[end_top - lo], now + (end_top - lo), at.top - end_top)) {
+            s_in[seed][Key{1, 0, 0, 0}].count++;
+            lists = true;
+        }
+        // Back to the whole pass's, for the next split.
+        memcpy(g_mem + phys(lo), room.data(), end_cur - lo);
+        memcpy(g_mem + phys(end_top), &room[end_top - lo], hi - end_top);
+        std::vector<uint8_t> both = guest_worker_pipe(a.w);
+        both.insert(both.end(), guest_worker_pipe(b.w).begin(), guest_worker_pipe(b.w).end());
+        if (both != pipe) {
+            s_in[seed][Key{2, (uint32_t)pipe.size(), (uint32_t)both.size(), 0}].count++;
+            lists = true;
+        }
+        // Which words of static data it is that this split needs, if the draw state is not enough:
+        // they are given to the second part, and group after group left out while it stays right.
+        if (seed == kDraw && lists && needs_shown < 3) {
+            needs_shown++;
+            Runs give;
+            for (const Run& r : ra)
+                for (uint32_t w = r.at & ~3u; w < r.at + r.bytes.size() && w < kStaticEnd; w += 4) {
+                    if (!give.empty() && give.back().at == w) continue;
+                    give.push_back({w, std::vector<uint8_t>(4)});
+                    guest_worker_read(a.w, w, give.back().bytes.data(), 4);
+                }
+            const auto right = [&](const Runs& with) {
+                b.seed = with;
+                run(b);
+                b.seed.clear();
+                if (b.why || b.cur != end_cur || b.top != end_top) return false;
+                std::vector<uint8_t> list(end_cur - at.cur);
+                guest_worker_read(b.w, at.cur, list.data(), (uint32_t)list.size());
+                return !memcmp(list.data(), &room[at.cur - lo], list.size());
+            };
+            std::string needs = right(give) ? "" : " (not enough)";
+            for (size_t group = needs.empty() ? give.size() / 2 : 0; group; group /= 2)
+                for (size_t from = 0; from < give.size();) {
+                    Runs less(give.begin(), give.begin() + from);
+                    less.insert(less.end(), give.begin() + std::min(from + group, give.size()), give.end());
+                    if (right(less)) give = std::move(less);
+                    else from += group;
+                }
+            for (size_t i = 0; i < give.size() && i < 12; i++) {
+                char one[32];
+                snprintf(one, sizeof one, " %08X=%08X", give[i].at, be32(give[i].bytes.data()));
+                needs += one;
+            }
+            fprintf(stderr, "[pass check] frame %u, split at %d: needs %zu words of static data:%s\n", frame, (int)d, give.size(), needs.c_str());
+        }
+        s_differ[seed] += any;
+        s_differ_lists[seed] += lists;
+    }
+    fprintf(stderr, "[pass check] frame %u: %d objects; %llu splits so far, GXData %08X\n", frame, (int)drawn.size(),
+            (unsigned long long)s_splits, mem_r32(0x8038AA48u));
+    std::string text;  // stderr is slow a line at a time
+    char line[200];
+    for (int seed = 0; seed < kSeeds; seed++) {
+        snprintf(line, sizeof line, "[pass check] %u %s: splits so far that differ in the heap %llu, in the lists %llu\n", frame,
+                 kSeedName[seed], (unsigned long long)s_differ[seed], (unsigned long long)s_differ_lists[seed]);
+        text += line;
+        int n = 0;
+        for (const auto& [at, t] : s_left[seed]) {
+            if (n++ >= 400) break;
+            snprintf(line, sizeof line, "[pass check left] %u %d %08X x%llu whole %08X split %08X before %08X\n", frame, seed, at,
+                     (unsigned long long)t.count, t.whole, t.split, t.before);
+            text += line;
+        }
+        n = 0;
+        for (const auto& [k, t] : s_in[seed]) {
+            if (n++ >= 200) break;
+            snprintf(line, sizeof line, "[pass check list] %u %d %08X x%llu whole %08X split %08X after %08X\n", frame, seed, k[0],
+                     (unsigned long long)t.count, k[1], k[2], k[3]);
+            text += line;
+        }
+        s_left[seed].clear();
+        s_in[seed].clear();
+    }
+    fwrite(text.data(), 1, text.size(), stderr);
+}
+}  // namespace check
 
 // The pass (from sfassault_draw_list_done, with its objects s_far[first, s_far_count), the queues
 // before it and the ranges of the game's bookkeeping), split over the threads. False if it was
@@ -1045,6 +1450,8 @@ bool pass(CPU* c, int first, int half, const Queues& before, const RedoTo& bookk
         }
         total += ns[i];
     }
+    State start;
+    take_state(start);
     // The parts, in order, each about a k-th of the cost; then their parts of the room. Each but
     // the last gets what its objects took last time and a margin; the last gets the rest.
     const uint32_t lo = s_arena_cur[half], hi = s_arena_top[half];
@@ -1076,25 +1483,29 @@ bool pass(CPU* c, int first, int half, const Queues& before, const RedoTo& bookk
         }
         j.cpu = *c;
         j.before = before;
-        memcpy(j.skip, bookkeeping_ranges.skip, sizeof j.skip);
-        j.nskip = bookkeeping_ranges.nskip;
+        set_skip(j, bookkeeping_ranges, g == k - 1);
+        // The draw state it starts with: as the object before it is expected to leave it.
+        j.seeded = g > 0;
+        j.start = start;
+        if (g > 0) predict(s_far[j.from - 1].object, j.start);
     }
     if (s_jobs[k - 1]->room.hi <= s_jobs[k - 1]->room.lo + kKeepFreeBytes) return false;
-    // Run them: the guest thread the first part, the threads the others.
-    guest_workers_prepare();
+    // Run them.
     clock_uncounted_begin();  // time stands still for every part, as for the pass alone
-    {
-        std::lock_guard<std::mutex> lk(s_pool->m);
-        for (int g = 0; g < (int)s_pool->jobs.size(); g++) s_pool->jobs[g] = g < k ? s_jobs[g] : nullptr;
-        s_pool->busy = (int)s_pool->jobs.size() - 1;
-        s_pool->generation++;
+    if (check::every() > 0 && want > 1 && s_trace_frame % check::every() == 0 && ready(2)) {
+        std::vector<Job> set;
+        for (Job* job : s_jobs) set.push_back(*job);
+        Job& j = *s_jobs[0];
+        j.from = first;
+        j.to = s_far_count;
+        j.room.lo = lo;
+        j.room.hi = hi;
+        set_skip(j, bookkeeping_ranges, true);
+        check::pass(s_trace_frame);
+        for (size_t g = 0; g < set.size(); g++) *s_jobs[g] = set[g];
     }
-    s_pool->go.notify_all();
-    run(*s_jobs[0]);
-    {
-        std::unique_lock<std::mutex> lk(s_pool->m);
-        s_pool->done.wait(lk, [] { return s_pool->busy == 0; });
-    }
+    guest_workers_prepare();
+    run_jobs(k);
     // Usable only if the pass alone would have made the same: no part failed, its guard would
     // have let every check through, and it would not have undone itself for want of room.
     const char* why = nullptr;
@@ -1115,6 +1526,18 @@ bool pass(CPU* c, int first, int half, const Queues& before, const RedoTo& bookk
         s_last_why = why;
         return false;
     }
+    for (int g = 1; g < k; g++) {
+        if (s_jobs[g - 1]->left.empty()) continue;
+        const State &is = s_jobs[g]->start, &was = s_jobs[g - 1]->left.back();
+        s_starts++;
+        bool wrong = false;
+        for (uint32_t i = 0; i < kStateWords; i++)
+            if (is.w[i] != was.w[i]) {
+                wrong = true;
+                if (second_pass::logging()) s_wrong_words[state_address(i)]++;
+            }
+        s_starts_wrong += wrong;
+    }
     // Their results, in order.
     for (int g = 0; g < k; g++) {
         const Job& j = *s_jobs[g];
@@ -1128,10 +1551,7 @@ bool pass(CPU* c, int first, int half, const Queues& before, const RedoTo& bookk
             for (int e = 0; e < s_jobs[g]->extra_count[l] && s_extra_count[l] < 4096; e++)
                 s_extra[l][s_extra_count[l]++] = s_jobs[g]->extra[l][e];
     std::vector<uint8_t>& redo = s_redo[half];
-    for (int g = 0; g < k; g++) {
-        const std::vector<uint8_t>& r = s_jobs[g]->redo;
-        if (redo.size() + r.size() <= kRedoMax) redo.insert(redo.end(), r.begin(), r.end());
-    }
+    merge(k, &redo);
     // What the parts sent down the pipe, as the pass alone sends it: under a journal, for what
     // the GPU or the FIFO writes to the game's memory meanwhile.
     {
@@ -1155,7 +1575,9 @@ bool pass(CPU* c, int first, int half, const Queues& before, const RedoTo& bookk
     // Each object's cost, for adaptive draw distance and the next split.
     s_pass2 = true;
     for (int g = 0; g < k; g++)
-        for (const Drawn& d : s_jobs[g]->drawn) {
+        for (size_t n = 0; n < s_jobs[g]->drawn.size(); n++) {
+            const Drawn& d = s_jobs[g]->drawn[n];
+            note_left(s_far[d.index].object, s_jobs[g]->left[n], start);
             s_marks = s_far[d.index].features;
             draw_distance::drawn_in_pass(s_far[d.index].object, d.bytes, d.ns);
             note(s_far[d.index].object, d.bytes, d.ns);

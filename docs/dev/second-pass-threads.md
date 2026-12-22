@@ -214,11 +214,29 @@ This repository (`src/second_pass.cpp`, `workers`), with `SFASSAULT_PASS_WORKERS
   (`SP_LOCAL`). The other game hooks refuse to run on a worker
   (`SECOND_PASS_REFUSE_ON_WORKER`). In the default build, nothing changes.
 
-What can still differ from the pass alone: a part's first callback finds the GX library's
-record of the state it set, and other memory the callbacks leave, as the game's own pass left
-it, not as the part before left it. A byte that two parts wrote, the second the same as the
-game's, is redone with the first's. And a later pass in the same frame gets only the last
-part's room.
+Two things a split changes, found with the split check (below), and what is done about them:
+
+- **Draw state.** Some objects do not set all the state they draw with. They use what the
+  object before them left: whether there is fog (`802FA094`), and fields of registers, such as
+  the texture order, that the GX library's record keeps. A part's first objects found this state as the
+  game's own pass left it. Now each part but the first starts with a predicted state: the
+  game's record of its draw settings (`802952B8`, 0x1D8 bytes), the GX library's (`802F9AE0`,
+  0x5B0 bytes) and the 16 bytes after it, as the object before the part left them the last
+  time a pass drew it. After the join, the prediction is compared with what the part before
+  left. A difference is counted and logged, and the pass is kept.
+- **Lost writes.** A part knows its writes only by what differs from main RAM. A later part
+  that puts a word back to its old value shows no write there, and the earlier part's value
+  stayed, or a word got bytes from two parts. Now, where a later part changed any of a run of
+  bytes that an earlier part wrote, the whole run comes from the later part. The draw state
+  comes from the last part alone. A run that a later part puts back completely is still missed.
+
+A later pass in the same frame gets only the last part's room.
+
+**The split check:** `SFASSAULT_PASS_CHECK=<n>` (with `SFASSAULT_PASS_WORKERS=2` or more) runs
+every nth frame's pass whole, then in two parts at every place it can be split, each part at
+the addresses that the whole pass used. All they write must then be the same. It prints what
+is not, and names the words of static data that a split needs and the draw state above lacks.
+Nothing of it is drawn.
 
 ### Checks
 

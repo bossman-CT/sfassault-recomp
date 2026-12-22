@@ -209,7 +209,11 @@ slow: see `docs/dev/draw-distance.md`, "Mission 3".
   each pass over n threads: the guest thread and n - 1 more, each on its own copy of RAM
   (`docs/dev/second-pass-threads.md`). A pass whose parts can't be used runs again on the guest
   thread alone. With `SFASSAULT_SECOND_PASS_LOG=1`, a `[pass workers]` line every 600 frames
-  counts both, with the last reason.
+  counts both, with the last reason, and a second line counts the parts that started with a draw
+  state other than the part before left.
+- `SFASSAULT_PASS_CHECK=<n>` (with `SFASSAULT_PASS_WORKERS=2` or more), every n frames, tries
+  every place where the pass can be split and prints what the split changes. Slow; nothing of
+  it is drawn (`docs/dev/second-pass-threads.md`).
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. Each callback also gets its host time and display-list bytes:
