@@ -341,6 +341,10 @@ Versus on Corneria (recording `20261220-003536`, guest frames 20,400-22,300, on 
 There the game alone needs 5.6 ms of the 8.3 ms, and 7 ms or more beside other programs. So large
 models still go when its work grows.
 
+Mission 9, the low flight (recording `20261218-210948`, guest frames 383,500-397,600, one run each):
+117.0 frames/s against 116.9 before, p99 9.4 against 9.7 ms, 96% of the area drawn, and no large
+model goes.
+
 ### Measured
 
 Mission 2 on foot (the `katina-slow` recording, issue #142), 16:9, 120, paced, replayed by time
