@@ -290,3 +290,9 @@
 # at the start of the part and after a lost life.
 8180BB64 ~D783 { void sfa_story_wing(CPU*); sfa_story_wing(c); }
 8180BEA8 ~0D8A { void sfa_story_wing(CPU*); sfa_story_wing(c); }
+
+# The effect number the game never set (issues #89 and #259, src/effect_index.cpp). fn_800D335C
+# reads an effect's number from a table; two callers in the final mission give it an index they did
+# not set, and the load lies past the end of the console's RAM, where the port keeps the second
+# pass's room. Past RAM it gives 0, as on the console.
+800D3400 ~0DBC { extern int sfassault_past_ram(uint32_t); uint32_t ea = c->r[3] + c->r[0]; c->r[24] = sfassault_past_ram(ea) ? 0u : LD16(ea); }
