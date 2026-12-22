@@ -67,11 +67,10 @@ draws themselves.
    after, and the lists as sorted). The links become segments, as above, and the journal
    puts the rest back.
 5. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
-   Nodes in the pass's room run in an uncounted region, with the pass's undone writes (lists
-   and vertex data kept with the model, but not the game's bookkeeping of the buffer) swapped in
-   and then out again, and their GX commands diverted (patches at 80175238, 8017524C, 80175250,
-   80175260). When the game starts a half afresh (`fn_801752CC`, 80175304), its segments, kept
-   writes and room are dropped.
+   Nodes in the pass's room run in an uncounted region, with the pass's undone writes that they
+   read swapped in and then out again ("The walk's swaps", below), and their GX commands diverted
+   (patches at 80175238, 8017524C, 80175250, 80175260). When the game starts a half afresh
+   (`fn_801752CC`, 80175304), its segments, kept writes and room are dropped.
 
 Why the place matters (issue #175). In mission 4 (Fichina) one flush links the far scenery
 and, after it, hundreds of haze billboards near the camera: grey-blue, nearly transparent, and
@@ -115,6 +114,49 @@ frames and undid 2 passes. A held-back frame skips every object after the point 
 ran short, and which objects those are changes from frame to frame, so whole far buildings and
 smoke columns dropped out and came back. With 2.75 MB the same replay holds back 1,350 frames
 and undoes none; the pass uses up to 2.1 MB in the heaviest frames of mission 8.
+
+## The walk's swaps
+
+The pass also writes outside its room: display lists kept with a model, vertices, matrices, the GX
+library's record of its state, its stack. The journal puts all of that back, and keeps what the
+pass wrote for the walk. A node only calls a display list (`fn_8015BBF0`, GXCallDisplayList). That
+reads the GX library's record, writes 9 bytes to the pipe, and the runtime copies the list when it
+gets them. So each stretch of the pass's nodes swaps in the record, and each node the part of its
+list that lies outside the room. If the record says that state is still to be written, all of the
+pass's writes are swapped in, as the library's code then reads more. The writes are laid out as
+64-byte lines with a mask, so a swap is a masked copy of a few lines (issue #195).
+
+Before, each stretch swapped in all of them, run by run. In the Corneria city at 8x the walk
+switches between the game's nodes and the pass's 80 to 100 times a frame, and the writes are up to
+110 KB in short runs: up to 4.5 ms a frame. The log (`SFASSAULT_SECOND_PASS_LOG=1`) counts the
+stretches that swapped in everything: 0 so far.
+
+The second flush looks each packet of the sorted lists up in an index of the pass's entries, no
+longer in a search through all of them (about 2,300 a frame in the city).
+
+## The token at the end of the frame
+
+The game sends one draw-sync token a frame, at the end of the walk, and its callback
+(`fn_80175920`) reads it. The runtime made the guest wait there until its front end had decoded the
+whole frame. The callback only reads the clock for the GPU's time and starts the depth reads of the
+lens flares, which wait on their own. The game reuses nothing because of the token: it waits for a
+draw-done (`fn_80157F44`, from `fn_801759C0`) before the next frame's walk. So `src/draw_sync.cpp`
+turns that wait off (`gx::set_draw_sync_wait`, gcn-recomp `docs/graphics.md`). The value read is the
+same at the same instruction, so replays stay exact. The second pass writes the game's memory, so
+it waits for the token's place itself before its journal starts (`gx::wait_draw_sync`).
+`GCN_GX_TOKEN_WAIT=1` brings the wait back.
+
+The renderer now reads a frame's lists, matrices and vertices while the game runs its next
+frame. So nothing may write over the pass's room in that time. The versus bots' rays did: they
+kept their data in the host block too, and `mem_host_block` gives the same block to every
+caller. The first two matrices of the room were then the rays' data, in every second frame.
+With the wait nobody saw it, as the frame was read by then. Other code that needs host memory
+now takes `second_pass::host_page()`, which lies after the room.
+
+The check for this is a test build in which the front end works only while the guest waits for
+it, so it reads each frame as late as it can. Its frames must be the same as with the wait.
+That build is not in the repository: normal runs, where the front end is nearly always in time,
+do not show such a fault.
 
 ## Hidden views
 
@@ -163,7 +205,8 @@ Windows profiler (`GCN_PROFILE`, gcn-recomp `docs/diagnostics.md`) on an unpaced
 - Each journal costs about 0.2 ms to make RAM read-only and writable again, and the pass
   opens two a frame (the pass and the second flush).
 - The game's PE token interrupt reads the token once a frame. At that moment the front end
-  is about 450 KB behind and the guest waits about 0.6 ms for it.
+  is about 450 KB behind, and the guest waited about 0.6 ms for it (no longer: "The token at the
+  end of the frame", above).
 - Draw distance Original takes about 30% off the host time of a heavy stretch.
 
 A 4-player versus round on Corneria with three bots and only player 1's view shown (issue

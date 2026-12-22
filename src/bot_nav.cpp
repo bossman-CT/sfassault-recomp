@@ -13,7 +13,7 @@
 // guest thread. The calls run on a copy of the CPU, in an uncounted region (no virtual time
 // passes) and under a write journal that puts back every byte of RAM they wrote, so the game
 // sees nothing of them. The ray's origin, direction and result live in a block of host memory
-// past the end of RAM (mem_host_block), which the journal does not cover.
+// past the end of RAM (second_pass::host_page), which the journal does not cover.
 //
 // fn_80061F84: r3 the origin (3 floats), r4 the direction (3 floats, unit), r5 a result block or
 // 0, r6 an object to leave out or 0, r7 a mask of what to hit (the gun uses 0x10), f1 a radius
@@ -32,6 +32,7 @@
 #include "gx/render.h"
 #include "mmu.h"
 #include "runtime.h"
+#include "second_pass.h"
 
 #include <algorithm>
 #include <atomic>
@@ -161,7 +162,7 @@ public:
         if (left_ <= 0) return -1.0f;
         left_--, used_++;
         if (!open_) {
-            if (!block_) block_ = mem_host_block(128);
+            if (!block_) block_ = second_pass::host_page();
             if (!block_) return -1.0f;
             clock_uncounted_begin();
             mem_journal_begin(nullptr, 0);

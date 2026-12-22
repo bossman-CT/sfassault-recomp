@@ -50,6 +50,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/exit_to_desktop.cpp
           ${CMAKE_SOURCE_DIR}/src/sound_groups.cpp
           ${CMAKE_SOURCE_DIR}/src/draw_distance.cpp ${CMAKE_SOURCE_DIR}/src/second_pass.cpp ${CMAKE_SOURCE_DIR}/src/wide_cull.cpp
+          ${CMAKE_SOURCE_DIR}/src/draw_sync.cpp
           ${CMAKE_SOURCE_DIR}/src/bug_report.cpp
           ${CMAKE_SOURCE_DIR}/src/app_icon.cpp
           ${CMAKE_SOURCE_DIR}/src/update_check.cpp
@@ -58,6 +59,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/cpu_screens.cpp
           ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats/player.cpp
           ${CMAKE_SOURCE_DIR}/src/save_summary.cpp
+          ${CMAKE_SOURCE_DIR}/src/speedrun.cpp
   # Guest registers in C locals: less CPU time in the game's own code (issue #221).
   GUEST_REGISTERS_LOCAL
   # The game's native rate; to be confirmed per mode (issue #7).
