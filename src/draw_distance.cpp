@@ -35,6 +35,7 @@
 #include "frame_rate.h"
 #include "latency.h"
 #include "menu.h"
+#include "mmu.h"
 #include "second_pass.h"
 #include "settings.h"
 #include "wide_cull.h"
@@ -183,7 +184,9 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // player looks for, are never held back for the room. In the mission 3 space battle Star Wolf's
 // fighters fight 200 to 400 units out, at 2 to 4 times the game's range. An object is an actor by
 // its draw callback (is_actor). Their distance shrinks only when frames are late with no scenery
-// left to hold back, and only while their own drawing costs enough (kActorCheapMs).
+// left to hold back, and only while their own drawing costs enough (kActorCheapMs). The hatchers of
+// mission 9, its targets, are actors too: six creatures under the map, only 0.1 to 0.2 of half the view
+// across from the Arwing (issue #195).
 //
 // Lateness. The guest thread is not all that can be slow: the front end, the renderer and the GPU
 // draw the extra models too, on their own time, and other programs take CPU time. The measure for
@@ -260,6 +263,7 @@ constexpr double kCutShare = 0.3;    // of the room: what comes into view at onc
 constexpr double kNewMs = 0.05;      // ms: an object of a callback not seen yet
 constexpr double kWorthMs = 0.010;   // ms: what most models cost, or less
 constexpr double kOwnWorth = 8.0;    // times: an object that is not the scenery's
+constexpr double kOwnMs = 0.1;       // ms: and that costs no more than this; less for one that does
 constexpr double kWorthMost = 2.0;   // of half the view across: larger is not worth more
 constexpr double kLimitCut = 0.7;
 constexpr double kLimitHold = 5.0;   // s
@@ -399,11 +403,12 @@ double cost_of(const Obj& o) {
 // ones that cost as much, so the cost counts for half of that.
 //
 // The scenery's objects all have one callback (kScenery). The others are what the mission is about:
-// enemies, their hatchers and other targets, items. They are small on the screen, and all of those in
-// view cost 0.2 ms a frame at most in missions 7 and 9. So they go last (issue #195).
+// enemies, other targets, items. They are small on the screen, and nearly all cost 0.1 ms or less. So
+// they go last (issue #195). But one in mission 9 costs 2 ms for a tenth of the view: with the same
+// help it took the time of the shells around the hatchers. So the help shrinks with the cost.
 constexpr uint32_t kScenery = 0x80072658u;
 double worth_of(const Obj& o) {
-    const double own = o.callback == kScenery ? 1.0 : kOwnWorth;
+    const double own = o.callback == kScenery ? 1.0 : std::max(1.0, kOwnWorth * std::min(1.0, kOwnMs / std::max(cost_of(o), 0.001)));
     return own * std::min((double)o.size, kWorthMost) * std::sqrt(std::sqrt(kWorthMs / std::max(cost_of(o), kWorthMs)));
 }
 bool cheap(const Obj& o) { return o.size >= kLarge && cost_of(o) <= kCheapMs; }
@@ -459,14 +464,38 @@ bool want(Obj* o, double size) {
 }
 
 // The actors (above): objects whose draw callback is one of these. The fighters' callback
-// (fn_80055918) draws the wingmen's and Star Wolf's fighters.
+// (fn_80055918) draws the wingmen's and Star Wolf's fighters. The hatchers' is in a module, so it has an
+// address only while that module is linked, and it can be another one each time.
 // SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated> replaces the list, for testing.
 std::vector<uint32_t> s_actor_callbacks = {0x80055918u};
+struct ModuleActor {
+    uint32_t module, section, offset;
+    uint32_t callback;  // where it is now, 0 while the module is not linked
+} s_module_actors[] = {
+    {11, 1, 0xC6AC, 0},  // m8.rel, missions 8 and 9: the hatchers
+};
+bool s_module_actors_on = true;
+// Each guest frame, from the SDK's list of linked modules (0x800030C8: id at +0, next at +4, section
+// table at +0x10).
+void find_module_actors() {
+    for (ModuleActor& a : s_module_actors) a.callback = 0;
+    if (!s_module_actors_on) return;
+    uint32_t m = 0, id = 0, sections = 0, base = 0;
+    if (!vm_peek32(0x800030C8u, &m)) return;
+    for (int n = 0; m && n < 64; n++) {
+        if (!vm_peek32(m, &id)) return;
+        for (ModuleActor& a : s_module_actors)
+            if (a.module == id && vm_peek32(m + 0x10, &sections) && vm_peek32(sections + a.section * 8, &base) && base)
+                a.callback = (base & ~1u) + a.offset;
+        if (!vm_peek32(m + 4, &m)) return;
+    }
+}
 struct ActorsFromEnv {
     ActorsFromEnv() {
         const char* e = getenv("SFASSAULT_ADAPTIVE_ACTORS");
         if (!e) return;
         s_actor_callbacks.clear();
+        s_module_actors_on = false;
         for (char* end; *e; e = *end ? end + 1 : end) {
             const unsigned long v = strtoul(e, &end, 16);
             if (end == e) break;
@@ -477,6 +506,8 @@ struct ActorsFromEnv {
 bool is_actor(uint32_t object) {
     if (!object) return false;
     const uint32_t callback = mem_r32(object + 44);  // as fn_8003CA20 reads it
+    for (const ModuleActor& a : s_module_actors)
+        if (a.callback && callback == a.callback) return true;
     return std::find(s_actor_callbacks.begin(), s_actor_callbacks.end(), callback) != s_actor_callbacks.end();
 }
 
@@ -809,6 +840,7 @@ void log_models(FILE* f) {
 }
 
 void adapt(uint32_t guest_frame) {
+    find_module_actors();
     static double busy_at;
     const double busy_now = thread_cpu_ms();
     const double busy_ms = busy_at > 0.0 && busy_now > busy_at ? busy_now - busy_at : 0.0;  // the frame just done

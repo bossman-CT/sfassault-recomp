@@ -153,9 +153,10 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
 - **The worth.** The size, at most 2, times the fourth root of 0.01 ms over the cost, if the model
   costs more than 0.01 ms. So the large models are drawn first, and of two as large the cheaper one.
 - **What the mission is about goes last.** All objects of the scenery have one callback
-  (`fn_80072658`). The others are enemies, hatchers and other targets, and items. They are small on
-  the screen but matter to the player, and all of those in view cost less than 0.2 ms a frame in
-  missions 7 and 9. Their worth counts 8 times.
+  (`fn_80072658`). The others are enemies, other targets, and items. They are small on the screen but
+  matter to the player, and nearly all of them cost 0.1 ms or less. Their worth counts 8 times. Above
+  0.1 ms that help shrinks with the cost: one object in mission 9 costs 2 ms for a tenth of the view,
+  and with the full help it took the time of the shells around the hatchers.
 - **The bar.** The models in view, the one worth the most first, fit in 90% of the room down to some
   worth. That is the bar. A model that comes into view above it is drawn from its first frame; one
   below it is held back from its first frame. So a camera turn changes nothing on the screen but what
@@ -197,6 +198,10 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
   Wolf's fighters, are never held back for the room. Their distance shrinks only while frames are
   late, the scenery's extra drawing costs less than 10% of the frame, and theirs costs at least 0.5
   ms or 96 KB of display lists.
+- **Hatchers** (issue #195). The targets of mission 9 have the same protection. Their draw callback is
+  in `m8.rel` (module 11, section 1, offset `0xC6AC`). The game can link a module at another address
+  each time, and another module can have other code at the same one. So the address is taken from the
+  game's list of linked modules each guest frame, and there is none while `m8.rel` is not linked.
 - **Not measured.** Unpaced runs (`--fast`) have no budget and draw to the slider's value. A gap of
   more than 100 ms between presented frames (a load, a pause, the menu) starts the frame time
   afresh, and one of more than 1 s forgets the models.
@@ -322,6 +327,9 @@ than 24 of 255:
 
 At every mark the large buildings and the smoke columns are there. What still differs is the far
 edge of the sea, trees and small signs.
+
+The same stretch with the final rule on main f13dd58 (which has a faster palette lookup), on a quiet
+PC: 116.5 frames/s, p99 10.6 ms, 97% of the area drawn and 2 large models gone a minute.
 
 A run that draws everything (`--fast`) still finds the pass's display-list room short in 298 of the
 30,500 frames, around marks 3 and 4 (446 before the room grew). With Adaptive no frame does.
