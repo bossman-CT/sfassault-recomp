@@ -62,3 +62,30 @@ The #89 recording, replayed hidden with `--fast` at the player's settings (16:9,
   the same read: lr 818E79C0, physical 0x01D56860. On the fixed build each replays to its end
   at scale 1 and at scale 5, with frame dumping (`--dump-every=60`) on one of the two, and
   their state hashes match at every checkpoint. Neither scale nor dumping changes the state.
+
+## The same read, with something there (#259)
+
+At draw distance 8x, a replay of recording `20261218-210948` (missions 7 to 10 in one session)
+stopped in the final mission, at guest frame 431,252, with
+`FATAL: MMU: access to 1E005000 with no page table`. v0.3.0 stopped there too, with the same
+registers.
+
+- It is the same load, 0x800D3400, from a second function with the same mistake: `fn_818ECBBC`
+  in module m9 sets the index only while the byte at +622 in its object is 0 or 1. Otherwise it is
+  the address of an object, here 0x80D47640, and the load is at physical 0x01D62C60, 5.4 MB past
+  the end of RAM.
+- The fix above gives zeros there only for a page the runtime has not mapped. Since #127 the second
+  pass keeps its room at 0x01900000 (docs/dev/second-pass.md), so the load read the room. It held
+  0xF010. The game took that as the effect's number, read a record far outside the effect table, and
+  followed the pointer in it.
+- The final mission itself fills less than 0.5 MB of a region, and the load lies 1.1 MB into the
+  second one. So the value was probably left by an earlier, heavier mission of the same session.
+  That also explains why a change in the room's size hides the crash: with the larger regions of
+  #258 the same replay reads other bytes, and goes on.
+
+The fix (`src/effect_index.cpp`, a patch at 0x800D3400): past the end of RAM this load gives 0, as on
+the console, whatever the port keeps there. With it the replay logs that one read (0xF010 in memory,
+0 used) and plays on. Its state hashes (`GCN_STATE_HASH=600`) are the same as those of the replays
+without it, at every checkpoint they share.
+
+Any other wild read of the game into the room would have the same problem. None is known.

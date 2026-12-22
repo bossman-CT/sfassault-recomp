@@ -134,6 +134,10 @@ One callback now has 1 MB past the guard to run into, 1.25 MB before. The larges
 that, but it is the scenery's (`fn_80072658`), which asks for the room at each model and so stops at the
 guard. The next largest callback in those frames takes 64 KB (`fn_800D6B24`).
 
+The game must not read the room either. On the console there is nothing at those addresses, and a
+read gives 0. The game does read there by mistake, at one load in the final mission: that load gives
+0 past RAM (`src/effect_index.cpp`, issue #259, docs/dev/final-mission-crash.md).
+
 ## The walk's swaps
 
 The pass also writes outside its room: display lists kept with a model, vertices, matrices, the GX
