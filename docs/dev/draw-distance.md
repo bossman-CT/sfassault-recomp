@@ -353,6 +353,11 @@ Mission 9, the low flight (recording `20261218-210948`, guest frames 383,500-397
 117.0 frames/s against 116.9 before, p99 9.4 against 9.7 ms, 96% of the area drawn, and no large
 model goes.
 
+Mission 9, the hatchers (recording `20261222-034215`, paced, guest frames 676,000-700,600): none is
+held back. In the player's run three of the six were, for 442 frames. In the pictures at mark 21
+(690,438-690,671) the creatures, their glow and their shells are there, as with everything drawn. The
+lit patches of the honeycomb floor are not: that is the object that costs 2 ms (`fn_800979D8`).
+
 ### Measured
 
 Mission 2 on foot (the `katina-slow` recording, issue #142), 16:9, 120, paced, replayed by time
