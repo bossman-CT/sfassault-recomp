@@ -13,7 +13,8 @@ never be committed or attached to anything.
 A replay uses the mods of its log, and the route has none, so most runs name theirs on the command
 line, which wins. The case `music` replays the start of fortuna, which plays music. The case
 `textures` makes its pictures from a texture dump of the route, and needs Pillow. The case `packs`
-changes entries of packed files, and replays fortuna into the first mission. The case `live` is a run
+changes entries of packed files, and the case `text` changes texts; both replay fortuna into the first mission.
+The case `live` is a run
 as a player makes it: no replay, mods from settings.txt.
 """
 import argparse, glob, os, pathlib, re, shutil, struct, subprocess, sys
@@ -270,15 +271,85 @@ def test_packs(args, disc):
     check("packs", "refused entries, and one that is too large: the game is as without mods", same(base, r) and not r.log)
 
 
+def test_text(args, disc):
+    import text_files as texts
+    if not args.music_route.exists():
+        sys.exit(f"the case text needs a route into the first mission: there is no {args.music_route}")
+    w = OUT / "text"
+    w.mkdir(parents=True)
+    shutil.copytree(args.music_route, w / "route2")
+    tables = texts.tables(disc)
+
+    def go(name, on=None, end=5400, route=None):
+        return Run(w, name, args, set_on=on, route=route or w / "route2", end=end)
+
+    def text_mod(folder, files):
+        d = make_mod(w, folder, {}) / "text"
+        for name, s in files.items():
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            (d / name).write_text(s, encoding="utf-8", newline="\n")
+
+    def every(change):
+        """A text for each key of the disc, made from the game's own."""
+        out = {}
+        for t in tables:
+            for key, codes in t.rows:
+                s = texts.to_text(change(texts.split_speaker(codes)[1]))
+                if key and codes and "{letter" not in s:
+                    out[f"{t.file} : {key}"] = s
+        return "\n".join(f"[{k}]\n{s}" for k, s in out.items()), len(out)
+
+    def made_up(codes):
+        # The same number of letters, so that it fits, and each one with an accent or another sign.
+        new = "ÀÉÎÕÜßçñøÿŠžŒæ¿¡€".encode("cp1252")
+        return [0xC0000000 | new[(i * 7 + v) % len(new)] << 8 if v >> 16 == 0xC000 and v >> 8 & 255 > 32 else v
+                for i, v in enumerate(codes)]
+
+    base = go("none")
+    check("text", f"a run without mods, {len(base.frames)} frames", base.finished and not base.lines)
+    own, n = every(lambda codes: codes)
+    text_mod("Own", {"all.txt": own})
+    r = go("own", "Own")
+    files = len({t.file for t in tables})
+    check("text", f"{n} texts, the same as the game's own: {files} files of the disc change, and nothing is refused",
+          r.says(f"files of the disc replaced: {files} ") and not r.says("not used") and not r.says("note:"))
+    check("text", "and the frames are the disc's", r.finished and r.frames == base.frames)
+
+    new, n = every(made_up)
+    text_mod("New", {"a/all.txt": new})
+    r = go("new", "New")
+    d = changed_frames(base, r)
+    check("text", f"{n} made-up texts: {d} of {len(base.frames)} frames differ", r.finished and d > 5 and not r.says("not used"))
+    check("text", "the input log names the mod", r.log[1:] == ["# mod New"])
+    route = w / "route with mods"
+    shutil.copytree(args.music_route, route)
+    text = (route / "inputs.txt").read_text(encoding="utf-8").split("\n")
+    (route / "inputs.txt").write_text("\n".join(text[:3] + r.log + text[3:]), encoding="utf-8", newline="\n")
+    again = go("replay", route=route)
+    check("text", "a replay uses the mods of its log", same(r, again) and again.digest() == r.digest())
+
+    key = next(k for k, codes in tables[-1].rows if k and codes)
+    text_mod("One", {"one.txt": f"[{key}]\nOne"})
+    text_mod("Two", {"two.txt": f"[{key}]\nTwo"})
+    a, b = go("one two", "One | Two", end=60), go("two", "Two", end=60)
+    check("text", "two mods with one text: the later one wins", a.says("Two wins") and a.log == b.log and a.digest())
+    text_mod("Bad", {"bad.txt": f"[no_such_key]\nx\n[{key}]\n\u0119", "picture.png": "x", "long.txt": f"[{tables[0].file} : {tables[0].rows[0][0]}]\n" + "x" * 3999})
+    r = go("bad", "Bad")
+    for part in ("bad.txt: line 1: the game has no text with the key", "does not have the character U+0119", "it is not a .txt file",
+                 "too large together"):
+        check("text", part, r.says(part))
+    check("text", "refused texts: the game is as without mods", same(base, r) and not r.log)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cases", nargs="*", help="off, live, replace, music, order, refused, textures, packs (default: all)")
+    ap.add_argument("cases", nargs="*", help="off, live, replace, music, order, refused, textures, packs, text (default: all)")
     ap.add_argument("--exe", type=pathlib.Path, default=ROOT / "build" / "sfassault.exe")
     ap.add_argument("--iso", type=pathlib.Path)
     ap.add_argument("--route", type=pathlib.Path, default=ROOT / "saves" / "routes" / "title-short")
     ap.add_argument("--music-route", type=pathlib.Path, default=ROOT / "saves" / "routes" / "fortuna")
     args = ap.parse_args()
-    every = ["off", "live", "replace", "music", "order", "refused", "textures", "packs"]
+    every = ["off", "live", "replace", "music", "order", "refused", "textures", "packs", "text"]
     cases = args.cases or every
     if set(cases) - set(every):
         sys.exit(f"the cases are: {', '.join(every)}")
@@ -471,6 +542,8 @@ def main():
 
     if "packs" in cases:
         test_packs(args, disc)
+    if "text" in cases:
+        test_text(args, disc)
 
     print("all passed" if not bad else f"{bad} FAILED")
     return bad != 0

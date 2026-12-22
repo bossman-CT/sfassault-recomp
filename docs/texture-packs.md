@@ -70,4 +70,7 @@ pack needs. Change the pictures and put them in a folder in `textures`.
 
 **Do not share a dump.** The pictures in it are the game's artwork.
 
+**A mod that is made from the game's files or its text is for your own use only. You must not share it.**
+The same is true for a texture pack with pictures that you made from a dump ([Share a mod](mods.md#share-a-mod)).
+
 How it works: [gcn-recomp's graphics.md](../gcn-recomp/docs/graphics.md), "Texture packs".

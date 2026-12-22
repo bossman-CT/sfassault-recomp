@@ -13,7 +13,7 @@ mechanism, the checks and the log's format. The packed files of this game are in
 | 1. Whole files of the disc | done |
 | 2. The `textures` folder of a mod, through the loader of the texture packs (#14) | done |
 | 3. Single files inside `.pac` and `.fpc` | done ([below](#how-the-loader-changes-a-pack)) |
-| 4. Text | to do. The study of it is in [text.md](text.md) |
+| 4. Text, in a `text` folder | done for the text tables ([text.md](text.md)). Not for the text in `main.dol` |
 
 Code is not planned. The game's 23 `.rel` files and `main.dol` are recompiled at build time, so a
 changed copy could not run.
@@ -51,6 +51,9 @@ one apart and builds it again. Every one comes out with the same bytes.
 | `0x10` | 16 zero bytes |
 | `0x20` | the data, then zeros up to a multiple of 32 |
 
+In some briefings, an entry is not there. Its header has `0xFFFFFFFF` as the distance, the size and the
+number, and the next block follows the 32 bytes of the header. The numbers go on as if the entry was there.
+
 The last block has no data. The chain has no table: a block is found from the one before it. The
 158 files have 10,051 blocks together, at most 881 in one file, and 114 of them are empty.
 
@@ -63,7 +66,7 @@ The last block has no data. The chain has no table: a block is found from the on
 | next multiple of 32 | the entries: a chain of `NPAC` blocks, as in a `.pac` |
 
 - The offsets go up, and no space is between the entries.
-- An entry can be a chain too.
+- An entry can be a chain too, or it can be made like an `.fpc`. The 36 cutscenes of the missions are.
 - The most entries in one file are 64. This is also the length of the lists in the game's loader.
 
 ### An `.fpc` has copies
@@ -203,7 +206,8 @@ files. The disc's entries that do not change stay on the disc.
 | a file that a match reads by itself | refused if it alone is too large for its area. If it is larger than on the disc, a warning: the loader does not know which files a match has together |
 | music and films | no rule: the game reads them in parts |
 
-4. If the sum for an `.fpc` is too large, that file keeps the disc's data, all of it. Each mod that changed
+4. After the files of a mod come its texts ([text.md](text.md#how-the-loader-changes-the-text)).
+5. If the sum for an `.fpc` is too large, that file keeps the disc's data, all of it. Each mod that changed
    it gets the reason.
 
 - The limit for motions is `0x7D000`, the smaller one, for all missions.
@@ -223,6 +227,7 @@ each one is a copy of, extracts an entry, and builds a pack with changed entries
 python tools\test_mods.py            # needs a build, your disc image, Pillow, and the routes title-short and fortuna
 python tools\test_mods.py textures   # only the pictures
 python tools\test_mods.py packs      # only entries of packed files
+python tools\test_mods.py text       # only texts
 ```
 
 It makes test mods from your own disc, and test pictures from a texture dump, in `build\mods-test`.

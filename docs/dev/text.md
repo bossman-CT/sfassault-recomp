@@ -1,7 +1,7 @@
 # The game's text
 
-Issue #224, step 4. This page is the study for text in a mod. Nothing is built yet. The proposal is a
-comment on the issue. The facts come from the USA disc (GF7E01, revision 0), from the code that reads and
+Issue #224, step 4. A mod can change the text in the tables below, but not yet the text in `main.dol`. The
+player's guide is [mods.md](../mods.md). The facts come from the USA disc (GF7E01, revision 0), from the code that reads and
 draws the text, and from one test in the game. This page has no text of the game, only keys, sizes and
 addresses.
 
@@ -20,8 +20,10 @@ addresses.
 
 - The 76 tables on the disc have 3,401 lines. 2,603 of the English texts are different: about 115,000 characters.
 - `fpc/select.bin` has three older tables, only in Japanese. The game does not load that file.
-- The 23 modules (`.rel`) have no text. They ask for a line by its key.
-- **Words in pictures** are not in the tables, for example the logo and the button prompts. The
+- The menus' module `m2.rel` has a few words in its own data, for example the title of the choice of difficulty. The names
+  for a new player and for a guest are in `main.dol` (`0x80222B78`, `0x80222D2C`). No other text was found in the 23
+  modules (`.rel`). They ask for a line by its key.
+- **Words in pictures** are not in the tables, for example the logo, the button prompts and the pause menu. The
   names over the talk box and the `MISSION START` sign also do not look like the text font. A mod
   can already replace pictures (step 2).
 
@@ -116,7 +118,7 @@ The longest rows of the disc, in the units of the font's widths. A new row that 
 
 | Text | Characters | Rounded | Droid Sans |
 |---|---|---|---|
-| Talk box | 24 | 307 | 232 |
+| Talk box | 24 | 306 | 214 |
 | Cutscenes | 43 | 526 | 376 |
 | Briefings | 41 | 492 | 346 |
 | Films | 52 | 632 | 447 |
@@ -131,19 +133,45 @@ The longest rows of the disc, in the units of the font's widths. A new row that 
   one in the tightest table, and 63% on average, at the same size of the table.
 - The same size means the same load time. So such a mod does not move a replay in time.
 
-### What the mod loader reaches today
+## How the loader changes the text
 
-Step 3 of the loader can already replace a text table as an entry of a pack, if it is not larger. But:
+[src/mod_text.cpp](../../src/mod_text.cpp) reads a mod's text files and makes the tables.
+[src/mod_packs.cpp](../../src/mod_packs.cpp) finds the 76 tables in the disc's `.fpc` files. It does this only
+if a mod with a `text` folder is on.
 
-- It reaches only 24 of the 76 tables. It does not open the packs of the cutscenes (36 tables): they are a
-  count and a list of offsets inside an entry. It does not open entry 2 of eight briefings (16 tables): their
-  last block has `0xFFFFFFFF` as its sizes, not 0.
-- The file of such a mod has the game's own texts in it, so nobody can share it.
-- `main.dol` is not a pack.
+1. For each mod in the order, its own files come first, then its texts. A later mod wins for each key.
+2. The loader takes the table as the mods before have left it. It replaces the texts and keeps the keys, the
+   order, and the code of the speaker in front of a text.
+3. Both languages of a line get the English text. A line that the mod does not change keeps its own English text.
+4. The table gets zeros at its end, up to the size on the disc. So no size, no load time and no other entry changes.
+5. If a table is too large, none of the mod's texts for it is used. The page and the log say how much too large.
 
-## The test in the game
+- The loader refuses an unknown key, a character outside Windows-1252, and an icon that the disc's texts do not use.
+  The rest of the file is used.
+- Too many rows, or a row that is longer than the longest of the disc in that kind of place, gives a note. The text is
+  used. The widths for this come from Droid Sans. The other fonts are wider by about the same factor.
+- The digest covers the tables as the game gets them. So a replay and netplay treat texts as other files.
+- `[fpc/select.fpc : key]` is for one file. Four keys have different texts in different files.
 
-A test mod gave the English and the Japanese offsets of 10 tables the same made-up text of 4 rows. The rows
+A text mod is for the player's own use, and must not be shared ([the rule](../mods.md#share-a-mod)). The project
+has none, hosts none and links to none.
+
+`tools\text_files.py` writes the list of texts from your disc, and checks a mod by the same rules.
+`tools\check_no_game_data.py` refuses that list, a text table, and each file with more than 30 keys of texts.
+
+### Tests
+
+- `sfassault_packs_test` has tables that it makes up: keys, scopes, damaged tables and files, and mods over each other.
+- `python tools\test_mods.py text` makes its mods from your disc. One has the game's own texts for every key: all
+  frames must be the disc's. One has made-up texts for every key.
+
+With made-up texts for every key, the route `mission1-boss` ran to frame 42700, through all of the first mission. The menus,
+the briefing, the talk box, the cutscenes of the mission and the subtitle of a film showed them, and the replay
+stayed in step. The results, the other missions and another font than Rounded are not tested in the game.
+
+## The first test in the game
+
+This was before the loader had the `text` folder. A test mod gave the English and the Japanese offsets of 10 tables the same made-up text of 4 rows. The rows
 had accents, `¿`, `¡`, `€` and one very long row. The route `fortuna` ran to frame 5400, hidden, with the Rounded font:
 
 - The briefing and the talk box showed the new text, with all accents.
@@ -151,5 +179,3 @@ had accents, `¿`, `¡`, `€` and one very long row. The route `fortuna` ran to
 - The faces and names in the talk box stayed right.
 - The loading screen kept its text, because it comes from `main.dol`.
 
-Not tested: menus and cutscenes with a changed text, and another font than Rounded. The films had the new
-text too, but none of the frames looked at has a subtitle.
