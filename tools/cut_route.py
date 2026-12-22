@@ -40,7 +40,12 @@ def cut(src_dir, dst_dir, frame):
         elif after is None:
             after = w
     if after is None:
-        raise SystemExit(f'the recording ends before frame {frame}')
+        # No pad change after the frame: the recording's own end will do, if it is that far.
+        w = lines[-1].split()
+        if w[:2] != ['#', 'end'] or int(w[3]) != frame:
+            last = f': its end is at frame {w[3]}' if w[:2] == ['#', 'end'] else ''
+            raise SystemExit(f'no pad change after frame {frame} in the recording{last}')
+        after = [int(w[2]) + 1, frame] + [int(x) + 1 for x in w[4:]]
     # The end is the poll (and the clock tick) before the first pad change after the frame.
     end = f'# end {int(after[0]) - 1} {frame}'
     if ticks:

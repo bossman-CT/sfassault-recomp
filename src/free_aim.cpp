@@ -174,6 +174,7 @@ namespace {
 
 struct Host {
     std::chrono::steady_clock::time_point last{};
+    uint64_t last_tick = 0;  // the same, on the guest's clock
     bool on = false;
     bool mouse = false;  // this filter asked for the mouse
     int wheel = 0;       // updates left to hold A after a wheel notch
@@ -205,7 +206,13 @@ void mouse_buttons(Host& h, const input_ports::Raw& r, PadState& p) {
     }
 }
 
-void filter(int port, PadState& p) {
+}  // namespace
+
+// controls.cpp calls this last in its filter, and not through input_ports::add_filter: filters
+// run in the order of the static initializers, which goes by the toolchain (last linked first
+// with MinGW). This has to come after the others, to take the C-stick that they fill away from
+// the game and to add to what they want.
+void apply(int port, PadState& p, uint8_t cstick_x, uint8_t cstick_y) {
     if (port < 0 || port > 3) return;
     Host& h = g_host[port];
     const bool on = camera_free_now() && p.connected && game_mode::of_player(port) == game_mode::Mode::OnFoot &&
@@ -213,6 +220,9 @@ void filter(int port, PadState& p) {
     const auto now = std::chrono::steady_clock::now();
     const float dt = h.on ? std::clamp(std::chrono::duration<float>(now - h.last).count(), 0.0f, 0.1f) : 0.0f;
     h.last = now;
+    const uint64_t tick = now_ticks();
+    const float guest_dt = h.on ? std::clamp((float)(tick - h.last_tick) / (float)TB_FREQ, 0.0f, 0.1f) : 0.0f;
+    h.last_tick = tick;
     h.on = on;
     // The mouse, on port 1, through input_ports (relative mode while wanted), added to what
     // other filters want there (Aiming = Modern asks again each update).
@@ -254,7 +264,7 @@ void filter(int port, PadState& p) {
     // rebuilt by Aiming = Modern), and the mouse.
     float sx, sy;
     if (r.pad) shape(r.rx, r.ry, sx, sy);
-    else shape(((int)p.cstick_x - 128) / 100.0f, ((int)p.cstick_y - 128) / 100.0f, sx, sy);
+    else shape(((int)cstick_x - 128) / 100.0f, ((int)cstick_y - 128) / 100.0f, sx, sy);
     float dyaw = -sx * 180.0f * s_speed_x.get() * dt;  // left positive
     float dpitch = sy * 120.0f * s_speed_y.get() * dt;
     if (s_invert_x) dyaw = -dyaw;
@@ -264,9 +274,10 @@ void filter(int port, PadState& p) {
         dpitch += -r.my * s_mouse_speed.get() * (s_mouse_invert_y ? -1.0f : 1.0f);
     }
     // The gyro, where it is on for on foot (Aiming = Modern's, else the mode's own, #118): the
-    // camera turns with the controller. Tilting it up looks up.
+    // camera turns with the controller. Tilting it up looks up. By the guest's clock, as in
+    // vehicle_aim.cpp, so a test that runs faster than real time sees the same as a player.
     if (r.gyro) {
-        const float modern = onfoot_modern::gyro_turn(), k = (modern > 0.0f ? modern : vehicle_aim::foot_gyro_turn()) * dt;
+        const float modern = onfoot_modern::gyro_turn(), k = (modern > 0.0f ? modern : vehicle_aim::foot_gyro_turn()) * guest_dt;
         dyaw += -r.gx * k;
         dpitch += r.gy * k;
     }
@@ -295,7 +306,7 @@ void filter(int port, PadState& p) {
     }
 }
 
-const bool g_filter = (input_ports::add_filter(filter), true);
+namespace {
 
 // --- The guest's side ---
 

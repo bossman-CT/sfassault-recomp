@@ -19,11 +19,13 @@ the recording's last turn, is taken off the other runs' movement):
   gyro  the mode's Gyro on, with a made-up turn (SFASSAULT_GYRO_TEST) right and up for half a
         second: the aim follows. Then the two mouse buttons press the game's buttons.
 On foot the gyro runs twice: with Camera = Free it must turn the camera by the angle that Gyro
-speed gives, and with Camera = Original the pilot.
+speed gives, and with Camera = Original the pilot, by at least half of that angle.
 
 The input script gives its counts at each input poll, and the number of polls differs from run
 to run, so the test compares the movement for each count, not the movement. The counts are few
-enough that the ship does not reach the edge of its path on rails.
+enough that the ship does not reach the edge of its path on rails. RATE is the game's own frame
+rate in that scene, if it is not the usual one: 60 for the Arwing and 30 for the Landmaster and on
+foot, but 30 for an Arwing in a versus round for four.
 
 Runs one game at a time, and waits while 4 or more heavy processes (sfassault, ninja) run.
 Results and logs stay in build/test-vehicle-mouse (ignored by git: they come from the game).
@@ -79,13 +81,12 @@ def run(name, route, cut, fps, native, options, counts, gyro=None, extra=None):
                SFASSAULT_FRAMELOG_PEEK='**802A2B60+100:300', **(extra or {}))
     if gyro:
         env['SFASSAULT_GYRO_TEST'] = f'{gyro[0]},{gyro[1]},{cut + int(fps * PUSH_X)},{push}'
-    rate = 60
-    if fps != native:
-        rate = 120  # a replay holds its recording's rate; this one is in force from its end
-        env.update(SFASSAULT_FPS_MULT=str(fps // native), SFASSAULT_FPS_MULT_FROM=str(cut + 1))
+    # A replay holds its recording's frame rate. From its end this one is in force: the 120
+    # setting, held at the multiple of the scene's own rate that gives `fps`.
+    env.update(SFASSAULT_FPS_MULT=str(fps // native), SFASSAULT_FPS_MULT_FROM=str(cut + 1))
     args = [os.path.join(ROOT, 'build', 'sfassault.exe'), '--hidden', '--fast', '--no-input-log', '--scale=1',
             '--replay=' + os.path.relpath(route, ROOT), '--settings=' + os.path.relpath(os.path.join(WORK, 'settings.txt'), ROOT),
-            f'--set=graphics.frame_rate={rate}'] + ([f'--set={o}' for o in options])
+            '--set=graphics.frame_rate=120'] + ([f'--set={o}' for o in options])
     while busy():
         time.sleep(15)
     with open(err, 'w') as e:
@@ -97,16 +98,23 @@ def run(name, route, cut, fps, native, options, counts, gyro=None, extra=None):
             p.kill()  # only the process started here
             code = 'timeout'
     text = open(err, errors='replace').read()
-    if 'GCN_EXIT_AT_FRAME: stopping' not in text or 'parted from its recording' in text:
+    if 'GCN_EXIT_AT_FRAME: stopping' not in text:
         raise SystemExit(f'{name}: the run did not reach its end (exit {code}): see {err}')
-    rows = []
+    shown = re.findall(r'game fps \d+ \(shown (\d+)\)', text)
+    if shown[-1:] != [str(fps)]:
+        raise SystemExit(f'{name}: the game runs at {shown[-1:]}, not {fps}: see {err}')
+    if 'parted from its recording' in text:
+        print(f'note  {name}: the replay parted from its recording (it need not match, only be the same in each run)')
+    rows, start = [], None
     for line in open(log):
         head, mem = line.split('|')[:2]
         f, t = head.split()[:2]
+        if int(f) == cut:
+            start = mem.split()
         if int(f) > cut:
             rows.append((int(t) / TB, [int(x, 16) for x in mem.split()]))
     t0 = rows[0][0]
-    return text, [(t - t0, m) for t, m in rows]
+    return text, [(t - t0, m) for t, m in rows], start
 
 
 def s32(m, off):
@@ -126,13 +134,14 @@ def offset(off):
     return lambda a, b: number(b, off) - number(a, off)
 
 
-# What the vehicle's object holds (docs/dev/onfoot-controls.md): the change along each axis, the
-# unit, the game's own frame rate there, the settings' group, the mode, and the game's buttons
-# (PAD_ bits) that the left and the right mouse button press.
+# What the vehicle's object holds (docs/dev/onfoot-controls.md): the change along each axis and
+# its units (in all-range mode the ship levels its own pitch, so its height tells), the game's own
+# frame rate there, the settings' group, the mode, and the game's buttons (PAD_ bits) that the
+# left and the right mouse button press.
 PARTS = {
-    'rails': (offset(0x2B4), offset(0x2B8), 'units', 60, 'controls.arwing', 'Arwing', 0x100, 0x200),
-    'range': (angle(0x94), angle(0x90), 'deg', 60, 'controls.arwing', 'Arwing', 0x100, 0x200),
-    'tank': (angle(0x94), angle(0x2E4), 'deg', 30, 'controls.landmaster', 'Landmaster', 0x20, 0x100),
+    'rails': (offset(0x2B4), offset(0x2B8), ('units', 'units'), 60, 'controls.arwing', 'Arwing', 0x100, 0x200),
+    'range': (angle(0x94), offset(0x74), ('deg', 'units up'), 60, 'controls.arwing', 'Arwing', 0x100, 0x200),
+    'tank': (angle(0x94), angle(0x2E4), ('deg', 'deg'), 30, 'controls.landmaster', 'Landmaster', 0x20, 0x100),
 }
 
 
@@ -142,17 +151,23 @@ def total(rows, change, a, b):
     return sum(change(x, y) for x, y in zip(sel, sel[1:]))
 
 
+def place(spec, usual):
+    """REC:FRAME or REC:FRAME:RATE (REC may hold a drive's colon)."""
+    rec, frame, rate = re.fullmatch(r'(.+?):(\d+)(?::(\d+))?', spec).groups()
+    return rec, int(frame), int(rate or usual)
+
+
 def signed(v, bits):
     v &= (1 << bits) - 1
     return v - (1 << bits) if v >> (bits - 1) else v
 
 
-def foot(route, cut, check):
+def foot(route, cut, native, check):
     """On foot: the gyro turns the free camera, and the pilot with the game's camera."""
     gyro = (30, 10)  # degrees a second; the view turns twice as far at Gyro speed 1
     for camera in ('free', 'original'):
         # The camera task's yaw and pitch, or the pilot's yaw (docs/dev/free-aim.md).
-        text, _ = run(f'foot-gyro-{camera}', route, cut, 60, 30,
+        text, _, _ = run(f'foot-gyro-{camera}', route, cut, 60, native,
                       ['controls.onfoot.gyro_stick=on', f'controls.onfoot.camera={camera}'], 0, gyro,
                       {'SFASSAULT_FREEAIM_LOG': 'c+54,c+50' if camera == 'free' else 'p+154',
                        'SFASSAULT_FREEAIM_FROM': str(cut + 1)})
@@ -163,14 +178,18 @@ def foot(route, cut, check):
         rows = [v for f, v in rows if cut + 60 * PUSH_X <= f <= cut + 60 * PUSH_Y]
         turned = [sum(signed(b[i] - a[i], 16) for a, b in zip(rows, rows[1:])) * 360 / 65536 for i in range(len(rows[0]))]
         want = [-2 * gyro[0] * PUSH] + [2 * gyro[1] * PUSH] * (camera == 'free')
+        # The game smooths the C-stick and drops small pushes, so its own aiming gives less.
+        least = 1 - TOLERANCE if camera == 'free' else 0.5
         for what, got, w in zip(('left and right', 'up and down'), turned, want):
-            check(abs(got / w - 1) <= TOLERANCE, f'foot gyro {camera}: {what} {got:.1f} deg, {w:.0f} expected')
+            check(least <= got / w <= 1 + TOLERANCE, f'foot gyro {camera}: {what} {got:.1f} deg of {w:.0f}')
+        wants = re.findall(r'player 1 wants:([^(]*) \(', text)[-1:]
+        check(wants == [' mouse gyro' if camera == 'free' else ' gyro'], f'foot gyro {camera}: aiming wants{wants[0] if wants else " nothing"}')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for part in (*PARTS, 'foot'):
-        ap.add_argument('--' + part, metavar='REC:FRAME')
+        ap.add_argument('--' + part, metavar='REC:FRAME[:RATE]')
     ap.add_argument('--only', default='60,120,off,gyro', help='which runs, of 60,120,off,gyro')
     a = ap.parse_args()
     only = a.only.split(',')
@@ -186,22 +205,23 @@ def main():
     def moved(rows, base, change, a, b):
         return total(rows, change, a, b) - (total(base, change, a, b) if base else 0)
 
-    for part, (dx, dy, unit, native, group, mode, left, right) in PARTS.items():
+    for part, (dx, dy, unit, usual, group, mode, left, right) in PARTS.items():
         spec = getattr(a, part)
         if not spec:
             continue
         ran += 1
-        rec, frame = spec.rsplit(':', 1)
-        cut = int(frame)
+        rec, cut, native = place(spec, usual)
         route = os.path.join(WORK, 'route-' + part)
         shutil.rmtree(route, ignore_errors=True)
         cut_route.cut(rec, route, cut)
-        per, base = {}, None
+        per, base, first = {}, None, None
         for kind in sorted(only, key=lambda k: k != 'off'):
             fps = 120 if kind == '120' else 60
             options = {'off': [], 'gyro': [f'{group}.mouse=on', f'{group}.gyro_stick=on']}.get(kind, [f'{group}.mouse=on'])
-            text, rows = run(f'{part}-{kind}', route, cut, fps, native, options, COUNTS // fps, (30, 30) if kind == 'gyro' else None)
+            text, rows, start = run(f'{part}-{kind}', route, cut, fps, native, options, COUNTS // fps, (30, 30) if kind == 'gyro' else None)
             check(re.findall(r'player 1: ([^,]*),', text)[-1:] == [mode], f'{part} {kind}: player 1 is in the {mode}')
+            first = first or start
+            check(start and start == first, f'{part} {kind}: starts from the same state as the first run')
             polls = [(float(x), float(y), int(u), int(v)) for x, y, u, v in
                      re.findall(r'\[aim\].*mouse (\S+) (\S+), stick ([+-]\d+) ([+-]\d+)', text)]
             if kind == 'off':
@@ -210,7 +230,7 @@ def main():
                 continue
             if kind == 'gyro':
                 x, y = moved(rows, base, dx, PUSH_X, PUSH_Y), moved(rows, base, dy, PUSH_X, PUSH_Y)
-                check(abs(x) > 1 and abs(y) > 1, f'{part} gyro: right and up moved it {x:.1f} and {y:.1f} {unit}')
+                check(abs(x) > 1 and abs(y) > 1, f'{part} gyro: right and up moved it {x:.1f} {unit[0]} and {y:.1f} {unit[1]}')
                 check(all(p[2] >= 0 and p[3] >= 0 for p in polls) and any(p[2] for p in polls) and any(p[3] for p in polls),
                       f'{part} gyro: the stick goes right and up')
                 held = [int(b, 16) for b in re.findall(r'\[aim\].*buttons (\w+)', text)]
@@ -223,18 +243,18 @@ def main():
             check(any(p[0] and p[2] > 0 for p in polls), f'{part} {kind}: counts reach the stick in the poll that brings them')
             x, y = moved(rows, base, dx, PUSH_X, PUSH_Y), moved(rows, base, dy, PUSH_Y, END)
             per[kind] = (x / max(nx, 1), y / max(ny, 1))
-            check(abs(x) > 2 and abs(y) > 2, f'{part} {kind}: right moved it {x:.1f} {unit}, back {y:.1f} {unit} '
+            check(abs(x) > 2 and abs(y) > 2, f'{part} {kind}: right moved it {x:.1f} {unit[0]}, back {y:.1f} {unit[1]} '
                                              f'({per[kind][0]:.4f} and {per[kind][1]:.4f} a count)')
         if '60' in per and '120' in per:
             for axis, u, v in zip(('left and right', 'up and down'), per['60'], per['120']):
                 check(u and abs(v / u - 1) <= TOLERANCE, f'{part}: {axis}, 120 gives {v / u if u else 0:.2f} times what 60 gives')
     if a.foot and 'gyro' in only:
         ran += 1
-        rec, frame = a.foot.rsplit(':', 1)
+        rec, cut, native = place(a.foot, 30)
         route = os.path.join(WORK, 'route-foot')
         shutil.rmtree(route, ignore_errors=True)
-        cut_route.cut(rec, route, int(frame))
-        foot(route, int(frame), check)
+        cut_route.cut(rec, route, cut)
+        foot(route, cut, native, check)
     if not ran:
         ap.error('give --rails, --range, --tank or --foot')
     print(f'{failed} failed' if failed else 'all passed')

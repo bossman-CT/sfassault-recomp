@@ -489,11 +489,33 @@ degrees a second.
 `python tools/test_vehicle_mouse.py` cuts a recording at a frame, plays on with scripted mouse
 movement (right, then back) and reads the vehicle's object. It checks that the mouse moves the
 aim, that 120 gives the same movement for each count as 60, and that nothing happens with the
-option off. Where the object (pilot +0x100) holds the aim: the pitch and the heading at +0x90 and
+option off. It also turns a made-up gyro in each mode and presses the mouse buttons. Where the object (pilot +0x100) holds the aim: the pitch and the heading at +0x90 and
 +0x94 (65536 is a full turn), the Landmaster's turret pitch at +0x2E4, and, on rails, the ship's
-offset from its path at +0x2B4 and +0x2B8.
+offset from its path at +0x2B4 and +0x2B8. In all-range mode the ship levels its own pitch after a
+push, so there the test reads its height at +0x74.
 
-@@TABLE@@
+Movement for each count of the mouse, at Mouse speed 1 (2026-12-21):
+
+| Part | 60 fps | 120 fps | 120 against 60 |
+|---|---|---|---|
+| Mission 1, Arwing on rails, sideways | 0.205 units | 0.201 units | 0.98 |
+| Mission 1, Arwing on rails, up and down | 0.132 units | 0.129 units | 0.98 |
+| Versus on Great Fox, Arwing in all-range, turn | 0.087 degrees | 0.095 degrees | 1.09 |
+| Versus on Great Fox, Arwing in all-range, climb | 0.028 units | 0.030 units | 1.10 |
+| Landmaster, hull | 0.086 degrees | 0.090 degrees | 1.05 |
+| Landmaster, turret pitch | 0.064 degrees | 0.066 degrees | 1.03 |
+
+- In the Landmaster, an earlier run at 30, 60 and 120 gave 0.097, 0.105 and 0.103 degrees a count
+  for the hull, and 0.068, 0.069 and 0.067 for the turret. The number of counts changes the result
+  a little, because the game smooths the stick.
+- The gyro at 30 degrees a second for half a second moves each vehicle as far as 117 to 141 counts
+  do. 125 is the exact equal.
+- On foot, the same gyro turn of 15 degrees must turn the view by 30 degrees at Gyro speed 1. The
+  free camera turns 32.5. The pilot with the game's own camera turns 22, because the game smooths
+  the C-stick and drops small pushes. Aiming = Modern's Gyro aiming allows for that.
+- Both mouse buttons press the game's buttons in each vehicle.
+- With the options off, the mouse gives nothing, and `tools\regress.ps1` shows SAME for
+  title-short, fortuna and katina.
 
 Not tested: a real mouse or gyro in play, and four real controllers in versus (still open in #118).
 

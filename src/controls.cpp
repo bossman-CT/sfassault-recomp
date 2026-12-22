@@ -21,8 +21,9 @@
 // (vehicle_aim.cpp), add to the stick that aims before the flip too, so each switch below flips
 // the stick, the gyro and the mouse together for its mode.
 //
-// SFASSAULT_MODELOG=1 prints each player's mode and controller setting as they change, with the
-// submitted frame.
+// SFASSAULT_MODELOG=1 prints each player's mode and controller setting, and whether its aiming
+// wants the mouse and the gyro, as they change, with the submitted frame.
+#include "free_aim.h"
 #include "game_mode.h"
 #include "gx/render.h"
 #include "input_ports.h"
@@ -100,8 +101,7 @@ struct GyroTest {
 };
 const GyroTest g_gyro_test;
 
-void filter(int port, PadState& p) {
-    if (port < 0 || port > 3) return;
+void aim(int port, PadState& p) {
     if (g_gyro_test.frames && port == 0 && (input_ports::wanted(0) & input_ports::WantGyro) &&
         (unsigned)gx::g_frames_submitted.load() - g_gyro_test.from < g_gyro_test.frames) {
         input_ports::Raw r;
@@ -127,7 +127,7 @@ void filter(int port, PadState& p) {
     unsigned want = onfoot_modern::apply(port, p, m == Mode::OnFoot && c == Controls::DualStick);
     // The mouse in the Arwing and the Landmaster, and each mode's gyro (vehicle_aim.cpp), onto
     // the stick that aims, before the flip, so that the flip turns them too. Then what both
-    // want, asked for once (free_aim.cpp adds its mouse afterwards).
+    // want, asked for once (free_aim::apply adds its mouse afterwards).
     want |= vehicle_aim::apply(port, p, m, c, (want & input_ports::WantGyro) != 0);
     input_ports::want(port, want);
     if (!p.connected) return;
@@ -144,6 +144,19 @@ void filter(int port, PadState& p) {
         break;
     default: break;
     }
+}
+
+void filter(int port, PadState& p) {
+    if (port < 0 || port > 3) return;
+    const uint8_t cx = p.cstick_x, cy = p.cstick_y;
+    aim(port, p);
+    free_aim::apply(port, p, cx, cy);  // last: with Camera = Free it takes the C-stick
+    static unsigned s_wanted[4];
+    const unsigned w = input_ports::wanted(port);
+    if (g_modelog && w != s_wanted[port])
+        fprintf(stderr, "[sfassault] player %d wants:%s%s (frame %u)\n", port + 1, w & input_ports::WantMouse ? " mouse" : "",
+                w & input_ports::WantGyro ? " gyro" : "", (unsigned)gx::g_frames_submitted.load());
+    s_wanted[port] = w;
 }
 
 const bool g_added = (input_ports::add_filter(filter), true);
