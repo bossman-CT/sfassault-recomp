@@ -231,6 +231,35 @@ Mission 3 in the Arwing at 8x (issue #165), paced, with `SFASSAULT_PASS_TIMES=1`
 and 1.6 ms in the pause menu, where 48 objects are marked. That was not what made the flight
 slow: see `docs/dev/draw-distance.md`, "Mission 3".
 
+### The recompiled code itself (issue #221)
+
+A profile (`GCN_PROFILE`) of the Corneria city on foot at 8x (recording `20261218-150808`, from
+guest frame 14,400) shows where the time below the model callback goes:
+
+- The callback `fn_80072658` is 50-59% of the guest thread, both passes together.
+- 88% of that is recompiled code, and it is flat: `fn_8015CE60` has 9%, `fn_801626CC`,
+  `fn_80068C7C` and `fn_8013B2EC` have about 5% each, and more than 50 functions share the rest.
+  A faster version of one function does not help much.
+- By kind of work: 23% moves guest registers to and from the CPU struct, 19% is compares,
+  branches and address checks, 12% is byte swaps, and only 5% is float arithmetic.
+
+So the change is in the recompiler, for all functions (gcn-recomp `docs/diagnostics.md`, "Guest
+registers in locals" and "Guest loads and stores"). `GUEST_REGISTERS_LOCAL` in `CMakeLists.txt`
+turns the largest part on. Paced replay at 4K, 8x, Adaptive off, guest frames 14,500-21,000, in
+a quiet window, three runs of each build in turn (Ryzen 7 9800X3D):
+
+| | Before | After |
+|---|---|---|
+| Presented frames a second | 67.4, 67.5, 67.0 | 79.1, 78.7, 79.0 |
+| Frame time, median | 14.7-14.8 ms | 11.7-11.9 ms |
+| Frame time, p99 | 27.7-28.2 ms | 23.0-23.5 ms |
+| Second pass, a guest frame | 6.15-6.16 ms | 4.45-4.57 ms |
+| Guest thread CPU, a guest frame | 11.8-11.9 ms | 9.3-9.5 ms |
+
+The results are bit-exact: the state hashes (`GCN_STATE_HASH`) of the whole recording are equal.
+A register that a patch or a hook reads or writes is still in the CPU struct at that point, so
+`recomp/patches.txt` and the code in `src/` need no change.
+
 ## Checking it
 
 - `SFASSAULT_SECOND_PASS_LOG=1` prints, every 600 frames, the least free room in the buffer and
