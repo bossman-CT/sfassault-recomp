@@ -170,6 +170,9 @@ else stays centred at its own proportions. In missions:
 
 `GCN_WIDE_ANCHOR` overrides the split, for trying others (1 keeps everything centred).
 
+The HUD scale setting (`docs/dev/hud-scale.md`) uses the same sort of the draws: it scales each HUD
+draw about the edge of the side the rule above puts it on.
+
 ## Culling
 
 The game culls each model's joints to its own 4:3 view (issue #94). `fn_80180D0C` builds the

@@ -43,6 +43,15 @@ uint32_t peek(uint32_t a) {
 
 }  // namespace
 
+bool hud_shown() {
+    if (peek(kPaused) != 0 || peek(kRunning) == 0) return false;
+    for (int p = 0; p < 4; p++) {
+        const uint32_t pilot = peek(kPlayers + kPlayerStride * p);
+        if (is_object(pilot) && peek(pilot + kObjUpdate) == kPilotUpdate) return true;
+    }
+    return false;
+}
+
 Mode of_player(int player) {
     if (player < 0 || player > 3) return Mode::None;
     const uint32_t pilot = peek(kPlayers + kPlayerStride * player);
