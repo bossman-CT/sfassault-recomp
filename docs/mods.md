@@ -1,8 +1,8 @@
 # Mods
 
 A mod replaces files of the game's disc: music, sounds, films, models and other data. It can also
-replace the pictures that the game draws. Your disc image does not change. All mods are **off** until you turn them on, and with no mods the game is
-exactly the original.
+replace the pictures that the game draws. Your disc image does not change. All mods are **off** until
+you turn them on, and with no mods the game is exactly the original.
 
 A [texture pack](texture-packs.md) also changes the pictures, and you can use it together with mods.
 
@@ -90,6 +90,10 @@ files, and a file that is too large can stop the game. Test each larger file.
 
 A replaced file is replaced as a whole. The files with many models or pictures in them (`.pac`,
 `.fpc`, `.nut`) are one file each, so two mods that change the same one do not work together.
+
+**The missions have their own copies.** A file in `fpc` holds copies of the models, textures and other
+data of its mission, and the game reads those copies. If you replace only a `nud_pack`, `tex_pack`,
+`hit_pack` or `mot_pack` file, a mission can stay as it was. Replace the mission's `.fpc` file too.
 
 `textures` has PNG or DDS pictures with the names that a texture pack uses, and it can have folders
 in it. [Texture packs](texture-packs.md) tells you how to get the names and which files work. Use
