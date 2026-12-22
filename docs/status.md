@@ -167,7 +167,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [ ] Mod loader for audio and other asset replacements (#224). Whole files of the disc are done:
       the Mods menu, off by default ([mods.md](mods.md)). Textures in a mod, single files in
       `.pac` and `.fpc`, and text are open
-- [ ] Speedrun tools: in-game timer and mission splits
+- [x] Speedrun tools: in-game timer and mission splits: Interface > Overlays > Speedrun timer,
+      with splits in `saves/splits/` and the timing rule in [overlays.md](dev/overlays.md) (#228)
 - [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera. The overlay is
       done: Interface > Overlays > Performance overlay, with FPS and Full views
       ([overlays.md](dev/overlays.md), #228). The object viewer and the free camera are not.

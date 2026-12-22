@@ -664,7 +664,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Gameplay | Difficulty tweaks (damage taken, and others once the game is understood) | here | M5 |
 | Cosmetics | Arwing, Landmaster and character color editors; reset | here | M5 |
 | Mods | A menu of its own, after Cheats. Each mod in `mods` with a box, Up and Down, and what was refused; a change applies after a restart (`mods.enabled`). Whole disc files: done ([mods.md](mods.md)). Textures in a mod: not yet. Texture packs are in Graphics | up | M5 #224 |
-| Speedrun | In-game timer, mission splits, a "modified run" marker when cheats are on, LiveSplit connection (candidate) | here | M5 |
+| Speedrun | In-game timer and mission splits, with a "modified run" marker when cheats are on. Done as Interface > Overlays > Speedrun timer (docs/dev/overlays.md). LiveSplit connection: candidate | here | M5 #228 |
 
 ### Cheats
 
