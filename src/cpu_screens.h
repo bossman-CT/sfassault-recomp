@@ -14,4 +14,7 @@ float widen();
 // culling) is of no use, and costs as much as for the shown view. Guest thread.
 bool view_hidden();
 
+// Only player 1's view of the split screen is shown now. The render thread, for the picture.
+bool solo();
+
 }  // namespace cpu_screens

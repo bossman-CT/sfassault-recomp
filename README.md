@@ -315,10 +315,18 @@ button. Both work with the game's **Dual Stick** controller setting (Options > U
 your player > Controller Setting). The Arwing, the pause screen and the menus keep their
 buttons, and the keyboard keeps its keys.
 
-The game's prompt over a vehicle always says "Press Z". With Modern, or with the vehicle action
-moved, the port shows the real button at the bottom right while you can get in ("X: get in",
-or "Square: get in" on a PlayStation controller), and for a few seconds after you get into the
-Landmaster ("X: get out"). With Original nothing shows.
+**Button prompts** (**Controls > Button prompts**): the game paints the GameCube's buttons into
+its pictures ("Press Z", "B Back", "A OK"). **Match my controller** draws the button or key that
+you play with in their place: Xbox or PlayStation names on a controller, key names on the
+keyboard, as they are mapped now. The pictures follow the device you used last. **Original**
+keeps the game's pictures. A new player starts with Match my controller; a player who has played
+before keeps Original. The game's Controller Setting screens always show the GameCube controller.
+
+With Original button prompts, the game's prompt over a vehicle always says "Press Z". With a
+Modern layout, or with the vehicle action moved, the port also shows the real button at the
+bottom right while you can get in ("X: get in", or "Square: get in" on a PlayStation
+controller), and for a few seconds after you get into the Landmaster ("X: get out"). With the
+Original layout nothing shows.
 
 **Landmaster aim speed** (**Controls > Landmaster > Aiming**): **Horizontal aim speed** and
 **Vertical aim speed**, from 0.25 to 2 times the game's speed, 1 (the original) by default. The

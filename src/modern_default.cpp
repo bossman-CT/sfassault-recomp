@@ -111,6 +111,7 @@ void first_start() {
     }
     apply(true);
     s_hint.set(kPending);
+    set("controls.button_prompts", 1);  // button_prompts.cpp: the player's own buttons in the game's pictures
     fprintf(stderr, "[sfassault] first start: Modern controls on foot and in the Landmaster\n");
 }
 
