@@ -169,7 +169,7 @@ builds it on your PC from your own disc ([Quick start](#quick-start-windows)). S
   Select Player with R and L, or set a number in Game > Versus
   ([versus-bots.md](docs/dev/versus-bots.md))
 - Texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)) and mods that replace
-  files or pictures of the game ([Mods](docs/mods.md)), all off until you turn them on
+  files, pictures or text of the game ([Mods](docs/mods.md)), all off until you turn them on
 - A save manager with backups, and import and export of Dolphin and console saves
 - Cheats and unlocks, a performance overlay, a speedrun timer and a HUD scale, all off by default
 
@@ -253,7 +253,7 @@ multiplier (`2.25` works too), `--scale=window` draws at the window's resolution
 it, `--aspect=16:9` turns on widescreen, and `--fullscreen` starts in fullscreen. The menu's
 Graphics page has the same settings.
 The game can use texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)),
-and mods that replace files or pictures of the game ([Mods](docs/mods.md)). A tool for people who make
+and mods that replace files, pictures or text of the game ([Mods](docs/mods.md)). A tool for people who make
 mods changes the game's 3D models ([Models](docs/models.md)).
 While playing, **F11** or **Alt+Enter**
 toggles fullscreen and **Esc** quits.
@@ -437,6 +437,8 @@ by Nintendo, Namco or Bandai Namco**.
 - **Don't share your build.** `build/` holds the game's recompiled code, and `saves/` holds
   your memory card and recordings, so neither may be uploaded or passed on. The project
   publishes no builds of the game.
+- **Don't share a mod or a texture pack that is made from the game's files or its text.** It is for your own use
+  only. This project has no mods, hosts none and links to none ([Share a mod](docs/mods.md#share-a-mod)).
 - *Star Fox* and *Star Fox Assault* are trademarks of Nintendo. They're used here only to
   name the game this project ports. All other trademarks belong to their owners.
 

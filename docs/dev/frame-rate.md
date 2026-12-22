@@ -141,10 +141,8 @@ replays of one folder at once race on it. One such 60 fps run reached the title 
     The rate switches where the 60 run links and unlinks those modules (60 at 12 s, 120
     at 41 s, 30 at 46 s, 120 at 95 s).
   - **The flight:** the radio lines on a fixed schedule appear at the same moments at both
-    rates ("All ships! Avoid…" at 110 s, "Uh-oh! I'm in trouble" at 122 s, "Andross's ships
-    are being destroyed…" at 134 s, "Krystal and Fox, hit the right…" at 146 s, "All
-    right! Hit 'em hard…" at 152 s). The camera, the planet and the fleets match. Lines
-    triggered by events in the fight run at most a line apart in between.
+    rates (five lines, at 110, 122, 134, 146 and 152 s). The camera, the planet and the
+    fleets match. Lines triggered by events in the fight run at most a line apart in between.
   - **The hit counter** climbs more slowly at 120: 11 by 152 s against 98. The same inputs
     don't hit the same enemies, so something in the player's aiming or firing may still
     step per frame, or it may just be the drift of an open-loop replay. Not yet told apart.
@@ -174,8 +172,8 @@ same moments were compared, with the frame dumps paired by `SFASSAULT_FRAMELOG`.
 - **With the fix:**
   - "Mission Start" and the "Frontier Base Battle" card appear at the same moments
     (232–234 s, after the Start press that skips the intro).
-  - At 1870 s Peppy's "Fox, first get rid of the aparoids…" is on screen in both runs, with
-    Fox in the same place.
+  - At 1870 s Peppy's first radio line of the mission is on screen in both runs, with Fox in
+    the same place.
   - At the next pause (1890 s) the mission clock reads 22 s in both.
   - The hit counts differ (4 against 2), as an open-loop replay drifts.
   - The user then played 14 minutes more at 60 (2020–2888 s), on foot all along. Replayed
@@ -194,8 +192,8 @@ The `fortuna` comparison above, repeated (`fortuna5`, the v6 route, by virtual t
 
 - **Front end:** the title, menus and briefing show identical frames at the same moments up
   to 92 s.
-- **Flight:** the scripted radio lines appear at the same moments ("All ships! Avoid…" at
-  110 s, "Krystal and Fox, hit the right…" at 146 s).
+- **Flight:** the scripted radio lines appear at the same moments (checked at
+  110 and 146 s).
 - **Hit counter:** it still trails at 120, 11 against 82 by 146 s.
 - **Boot logos:** they now run at 60. On `main` they ran at 120, since they are paced by the
   budget too.

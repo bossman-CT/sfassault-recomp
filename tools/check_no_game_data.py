@@ -8,6 +8,8 @@ Checks every file git tracks (or the paths given on the command line) for:
 - memory-card and save files, which hold game assets such as the save icon;
 - frame dumps, and images, audio and video, which would be game imagery or sound;
 - compiled binaries and archives, since a build of the game contains its code;
+- the game's text: its text tables, the file with it that tools/text_files.py writes, and any
+  file with many keys of the game's texts, which the text of a mod is too;
 - generated (recompiled) code from build/, and pasted disassembly or decompiler output;
 - anything under rom/, saves/ or a build directory;
 - binaries over the size limit.
@@ -93,6 +95,14 @@ DISASM_PATTERNS = (
     re.compile(rb"\b(?:FUN|DAT|LAB|PTR)_8[01][0-9A-Fa-f]{6}\b|\bundefined[1248]\b|\b[iuf]Var\d+\b"),
 )
 DISASM_LIMIT = 20
+# The game's text (docs/dev/text.md): the magic of its tables; the first line of the file that
+# tools/text_files.py writes; and the headings of
+# a mod's text, [key] or [file : key]. An example in a guide has a few. The project has no mods.
+TEXT_TABLE = b"SELT\0\0"
+TEXT_MARK = b"# GAME DATA: the game's own texts"
+TEXT_KEY = re.compile(rb"^\[(?:[^\]\r\n]*:)?[ \t]*\w{1,16}[ \t]*\][ \t]*\r?$", re.M)
+TEXT_LINE_KEY = re.compile(rb"\b\d{4}_\d{7}\b")  # the key of a spoken line, in any form of list
+TEXT_LIMIT = 30
 
 
 def tracked_files():
@@ -132,12 +142,18 @@ def problems(path):
         found.append("holds fonts at the IPL ROM's font offsets: an IPL (BIOS) dump")
     if data[:4] == YAY0 and norm not in ALLOWED_PATHS:
         found.append("is Yay0-compressed data, such as a font from an IPL dump")
+    if TEXT_TABLE in data:
+        found.append("holds one of the game's text tables")
+    if data.removeprefix(b"\xEF\xBB\xBF").startswith(TEXT_MARK):
+        found.append("is the file with the game's own texts")
     if is_binary(data):
         if len(data) > MAX_BINARY_BYTES and norm not in ALLOWED_PATHS:
             found.append(f"binary file of {len(data) // 1024} KiB (limit {MAX_BINARY_BYTES // 1024} KiB)")
     else:
         if sum(data.count(m) for m in GENERATED_MARKERS) > GENERATED_LIMIT:
             found.append("looks like generated (recompiled) code")
+        if max(len(TEXT_KEY.findall(data)), len(set(TEXT_LINE_KEY.findall(data)))) > TEXT_LIMIT:
+            found.append("looks like the game's texts, or a mod's")
         if sum(len(r.findall(data)) for r in DISASM_PATTERNS) > DISASM_LIMIT:
             found.append("looks like disassembly or decompiler output")
     return found

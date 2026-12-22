@@ -13,7 +13,11 @@
 // The game takes the meaning of an entry from its place, and most of its memory areas have a fixed
 // size and no useful check. So an entry can be replaced, not added, and what does not fit is
 // refused here, before the game starts.
+//
+// The files in a mod's `text` folder have new texts by key (mod_text.h). They go into the text
+// tables, which are entries too, after the mod's own files. A table keeps its size.
 #include "mods_pack.h"
+#include "mod_text.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -86,13 +90,15 @@ const char* name_of(Kind k) {
 }
 
 // Some data: a range of a file of the disc or of a mod. When it was opened as a pack, `in` has its
-// entries, each with its own range, and any of them can be another one than the pack has.
+// entries, each with its own range, and any of them can be another one than the pack has. With
+// kBytes, it is a text table made here, and `of` is its place in Packs::made_.
 struct Node {
     Part::From from = Part::kDisc;
     size_t of = 0;
     uint32_t at = 0, size = 0;
     long by = -1;             // the change that put it here
     bool opened = false, fpc = false;
+    bool hole = false;        // a block with no data and 0xFFFFFFFF in its header: an entry that is not there
     uint32_t last = 0;        // the number in the chain's last block
     std::vector<Node> in;
     uint32_t block_at = 0;    // as an entry: where its block, with the header, is in the same file
@@ -118,6 +124,7 @@ private:
 
     bool read(const Node& n, uint32_t at, void* dst, uint32_t len) const {
         if (at > n.size || len > n.size - at) return false;
+        if (n.from == Part::kBytes) return memcpy(dst, made_[n.of].bytes.data() + n.at + at, len), true;
         return n.from == Part::kMod ? w_.read_mod(n.of, n.at + at, dst, len) : w_.read_disc(n.of, n.at + at, dst, len);
     }
     Node of_disc(size_t file) const {
@@ -142,6 +149,7 @@ private:
     }
 
     bool open(Node& n, bool fpc) const;
+    bool open_entry(Node& n) const { return n.opened || open(n, false) || open(n, true); }
     bool open_fpc(Node& n) const;
     bool open_chain(Node& n, uint32_t first) const;
     bool same_data(const Node& a, const Node& b) const;
@@ -149,7 +157,8 @@ private:
     uint32_t texture_count(const Node& n) const;
     uint32_t size_of(const Node& n) const;
     static bool changed(const Node& n);
-    static void changes_in(const Node& n, std::set<size_t>& out);
+    void changes_in(const Node& n, std::set<size_t>& out) const;
+    void texts_in(const Node& n, std::set<size_t>& out) const;
     void emit(const Node& n, std::vector<Part>& out) const;
     static void add(std::vector<Part>& out, Part p);
     static void add_bytes(std::vector<Part>& out, std::vector<uint8_t> b) {
@@ -174,6 +183,27 @@ private:
     std::string areas(Fpc& f, const Node& root, uint32_t models, uint32_t textures, uint32_t count, uint32_t* over);
     void check_areas();
     void warn_larger();
+
+    // A text table of the disc. The place says how much of a text the game shows.
+    struct Shown { const char* where; int rows, width; };  // rows 0: only what the game's own text has
+    struct Table {
+        size_t file;
+        std::vector<uint32_t> at;
+        uint32_t size;
+        std::vector<mod_text::Row> rows;
+        Shown shown;
+    };
+    struct Text {
+        size_t change;
+        mod_text::Text text;
+        bool found = false, told = false;
+    };
+    static Shown shown(const std::string& path, bool in_fpc);
+    const std::vector<Table>& tables();
+    void find_tables(size_t file, Node& n, std::vector<uint32_t>& at, bool in_fpc);
+    void read_texts();
+    void apply_texts(int mod);
+    void put_texts(const Table& t, const std::map<size_t, Text*>& in);
     uint32_t start_size(const char* name, uint32_t* count);
 
     Work& w_;
@@ -189,12 +219,22 @@ private:
         int more;             // copies
     };
     std::vector<No> no_;
+    struct MadeTable {
+        std::vector<uint8_t> bytes;
+        std::set<size_t> from;                // the changes in it
+        std::map<std::string, size_t> texts;  // by key: the change that has it
+    };
+    std::vector<MadeTable> made_;
+    std::map<int, std::vector<Text>> texts_;  // by mod
+    std::vector<Table> tables_;
+    bool tables_read_ = false;
 };
 
 // ---- the formats ----
 
 // A chain of blocks from `first` to the end of `n`: each has a header of 32 bytes with a name, the
-// distance to the next one, the size of its data and its number. The last one is empty.
+// distance to the next one, the size of its data and its number. The last one is empty. Where an
+// entry is not there, a header has 0xFFFFFFFF in all three, and the next block follows it.
 bool Packs::open_chain(Node& n, uint32_t first) const {
     n.in.clear();
     for (uint32_t at = first;;) {
@@ -205,6 +245,18 @@ bool Packs::open_chain(Node& n, uint32_t first) const {
         if (!step) {
             n.last = number;
             return !size && at + kHead == n.size;
+        }
+        if (step == 0xFFFFFFFF && size == step && number == step && n.in.size() < kMaxBlocks) {
+            Node e;
+            e.from = n.from;
+            e.of = n.of;
+            e.at = n.at + at + kHead;
+            e.by = n.by;
+            e.block_at = n.at + at;
+            e.hole = true;
+            n.in.push_back(std::move(e));
+            at += kHead;
+            continue;
         }
         // The first of these keeps the sums below 32 bits.
         if (size > n.size || step != kHead + pad(size) || step > n.size - at || number != n.in.size() || n.in.size() >= kMaxBlocks)
@@ -237,7 +289,7 @@ bool Packs::open_fpc(Node& n) const {
     if (count > kMaxInFpc || !read(n, 0, head, 4 * (count + 2)) || !open_chain(n, first)) return false;
     if (n.in.size() != count || n.last != 0xFFFFFFFF) return false;
     for (uint32_t i = 0; i <= count; i++)
-        if (be32(head + 4 + 4 * i) != (i < count ? n.in[i].block_at - n.at : n.size - kHead)) return false;
+        if ((i < count && n.in[i].hole) || be32(head + 4 + 4 * i) != (i < count ? n.in[i].block_at - n.at : n.size - kHead)) return false;
     return true;
 }
 
@@ -245,9 +297,16 @@ bool Packs::changed(const Node& n) {
     return std::any_of(n.in.begin(), n.in.end(), [&](const Node& e) { return e.by != n.by || changed(e); });
 }
 
-void Packs::changes_in(const Node& n, std::set<size_t>& out) {
-    if (n.by >= 0) out.insert((size_t)n.by);
+void Packs::changes_in(const Node& n, std::set<size_t>& out) const {
+    if (n.from == Part::kBytes) out.insert(made_[n.of].from.begin(), made_[n.of].from.end());
+    else if (n.by >= 0) out.insert((size_t)n.by);
     for (const Node& e : n.in) changes_in(e, out);
+}
+
+// Only those that are in a table made here.
+void Packs::texts_in(const Node& n, std::set<size_t>& out) const {
+    if (n.from == Part::kBytes) out.insert(made_[n.of].from.begin(), made_[n.of].from.end());
+    for (const Node& e : n.in) texts_in(e, out);
 }
 
 uint32_t Packs::size_of(const Node& n) const {
@@ -275,6 +334,7 @@ void Packs::add(std::vector<Part>& out, Part p) {
 }
 
 void Packs::emit(const Node& n, std::vector<Part>& out) const {
+    if (n.from == Part::kBytes) return add_bytes(out, made_[n.of].bytes);
     if (!changed(n)) return add(out, {n.from, n.of, n.at, n.size, {}});
     if (n.fpc) {
         std::vector<uint8_t> t;
@@ -414,10 +474,13 @@ Node& Packs::now(size_t file) { return now_.try_emplace(file, of_disc(file)).fir
 
 // Whether new data is of the kind that the game expects in its place. "" if so.
 std::string Packs::shape(Node& was, Node& is, bool fpc) const {
-    if (open(was, fpc)) {
+    if (fpc ? open(was, true) : open_entry(was)) {
+        fpc = was.fpc;
         if (!open(is, fpc)) return "it is not a pack, or it is damaged";
         if (fpc ? is.in.size() != was.in.size() : is.in.size() < was.in.size())
             return "it has " + std::to_string(is.in.size()) + " entries, and the disc's has " + std::to_string(was.in.size());
+        for (size_t i = 0; i < is.in.size(); i++)
+            if (is.in[i].hole && (i >= was.in.size() || !was.in[i].hole)) return "its entry " + std::to_string(i) + " is not there";
         return "";
     }
     const std::string m = magic(was);
@@ -489,8 +552,7 @@ void Packs::apply(size_t change, const Place& p) {
     Node* is = &root;
     long base = -1;  // the change that has the pack around it: its entry is not one that loses
     for (size_t i = 0; i < p.at.size(); i++) {
-        const bool f = fpc && i == 0;
-        if (!open(*was, f) || !open(*is, f)) {
+        if (!(fpc && i == 0 ? open(*was, true) : open_entry(*was)) || !open(*is, was->fpc)) {
             *top = saved;
             return refuse(i ? "entry " + std::to_string(p.at[i - 1]) + " is not a pack" : "the file is not a pack that can be opened");
         }
@@ -600,7 +662,9 @@ void Packs::check_areas() {
         Fpc* const f = ends(lower(path(it->first)), ".fpc") ? fpc_of(it->first) : nullptr;
         std::set<size_t> in;
         changes_in(it->second, in);
-        const std::string why = f && !in.empty() ? areas(*f, it->second, models, textures, count, nullptr) : "";
+        std::set<size_t> texts;
+        texts_in(it->second, texts);  // they change no size
+        const std::string why = f && in != texts ? areas(*f, it->second, models, textures, count, nullptr) : "";
         if (why.empty()) {
             ++it;
             continue;
@@ -635,6 +699,10 @@ void Packs::warn_larger() {
         }
         Fpc* const f = fpc_of(file);
         if (!f || !root.opened) continue;  // not opened: everything for it was refused
+        std::set<size_t> in, texts;
+        changes_in(root, in);
+        texts_in(root, texts);
+        if (in == texts) continue;  // they change no size
         const std::vector<Kind>& k = kinds(*f);
         for (uint32_t i = 0; i < k.size(); i++) {
             const uint32_t a = f->disc.in[i].size, b = size_of(root.in[i]);
@@ -647,6 +715,180 @@ void Packs::warn_larger() {
         w_.warned.push_back({change, s.text + (s.more ? " (" + std::to_string(s.more) + " more like this)" : "")});
 }
 
+// ---- the text ----
+
+// What the game shows of a text, from its code and from the longest of its own texts there
+// (docs/dev/text.md, "Limits"). The widths are mod_text::Shape's.
+Packs::Shown Packs::shown(const std::string& path, bool in_fpc) {
+    if (starts(path, "fpc/s_")) return in_fpc ? Shown{"a cutscene", 3, 376} : Shown{"the talk box", 3, 214};
+    if (starts(path, "fpc/b")) return {"a briefing", 4, 346};
+    if (starts(path, "movie/")) return {"a film", 2, 447};
+    if (starts(path, "fpc/res")) return {"the results", 0, 399};
+    return {"the menus", 0, 466};
+}
+
+// The text tables in the .fpc files of the disc: entries of entries, some of them in an entry that
+// is made like an .fpc.
+const std::vector<Packs::Table>& Packs::tables() {
+    if (tables_read_) return tables_;
+    tables_read_ = true;
+    read_fpcs();
+    for (Fpc& f : fpcs_)
+        for (uint32_t i = 0; i < f.disc.in.size(); i++) {
+            std::vector<uint32_t> at{i};
+            find_tables(f.file, f.disc.in[i], at, false);
+        }
+    return tables_;
+}
+
+void Packs::find_tables(size_t file, Node& n, std::vector<uint32_t>& at, bool in_fpc) {
+    uint8_t h[4];
+    if (n.size < kHead || at.size() > 4 || !read(n, 0, h, 4)) return;
+    if (!memcmp(h, "SELT", 4)) {
+        Table t{file, at, n.size, {}, shown(lower(path(file)), in_fpc)};
+        std::vector<uint8_t> b(n.size);
+        if (read(n, 0, b.data(), n.size) && mod_text::read(b, t.rows)) tables_.push_back(std::move(t));
+        return;
+    }
+    if ((memcmp(h, "NPAC", 4) && be32(h) > kMaxInFpc) || !open_entry(n)) return;
+    for (uint32_t i = 0; i < n.in.size(); i++) {
+        at.push_back(i);
+        find_tables(file, n.in[i], at, in_fpc || n.fpc);
+        at.pop_back();
+        if (magic(n.in[i]) == "NUDC") return;  // models, up to hundreds of them
+    }
+}
+
+void Packs::read_texts() {
+    for (size_t i = 0; i < w_.changes.size(); i++) {
+        const Change& c = w_.changes[i];
+        if (c.file != kNoFile) continue;
+        if (!ends(lower(c.rel), ".txt")) {
+            w_.refused.push_back({i, "it is not a .txt file"});
+            continue;
+        }
+        std::string s(c.size, '\0');
+        std::vector<mod_text::Text> texts;
+        std::vector<mod_text::Problem> problems;
+        if (c.size > (4u << 20)) problems.push_back({0, "it is larger than 4 MB"});
+        else if (!w_.read_mod(i, 0, s.data(), c.size)) problems.push_back({0, "it cannot be read"});
+        else mod_text::parse(s, texts, problems);
+        for (const mod_text::Problem& p : problems) w_.refused.push_back({i, (p.line ? "line " + std::to_string(p.line) + ": " : "") + p.why});
+        std::vector<Text>& mine = texts_[c.mod];
+        for (mod_text::Text& t : texts) {
+            const auto twin = std::find_if(mine.begin(), mine.end(), [&](const Text& x) { return x.change != i && x.text.key == t.key && x.text.file == t.file; });
+            if (twin != mine.end())
+                w_.refused.push_back({i, "line " + std::to_string(t.line) + ": " + w_.changes[twin->change].rel + " has " + t.key + " too"});
+            else mine.push_back({i, std::move(t)});
+        }
+    }
+}
+
+// The texts of one mod, over what the mods before it and its own files have made of the tables.
+void Packs::apply_texts(int mod) {
+    const auto mine = texts_.find(mod);
+    if (mine == texts_.end()) return;
+    std::map<std::pair<std::string, std::string>, Text*> by_key;
+    for (Text& t : mine->second) by_key[{t.text.file, t.text.key}] = &t;
+    for (const Table& t : tables()) {
+        const std::string file = lower(path(t.file));
+        std::map<size_t, Text*> in;
+        for (size_t i = 0; i < t.rows.size(); i++) {
+            const mod_text::Row& r = t.rows[i];
+            if (r.key.empty() || r.own.empty()) continue;
+            for (const std::string& scope : {std::string(), file}) {  // the second counts more
+                const auto it = by_key.find({scope, r.key});
+                if (it == by_key.end()) continue;
+                it->second->found = true;
+                in[i] = it->second;
+            }
+        }
+        if (!in.empty()) put_texts(t, in);
+    }
+    for (const Text& t : mine->second)
+        if (!t.found)
+            w_.refused.push_back({t.change, "line " + std::to_string(t.text.line) + ": " + (t.text.file.empty() ? "the game" : t.text.file) +
+                                                " has no text with the key " + t.text.key});
+}
+
+void Packs::put_texts(const Table& t, const std::map<size_t, Text*>& in) {
+    Node* n = &now(t.file);
+    const Node saved = *n;
+    std::vector<uint8_t> b;
+    std::vector<mod_text::Row> rows;
+    long base = -1;  // the change that has the table now
+    const auto refuse = [&](const std::string& why) {
+        now(t.file) = saved;
+        std::set<size_t> told;  // once for each file with a text for this table
+        for (const auto& [i, x] : in)
+            if (told.insert(x->change).second) w_.refused.push_back({x->change, "its texts for " + place(t.file, t.at) + ": " + why});
+    };
+    bool ok = open(*n, true);
+    for (size_t i = 0; ok && i < t.at.size(); i++) {
+        ok = t.at[i] < n->in.size();
+        if (!ok) break;
+        n = &n->in[t.at[i]];
+        if (i + 1 < t.at.size()) ok = open_entry(*n);
+    }
+    if (ok) {
+        b.resize(n->size);
+        base = n->by;
+        // An earlier mod's table can have other rows. The keys are what the game looks for.
+        ok = read(*n, 0, b.data(), n->size) && mod_text::read(b, rows) && rows.size() == t.rows.size();
+        for (size_t i = 0; ok && i < rows.size(); i++) ok = rows[i].key == t.rows[i].key;
+    }
+    if (!ok) return refuse("the table that a mod has put there is not like the disc's");
+
+    std::map<size_t, const mod_text::Text*> change;
+    for (const auto& [i, x] : in) change[i] = &x->text;
+    uint32_t needs = 0;
+    MadeTable made;
+    made.bytes = mod_text::build(b, rows, change, t.size, needs);
+    if (made.bytes.empty()) return refuse("they are " + kb(needs - t.size) + " too large together");
+    if (n->from == Part::kBytes) {
+        made.texts = made_[n->of].texts;
+        made.from = made_[n->of].from;
+    } else if (base >= 0) {
+        made.from.insert((size_t)base);
+    }
+    for (const auto& [i, x] : in) {
+        const auto [it, fresh] = made.texts.try_emplace(x->text.key, x->change);
+        if (!fresh && w_.changes[it->second].mod != w_.changes[x->change].mod)
+            w_.lost.push_back({it->second, x->change, "the text " + x->text.key});
+        it->second = x->change;
+    }
+    // A change is in the table as long as one of its texts is.
+    std::set<size_t> texts;
+    for (const auto& [key, c] : made.texts) texts.insert(c);
+    for (auto it = made.from.begin(); it != made.from.end();)
+        it = w_.changes[*it].file == kNoFile && !texts.count(*it) ? made.from.erase(it) : std::next(it);
+    made.from.insert(texts.begin(), texts.end());
+
+    for (const auto& [i, x] : in) {
+        if (x->told) continue;
+        const mod_text::Shape is = mod_text::shape(x->text.codes), was = mod_text::shape(t.rows[i].own);
+        const int rows_shown = std::max(t.shown.rows, was.rows);
+        std::string note;
+        if (is.rows > rows_shown)
+            note = "it has " + std::to_string(is.rows) + " rows, and " + (t.shown.rows ? std::string(t.shown.where) + " shows " : "the game's own text in " + std::string(t.shown.where) + " has ") + std::to_string(rows_shown);
+        else if (is.width > t.shown.width)
+            note = "a row is " + std::to_string((is.width * 100 + t.shown.width - 1) / t.shown.width - 100) + "% longer than the longest of the game in " +
+                   t.shown.where + ", so it can go over the edge";
+        if (note.empty()) continue;
+        x->told = true;
+        w_.noted.push_back({x->change, "line " + std::to_string(x->text.line) + ": " + note});
+    }
+
+    Node table;
+    table.from = Part::kBytes;
+    table.of = made_.size();
+    table.size = t.size;
+    table.by = (long)in.begin()->second->change;
+    table.block_at = n->block_at;
+    made_.push_back(std::move(made));
+    *n = std::move(table);
+}
+
 void Packs::run() {
     struct Step {
         size_t change;
@@ -657,6 +899,7 @@ void Packs::run() {
     std::set<std::pair<int, std::string>> named;
     for (size_t i = 0; i < w_.changes.size(); i++) {
         const Change& c = w_.changes[i];
+        if (c.file == kNoFile) continue;  // read_texts
         std::vector<uint32_t> at;
         if (!c.inside.empty()) {
             const std::string name = lower(path(c.file));
@@ -693,7 +936,13 @@ void Packs::run() {
         if (a.order != b.order) return a.order < b.order;
         return a.order == 0 && a.place.at.size() < b.place.at.size();
     });
-    for (const Step& s : steps) apply(s.change, s.place);
+    read_texts();
+    size_t step = 0;
+    const int mods = w_.changes.empty() ? 0 : w_.changes.back().mod + 1;
+    for (int mod = 0; mod < mods; mod++) {
+        for (; step < steps.size() && w_.changes[steps[step].change].mod == mod; step++) apply(steps[step].change, steps[step].place);
+        apply_texts(mod);
+    }
     for (const No& n : no_) {
         const std::string more = !n.at.empty() && n.more ? " and " + std::to_string(n.more) + " more" : "";
         w_.refused.push_back({n.change, (n.at.empty() ? "" : "in " + n.at + more + ": ") + n.why});
@@ -705,14 +954,17 @@ void Packs::run() {
         std::set<size_t> in;
         changes_in(root, in);
         if (in.empty()) continue;
-        Made m{file, {}};
+        Made m{file, {}, {}};
         emit(root, m.parts);
+        std::set<size_t> texts;
+        texts_in(root, texts);
+        m.also.assign(texts.begin(), texts.end());
         w_.made.push_back(std::move(m));
     }
 }
 
 const bool s_set = [] {
-    set_maker([](Work& w) { Packs(w).run(); });
+    set_maker([](Work& w) { Packs(w).run(); }, "text");
     return true;
 }();
 

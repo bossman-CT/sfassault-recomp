@@ -1,7 +1,9 @@
-// What src/mod_packs.cpp makes of mods that change entries of the packed files, and what it
+// What src/mod_packs.cpp makes of mods that change entries of the packed files or the text, and what it
 // refuses, on a small disc made up here. Nothing in it is from the game's disc.
 //   ninja -C build sfassault_packs_test, then build/sfassault_packs_test
 #include "mods_pack.h"
+#include "../src/mod_text.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -74,7 +76,8 @@ struct Disc {
 
 struct Result {
     std::map<std::string, Bytes> made;
-    std::string refused, warned, lost;  // one line each
+    std::string refused, warned, lost, noted;  // one line each
+    std::vector<size_t> also;           // of all files, by the place in the list of the mods' files
     bool has(const std::string& p) const { return made.count(p) != 0; }
 };
 struct File {
@@ -89,9 +92,10 @@ static Result run(const Disc& disc, const std::vector<File>& files) {
     std::vector<const Bytes*> from;
     for (const File& f : files) {
         std::string inside;
-        const long i = paths.find(f.rel, inside);
+        const bool own = f.rel.rfind("text/", 0) == 0;
+        const long i = own ? 0 : paths.find(f.rel, inside);
         if (i < 0) { printf("no file %s on the disc\n", f.rel.c_str()); g_bad++; continue; }
-        changes.push_back({f.mod, (size_t)i, inside, (uint32_t)f.bytes.size(), f.rel});
+        changes.push_back({f.mod, own ? kNoFile : (size_t)i, inside, (uint32_t)f.bytes.size(), f.rel});
         from.push_back(&f.bytes);
     }
     bool outside = false;
@@ -103,7 +107,7 @@ static Result run(const Disc& disc, const std::vector<File>& files) {
     Work w{disc.files, changes,
            [&](size_t f, uint32_t at, void* dst, uint32_t n) { return read(disc.bytes[f], at, dst, n); },
            [&](size_t c, uint32_t at, void* dst, uint32_t n) { return read(*from[c], at, dst, n); },
-           {}, {}, {}, {}};
+           {}, {}, {}, {}, {}};
     maker()(w);
     CHECK(!outside);
     Result r;
@@ -118,9 +122,11 @@ static Result run(const Disc& disc, const std::vector<File>& files) {
         }
         CHECK(b.size() == size);
         r.made[disc.files[m.file].path] = std::move(b);
+        r.also.insert(r.also.end(), m.also.begin(), m.also.end());
     }
     for (const Work::Note& n : w.refused) r.refused += changes[n.change].rel + ": " + n.text + "\n";
     for (const Work::Note& n : w.warned) r.warned += changes[n.change].rel + ": " + n.text + "\n";
+    for (const Work::Note& n : w.noted) r.noted += changes[n.change].rel + ": " + n.text + "\n";
     for (const Work::Lost& l : w.lost) r.lost += l.place + " " + std::to_string(l.change) + ">" + std::to_string(l.to) + "\n";
     return r;
 }
@@ -341,9 +347,234 @@ static void test_damage() {
     printf("30000 damaged sets of packs, %d still used in part, %d read back\n", used, checked);
 }
 
+// ---- text: all of it is made up ----
+
+using Codes = std::vector<uint32_t>;
+struct Line { const char* key; Codes other, own; };
+constexpr uint32_t kRow = 0xFFFFFFFF;
+static Codes letters(const char* s, Codes c = {}) {
+    for (; *s; s++) c.push_back(*s == '\n' ? kRow : 0xC0000000 | (uint32_t)(uint8_t)*s << 8);
+    return c;
+}
+static Codes said(uint32_t who, const char* s) { return letters(s, {0xA0000000 | who, kRow}); }
+static Bytes table(const std::vector<Line>& lines, bool shared = false, size_t size = 0) {
+    Bytes b;
+    for (const char c : {'S', 'E', 'L', 'T'}) b.push_back((uint8_t)c);
+    put(b, (uint32_t)lines.size());
+    put(b, 2);
+    put(b, 0);
+    Bytes texts;
+    const uint32_t first = 16 + 24 * (uint32_t)lines.size();
+    const auto add = [&](const Codes& c) {
+        if (c.empty()) return 0u;
+        const uint32_t at = first + (uint32_t)texts.size();
+        for (const uint32_t v : c) put(texts, v);
+        put(texts, 0);
+        return at;
+    };
+    for (const Line& l : lines) {
+        const size_t at = b.size();
+        for (const char* s = l.key; *s; s++) b.push_back((uint8_t)*s);
+        b.resize(at + 16);
+        const uint32_t x = shared ? 0 : add(l.other), y = add(l.own);
+        put(b, shared ? y : x);
+        put(b, y);
+    }
+    b.insert(b.end(), texts.begin(), texts.end());
+    if (size) b.resize(size);
+    return b;
+}
+static const Codes kana = Codes(40, 0xC0008140);
+static const std::vector<Line> talk = {{"0000_0000001", kana, said(1, "one\ntwo")}, {"0000_0000002", kana, said(2, "three")}, {"0101_0010001", kana, said(1, "four")}},
+    scene = {{"0101_0020003", kana, said(3, "five")}, {"0000_0000001", kana, said(1, "one\ntwo")}},
+    brief = {{"0201_0010001", kana, letters("six\nseven")}, {"0201_0020001", kana, letters("eight")}},
+    menu = {{"m_a", kana, letters("nine")}, {"m_none", kana, {}}, {"bad key", kana, letters("ten")}, {"m_b", kana, letters("eleven\n12\n13\n14")}, {"0000_0000002", kana, said(2, "other")}};
+
+// A chain with an entry that is not there: a header of 0xFFFFFFFF.
+static Bytes with_hole(const std::vector<Bytes>& in, size_t hole) {
+    Bytes b;
+    for (size_t i = 0; i < in.size(); i++) {
+        if (i != hole) { block(b, &in[i], (uint32_t)i); continue; }
+        for (const char c : {'N', 'P', 'A', 'C'}) b.push_back((uint8_t)c);
+        for (int k = 0; k < 3; k++) put(b, 0xFFFFFFFF);
+        b.resize(b.size() + 16);
+    }
+    block(b, nullptr, 0xFFFFFFFF);
+    return b;
+}
+static Bytes m5(const Bytes& t, const Bytes& s) { return fpc({other, pac({model, hit}), fpc({tex, pac({Bytes(), s}), hit}), pac({Bytes(), t})}); }
+static Bytes b2(const Bytes& t) { return fpc({other, with_hole({pac({Bytes(), t, table({{"title", kana, letters("t")}})}), hit, Bytes(), hit}, 2)}); }
+static Bytes sel(const Bytes& t) { return fpc({tex, pac({pac({hit, t})})}); }
+static Disc make_text_disc() {
+    Disc d;
+    d.add("nud_pack_00.pac", pac({model2}));
+    d.add("tex_pack_00.nut", textures(64, 20, 2));
+    d.add("fpc/s_05_01.fpc", m5(table(talk), table(scene)));
+    d.add("fpc/b0201.fpc", b2(table(brief)));
+    d.add("fpc/select.fpc", sel(table(menu)));
+    return d;
+}
+static Bytes utf8(const std::string& s) { return Bytes(s.begin(), s.end()); }
+static size_t size(const std::vector<Line>& t) { return table(t).size(); }
+
+static void test_text(const Disc& d) {
+    const auto text = [&](const std::string& s) { return run(d, {{0, "text/a.txt", utf8(s)}}); };
+    // One key, in the talk box and in a cutscene. The speaker stays, both languages get the text, and
+    // no size changes.
+    Result r = text("\xEF\xBB\xBF# a comment\r\n[0000_0000001]\r\nNew \xC3\xA9\xE2\x82\xAC\r\n# in between\r\nrow {icon 4}{wide icon 2}\r\n\r\n");
+    std::vector<Line> t = talk, s = scene;
+    Codes now = said(1, "New \xE9\x80\nrow ");
+    now.push_back(0x60180004);
+    now.push_back(0x60300002);
+    t[0].own = s[1].own = now;
+    CHECK(r.made.size() == 1 && r.refused.empty() && r.noted.empty() && r.warned.empty() && r.also == std::vector<size_t>{0});
+    CHECK(r.made["fpc/s_05_01.fpc"] == m5(table(t, true, size(talk)), table(s, true, size(scene))));
+    CHECK(r.made["fpc/s_05_01.fpc"].size() == d["fpc/s_05_01.fpc"].size());
+    // The game's own text again: only the other language differs.
+    r = text("[0000_0000001]\none\ntwo\n");
+    CHECK(r.made["fpc/s_05_01.fpc"] == m5(table(talk, true, size(talk)), table(scene, true, size(scene))));
+    // Behind an entry that is not there, and in the menus.
+    std::vector<Line> b = brief, m = menu;
+    b[0].own = letters("N\n\n  2 #[\\{");
+    m[0].own = letters("M");
+    m[4].own = said(2, "only here");
+    r = text("[0201_0010001]\n\nN\n\n  2 #[\\\\\\{\n[m_a]\nM\n[ FPC/Select.fpc : 0000_0000002 ]\nonly here\n[m_b]\n\n[m_none]\n");
+    CHECK(r.made.size() == 2 && r.refused.empty());
+    CHECK(r.made["fpc/b0201.fpc"] == b2(table(b, true, size(brief))) && r.made["fpc/select.fpc"] == sel(table(m, true, size(menu))));
+    // One file's text counts more than the one for all files, in any order.
+    t = talk;
+    t[1].own = said(2, "all");
+    for (const char* both : {"[0000_0000002]\nall\n[fpc/select.fpc:0000_0000002]\nonly here", "[fpc/select.fpc:0000_0000002]\nonly here\n[0000_0000002]\nall"}) {
+        r = text(both);
+        m = menu;
+        m[4].own = said(2, "only here");
+        CHECK(r.made["fpc/select.fpc"] == sel(table(m, true, size(menu))) && r.made["fpc/s_05_01.fpc"] == m5(table(t, true, size(talk)), table(scene)));
+    }
+    // A row that starts with a sign, and empty rows at the end.
+    r = text("[m_a]\n\\[x]\n\\# y\n\\\n");
+    m = menu;
+    m[0].own = letters("[x]\n# y\n");
+    CHECK(r.made["fpc/select.fpc"] == sel(table(m, true, size(menu))));
+}
+
+static void test_text_refused(const Disc& d) {
+    const auto no = [&](const std::string& s, const char* why) {
+        const Result r = run(d, {{0, "text/a.txt", utf8(s)}});
+        return says(r.refused, why) && r.made.empty();
+    };
+    CHECK(no("[m_x]\na", "line 1: the game has no text with the key m_x"));
+    CHECK(no("[m_none]\na", "no text with the key m_none"));
+    CHECK(no("[fpc/b0201.fpc : m_a]\na", "fpc/b0201.fpc has no text with the key m_a"));
+    CHECK(no("[m_a]\nok\n\xC4\x99", "line 3: the game's font does not have the character U+0119"));
+    CHECK(no("[m_a]\na\tb", "line 2: it has a tab"));
+    CHECK(no("[m_a]\n\xC2\x81", "U+0081"));
+    CHECK(no("[m_a]\n\xE9", "it is not a UTF-8 text file"));
+    CHECK(no(std::string("[m_a]\na\0b", 9), "it is not a UTF-8 text file"));
+    for (const char* s : {"{", "{icon 4", "{icon 3}", "{icon 99}", "{icon}", "{icon }", "{icon 4x}", "{wide icon 4}", "{Icon 4}", "{}"})
+        CHECK(no(std::string("[m_a]\n") + s, "it needs an icon"));
+    for (const char* s : {"[m_a", "[]", "[bad key]", "[:m_a]", "[a:b:c]", "[abcdefghijklmnopq]"}) CHECK(no(std::string(s) + "\nx", "line 1: this is not a heading"));
+    CHECK(no("a\nb\n", "line 1: the text before the first heading has no key"));
+    CHECK(no("[m_a]\n" + std::string(5000, 'a'), "too long"));
+    CHECK(says(run(d, {{0, "text/a.doc", utf8("[m_a]\nx")}}).refused, "not a .txt file"));
+    // The rest of a file with a problem is used.
+    Result r = run(d, {{0, "text/a.txt", utf8("[m_x]\na\n[m_a]\nb\n[m_a]\nc\n[m_b]\n\t\t\tx")}, {0, "text/b/B.TXT", utf8("[m_a]\nd\n[0201_0020001]\ne")}});
+    std::vector<Line> m = menu;
+    m[0].own = letters("b");
+    CHECK(r.made.size() == 2 && r.made["fpc/select.fpc"] == sel(table(m, true, size(menu))));
+    CHECK(says(r.refused, "a.txt: line 5: the file has m_a in line 3 too") && says(r.refused, "b/B.TXT: line 1: text/a.txt has m_a too"));
+    // Exactly full, and one letter more. The texts of another table are used.
+    const size_t rest = (size(brief) - table(brief, true).size()) / 4 + 5;  // in place of "eight"
+    for (const size_t extra : {0, 1}) {
+        r = run(d, {{0, "text/a.txt", utf8("[0201_0020001]\n" + std::string(rest + extra, 'x') + "\n[m_a]\nb")}});
+        CHECK(r.made.size() == (extra ? 1u : 2u) && r.has("fpc/select.fpc"));
+        CHECK(extra ? says(r.refused, "its texts for fpc/b0201.fpc/1/0/1: they are 4 bytes too large together") : r.refused.empty());
+    }
+    // What the game cannot show is used, with a note.
+    const auto noted = [&](const std::string& s, const char* what) {
+        const Result x = run(d, {{0, "text/a.txt", utf8(s)}});
+        return says(x.noted, what) && !x.made.empty() && x.refused.empty();
+    };
+    CHECK(noted("[0101_0010001]\n1\n2\n3\n4", "line 1: it has 4 rows, and the talk box shows 3"));
+    CHECK(noted("[0101_0010001]\n1\nWWWWWWWWWWWWWWWW", "than the longest of the game in the talk box"));
+    CHECK(noted("[m_a]\n1\n2", "it has 2 rows, and the game's own text in the menus has 1"));
+    CHECK(run(d, {{0, "text/a.txt", utf8("[m_b]\n1\n2\n3\n4\n[0101_0010001]\n1\n2\n3")}}).noted.empty());
+}
+
+static void test_text_mods(const Disc& d) {
+    const Bytes a = utf8("[m_a]\nA\n[m_b]\nB"), b = utf8("[m_b]\nC"), both = utf8("[m_a]\nx\n[m_b]\ny");
+    std::vector<Line> m = menu;
+    m[0].own = letters("A"), m[3].own = letters("C");
+    Result r = run(d, {{0, "text/a.txt", a}, {1, "text/a.txt", b}});
+    CHECK(r.made["fpc/select.fpc"] == sel(table(m, true, size(menu))) && says(r.lost, "the text m_b 0>1") && r.also == (std::vector<size_t>{0, 1}));
+    // Nothing is left of the first one: it is not in use.
+    r = run(d, {{0, "text/a.txt", a}, {1, "text/a.txt", both}});
+    CHECK(r.also == std::vector<size_t>{1});
+    // A mod's own table, then a text for it from the same mod and from a later one.
+    std::vector<Line> own = menu;
+    own[0].own = letters("own");
+    m = own;
+    m[3].own = letters("C");
+    for (const int later : {0, 1}) {
+        r = run(d, {{0, "fpc/select.fpc/1/0/1.bin", table(own)}, {later, "text/a.txt", b}});
+        CHECK(r.refused.empty() && r.lost.empty() && r.made["fpc/select.fpc"] == sel(table(m, true, size(menu))) && r.also == (std::vector<size_t>{0, 1}));
+    }
+    // A later mod's table takes the place of an earlier mod's texts.
+    r = run(d, {{0, "text/a.txt", a}, {1, "fpc/select.fpc/1/0/1.bin", table(own)}});
+    CHECK(r.made["fpc/select.fpc"] == sel(table(own)) && says(r.lost, "fpc/select.fpc/1/0/1 0>1") && r.also.empty());
+    r = run(d, {{0, "text/a.txt", a}, {1, "fpc/select.fpc", sel(table(own))}});
+    CHECK(r.made["fpc/select.fpc"] == sel(table(own)) && says(r.lost, "0>1"));
+    // A table with other keys, or a damaged one.
+    r = run(d, {{0, "fpc/select.fpc/1/0/1.bin", table(talk)}, {1, "text/a.txt", a}});
+    CHECK(says(r.refused, "text/a.txt: its texts for fpc/select.fpc/1/0/1: the table that a mod has put there") && r.made["fpc/select.fpc"] == sel(table(talk)));
+    r = run(d, {{0, "fpc/select.fpc/1/0/1.bin", hit}, {1, "text/a.txt", a}});
+    CHECK(says(r.refused, "the table that a mod") && r.made["fpc/select.fpc"] == sel(hit));
+    // Entries in an entry that is made like an .fpc, and beside an entry that is not there.
+    r = run(d, {{0, "fpc/s_05_01.fpc/2/2.bin", Bytes(90)}, {0, "fpc/b0201.fpc/1/3.bin", Bytes(90)}});
+    CHECK(r.made.size() == 2 && r.refused.empty());
+    CHECK(r.made["fpc/s_05_01.fpc"] == fpc({other, pac({model, hit}), fpc({tex, pac({Bytes(), table(scene)}), Bytes(90)}), pac({Bytes(), table(talk)})}));
+    CHECK(r.made["fpc/b0201.fpc"].size() == d["fpc/b0201.fpc"].size());
+    CHECK(says(run(d, {{0, "fpc/b0201.fpc/1/2.bin", hit}}).refused, "the entry is empty on the disc"));
+    CHECK(says(run(d, {{0, "nud_pack_00.pac", with_hole({model2, model2}, 0)}}).refused, "its entry 0 is not there"));
+    // A mission that keeps the disc's data keeps its text too.
+    r = run(d, {{0, "fpc/s_05_01.fpc/1/0.bin", data("NUDC", 0x4CC000, 1)}, {0, "text/a.txt", utf8("[0101_0010001]\nx")}});
+    CHECK(r.made.empty() && says(r.refused, "text/a.txt: fpc/s_05_01.fpc keeps the disc's data"));
+}
+
+// Damaged tables on the disc and from a mod, and damaged text files: no read outside, and a table
+// that is made can be read.
+static void test_text_damage(const Disc& d) {
+    std::mt19937 rng(2);
+    const std::string good = "[m_a]\nA {icon 4}\nx\n\n[m_b]\n\\{B\n[fpc/select.fpc : 0000_0000002]\nC\xC3\xA9\n# c\n";
+    int used = 0;
+    for (int i = 0; i < 30000; i++) {
+        Bytes t = table(menu), f = utf8(good);
+        for (int k = rng() % 4; k > 0; k--) t[rng() % (rng() % 2 ? 16 + 24 * menu.size() : t.size())] = rng() % 2 ? (uint8_t)rng() : 0;
+        for (int k = rng() % 4; k > 0; k--) f[rng() % f.size()] = rng() % 2 ? (uint8_t)rng() : (uint8_t)"[]{}:\\\n#"[rng() % 8];
+        Disc x = d;
+        if (i % 2) x.bytes[4] = sel(t);
+        std::vector<File> files = {{1, "text/a.txt", f}};
+        if (!(i % 2)) files.insert(files.begin(), {0, "fpc/select.fpc/1/0/1.bin", t});
+        const Result r = run(x, files);
+        if (r.also.empty()) continue;
+        used++;
+        const Bytes& made = r.made.at("fpc/select.fpc");
+        CHECK(made.size() == d["fpc/select.fpc"].size());
+        std::vector<mod_text::Row> rows;
+        const Bytes head = {'S', 'E', 'L', 'T'};
+        const auto at = std::search(made.begin(), made.end(), head.begin(), head.end());
+        CHECK(at != made.end() && mod_text::read(Bytes(at, at + (long)size(menu)), rows));
+        CHECK(rows.size() == menu.size() || (i % 2 && rows.size() < menu.size()));  // a damaged disc can have fewer
+    }
+    printf("30000 damaged tables and text files, %d used\n", used);
+}
+
 int main() {
-    const Disc d = make_disc();
-    CHECK(maker() != make_whole_files);
+    const Disc d = make_disc(), t = make_text_disc();
+    CHECK(maker() != make_whole_files && maker_folder() && !strcmp(maker_folder(), "text"));
+    test_text(t);
+    test_text_refused(t);
+    test_text_mods(t);
+    test_text_damage(t);
     test_entries(d);
     test_order(d);
     test_refused(d);
