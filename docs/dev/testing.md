@@ -185,10 +185,13 @@ screenshot instead.
   Cheats > Unlocks. The replay then keeps the content locked, so the same presses choose another
   character or stage. The replay parts when the match loads. To repair a copy of such a
   recording, add this line after the `setting 0` lines: `setting <frame> cheats.unlock_request
-  <value>`. The value is 4096 plus 1 for Peppy, 2 for Wolf, 4 for every stage and 8 for every
-  rule. Use only what the player unlocked, because every stage also moves the cursor on Select
-  Stage. The frame is after the save is loaded and before the menu that shows the content. In
-  the run's log (`last-run.log`), `[unlock] card backed up` shows that a button was used.
+  <value>`. The value is 4096 plus 1 for Peppy, 2 for Wolf, 4 for every stage, 8 for every rule
+  and 127 for Unlock all. Use what the player unlocked, at the time of the press: a row of
+  pilots or stages with more places moves the cursor to another one. The presses in
+  `inputs.txt` show the time, as a pause between them on Select Player or Select Stage. The
+  card that the session saved at its end shows what was unlocked. A wrong value or frame parts
+  at the match load. In the run's log (`last-run.log`), `[unlock] card backed up` shows that a
+  button was used, but only when no equal backup existed.
 - **A picture shape that is not the recording's.** The game reads the depth of the picture (light
   flares). The aspect ratio moves the points that it reads, so the state hashes of a replay at
   4:3 and a recording at 16:9 can differ. For a strict comparison, replay with the aspect ratio
