@@ -31,12 +31,23 @@ class Bad(Exception):
     pass
 
 
+class Hole(bytes):
+    """An entry that is not there: its header has 0xFFFFFFFF three times, and the next one follows."""
+
+
+HOLE = struct.pack(">4s3I16x", b"NPAC", *[0xFFFFFFFF] * 3)
+
+
 def blocks(b):
     """A chain of blocks as [data], or None: 32 bytes of header each, the last one empty."""
     out, at = [], 0
     while True:
         if b[at:at + 4] != b"NPAC" or at + 32 > len(b):
             return None
+        if b[at:at + 32] == HOLE:
+            out.append(Hole())
+            at += 32
+            continue
         step, size, number = u32(b, at + 4), u32(b, at + 8), u32(b, at + 12)
         if not step:
             return (out, number) if at + 32 == len(b) else None
@@ -49,6 +60,8 @@ def blocks(b):
 
 
 def block(number, data):
+    if isinstance(data, Hole):
+        return HOLE
     return struct.pack(">4s3I16x", b"NPAC", 32 + len(pad(data)), len(data), number) + pad(data)
 
 
@@ -63,7 +76,7 @@ def fpc(b):
     if n > MAX_ENTRIES or first > len(b):
         raise Bad("its count is not possible")
     got = blocks(b[first:])
-    if got is None or len(got[0]) != n or got[1] != 0xFFFFFFFF:
+    if got is None or len(got[0]) != n or got[1] != 0xFFFFFFFF or any(isinstance(d, Hole) for d in got[0]):
         raise Bad("its entries are not a chain")
     if make_fpc(got[0]) != b:
         raise Bad("its table does not fit its entries")
@@ -86,8 +99,8 @@ def pac(b):
 
 
 def split(path, b):
-    """(entries, a function that makes the file from entries)"""
-    if path.endswith(".fpc"):
+    """(entries, a function that makes the file from entries). An entry can be made like a .fpc too."""
+    if path.endswith(".fpc") or (not path and b[:4] != b"NPAC" and len(b) >= 32):
         return fpc(b), make_fpc
     datas, last = pac(b)
     return datas, lambda d: chain(d, last)
@@ -105,11 +118,21 @@ def change(path, b, where, make):
     return join(datas)
 
 
+def parts(b):
+    """How many entries an entry has, or 0 if it is not a pack."""
+    try:
+        return len(split("", b)[0])
+    except Bad:
+        return 0
+
+
 def kind(b):
+    if isinstance(b, Hole):
+        return "not there"
     if not b:
         return "empty"
-    if blocks(b):
-        return f"a chain of {len(blocks(b)[0])}"
+    if parts(b):
+        return f"a {'chain' if b[:4] == b'NPAC' else 'pack'} of {parts(b)}"
     return b[:4].decode() if b[:4].isalnum() else "data"
 
 
@@ -187,7 +210,7 @@ def main():
     if args.what == "extract":
         write("/".join([path + ".entries", *map(str, where)]) + ".bin" if where else path, b)
         return 0
-    if not where or blocks(b):
+    if not where or parts(b):
         loose = {hashlib.sha1(disc.file(p)).digest(): p for p, (_, size) in disc.files.items() if size < 1 << 23}
         for i, d in enumerate(split(name, b)[0]):
             copy = loose.get(hashlib.sha1(d).digest())

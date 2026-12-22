@@ -4,9 +4,9 @@
 change that file in a 3D program such as Blender. Then the tool makes a mod with the new model.
 [Mods](mods.md) tells you how to use a mod.
 
-**Do not share the files that this tool writes, or a model that you made from one of them.** They come
-from the game, and the game's models belong to their owners. This includes a model that you changed.
-Share only a model that is fully your own work. The project has no models.
+**A mod that is made from the game's files or its text is for your own use only. You must not share it.**
+This includes the files that this tool writes and each model that you made from one of them
+([Share a mod](mods.md#share-a-mod)). Share only a model that is fully your own work. The project has no models.
 
 ## What you need
 

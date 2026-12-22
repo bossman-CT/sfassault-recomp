@@ -1,7 +1,7 @@
 # Mods
 
 A mod replaces files of the game's disc: music, sounds, films, models and other data. It can also
-replace the pictures that the game draws. Your disc image does not change. All mods are **off** until
+replace the pictures that the game draws, and the game's text. Your disc image does not change. All mods are **off** until
 you turn them on, and with no mods the game is exactly the original.
 
 A [texture pack](texture-packs.md) also changes the pictures, and you can use it together with mods.
@@ -21,11 +21,11 @@ A [texture pack](texture-packs.md) also changes the pictures, and you can use it
 - **Up** and **Down** set the order. If two mods replace the same file, the lower one wins. The
   page and the log say which one.
 - Two mods can change different entries of one packed file. Then the game uses both. If both change the
-  same entry, the lower one wins.
+  same entry, the lower one wins. This is also so for two texts with the same key.
 - The same order applies to pictures. **A mod's picture always wins over the texture pack's.** So a
   pack can change most of the game, and a small mod can change a few pictures on top of it.
 - `Play.bat -Update` does not change the `mods` folder.
-- The project has no mods and does not download them.
+- The project has no mods. It does not host them, link to them or download them.
 
 **Save files.** A mod can change how the game plays, and your progress goes to your usual memory
 card. The game makes a backup of the card each time it starts (**Game > Save data**).
@@ -59,6 +59,9 @@ for lines that start with `[mods]`.
 | its name is not the number of an entry | Give the file the number of the entry as its name, for example `12.bin`. |
 | fpc/s_09_01.fpc keeps the disc's data | The mods that are on are too large together for this mission. Turn one off. |
 | it must have the size of the disc's | The game has a fixed place for this file. Make it the same size. |
+| the game has no text with the key ... | A text mod can only change a text that the game has. Correct the key. |
+| the game's font does not have the character ... | Use another character. [Which ones work](#change-the-text) |
+| its texts for ... are ... too large together | Make some texts of that file shorter. Until then, that part keeps the game's text. |
 | its name is not a texture's | The picture needs the name that the game gives to the texture. |
 
 If a picture is damaged, a line that starts with `[textures]` gives the reason. The game then draws
@@ -79,7 +82,7 @@ mods\
       tex1_64x64_0123456789abcdef_14.png
 ```
 
-A mod can have `files`, `textures` or both.
+A mod can have `files`, `textures`, `text` or more than one of them.
 
 `files` has the same folders and names as the disc. Each file in it replaces the disc's file at the
 same path. Capital letters do not matter. Dolphin shows the disc's files and can extract them: open
@@ -155,12 +158,91 @@ in it. [Texture packs](texture-packs.md) tells you how to get the names and whic
 `textures` for a few pictures: they load alone, and other mods can change other pictures of the same
 file of the disc.
 
-**Do not share a mod that has files made from the game's files.** They are the game's property, and
-this includes files that you changed. Share only work that is fully your own.
+### Change the text
+
+A `text` folder has new texts, for example for a translation. **A text mod is for your own use only. You must not
+share it** ([Share a mod](#share-a-mod)). It can change the talk box, the cutscenes, the
+briefings, the films, the menus and the results. The voices do not change.
+
+```
+mods\
+  My texts\
+    mod.txt
+    text\
+      any name.txt
+```
+
+1. Put your own disc image in `rom`.
+2. Run the tool of the project. It needs Python:
+
+   ```powershell
+   python tools\text_files.py list
+   ```
+
+3. Copy `build\text\new-texts.txt` to the `text` folder of your mod. It has the keys of all texts.
+4. Write each new text below its key. Read the game's own text in `build\text\game-texts.txt`.
+5. Check the mod:
+
+   ```powershell
+   python tools\text_files.py check "mods\My texts"
+   ```
+
+A text file looks like this:
+
+```
+# A line that starts with # is a comment.
+[0000_0000001]
+The first row of the new text
+The second row
+
+[a_menu_key]
+Press {icon 4} to go on
+```
+
+- Save the file as UTF-8. The name can be anything that ends with `.txt`, and you can use more than one file.
+- A key with nothing below it keeps the game's text. You can also remove it from your file.
+- The new text applies in every place that has the key. `[fpc/select.fpc : a_menu_key]` changes it in one
+  file of the disc only, and counts more.
+- `{icon 4}` and `{wide icon 2}` are the game's pictures of buttons and signs. `game-texts.txt` shows where the game has them.
+- For a row that starts with `[` or `#`, write `\[` or `\#`. Write `\{` for `{` and `\\` for `\`.
+  A row with only `\` is an empty row at the end.
+
+**Characters.** The game's font has the letters of English, French, German, Spanish, Italian, Portuguese, Dutch
+and the Nordic languages, with all accents. It does not have Polish, Czech, Turkish, Greek, Cyrillic or Asian
+letters.
+
+**Rows.** The game does not start a new row by itself. Start each row yourself, and compare its length with the
+game's own text:
+
+| Place | Rows |
+|---|---|
+| the talk box in a mission | 3 |
+| a cutscene | 3 |
+| a briefing | the name of the speaker, and 3 more |
+| a film | 2 |
+| the menus and the results | as many as the game's own text |
+
+The game does not show more rows, and a row that is too long goes over the edge. The tool and the **Mods** page
+tell you about such texts, but the game uses them.
+
+**What does not change:** the goal of the mission and the other text on the loading screen, a few words in the menus
+and some messages about the memory card, and words that are part of a picture,
+for example in the pause menu. For a picture, use `textures`.
+
+### Share a mod
+
+**A mod that is made from the game's files or its text is for your own use only. You must not share it.**
+
+- This includes each file of the game that you changed: a model, a picture, a sound or other data.
+- It includes **every mod with a `text` folder**, also a translation in your own words. A translation is made
+  from the game's script.
+- The project has no mods. It does not host mods, and it does not link to them.
+
+Share only work that is fully your own.
 
 ## Replays and online play
 
-A recording of a run (`saves\inputs`) has the names of the mods and a checksum of their files. A
+A recording of a run (`saves\inputs`) has the names of the mods and a checksum of their files and texts. A
 replay uses the same mods, not the ones in your settings. If a mod is missing or different, the
 log says so, and the replay can go wrong.
 
