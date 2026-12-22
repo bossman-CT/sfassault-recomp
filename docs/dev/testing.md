@@ -181,3 +181,14 @@ screenshot instead.
   `the replay has parted from its recording` when it notices. Rendering changes don't
   affect replays. Audio changes usually don't, though the game does read some audio state
   (the talking portraits follow a bus's level).
+- **An unlock in an old recording.** A build from before #213 did not record the buttons on
+  Cheats > Unlocks. The replay then keeps the content locked, so the same presses choose another
+  character or stage. The replay parts when the match loads. To repair a copy of such a
+  recording, add this line after the `setting 0` lines: `setting <frame> cheats.unlock_request
+  <value>`. The value is 4096 plus 1 for Peppy, 2 for Wolf, 4 for every stage and 8 for every
+  rule. Use only what the player unlocked, because every stage also moves the cursor on Select
+  Stage. The frame is after the save is loaded and before the menu that shows the content. In
+  the run's log (`last-run.log`), `[unlock] card backed up` shows that a button was used.
+- **A recording made during a replay by an old build.** Before #213, such a recording (a route
+  that you played on from) lacked the replayed part's clock jumps, poses and settings, and
+  started the console's clock at another time. It does not replay exactly. Record it again.
