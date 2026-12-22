@@ -219,11 +219,16 @@ Four patches in `recomp/patches.txt` call `src/free_aim.cpp`:
 
 ### On the host: the pad filter
 
-`free_aim.cpp` adds an `input_ports` filter. While Camera = Free and the port's player is on
-foot with Dual Stick:
+The input filter in `controls.cpp` calls `free_aim::apply()` last. It is not a filter of its own,
+because filters run in the order of the static initializers: with MinGW, the last linked runs
+first. Until #118 it ran before `controls.cpp`, which then dropped its request for the mouse
+(step 3) and put Aiming = Modern's C-stick back (step 5).
+
+While Camera = Free and the port's player is on foot with Dual Stick:
 
 1. It reads the right stick raw (`input_ports::raw`), so it does not depend on what other
-   filters did to the C-stick. A radial dead zone of 0.12 and a square curve shape it.
+   filters did to the C-stick. Keys bound to the C-stick come in as they were before Modern,
+   the gyro and the flips. A radial dead zone of 0.12 and a square curve shape it.
 2. It turns the stick into degrees for this host frame (speed × time since the last frame)
    and applies the stick's inverts.
 3. On port 1, with the mouse on, it asks `input_ports` for the mouse (`want(WantMouse)`,
@@ -232,7 +237,7 @@ foot with Dual Stick:
    counts, with the mouse's inverts). Left button gives R and the full trigger, right button
    X, a wheel notch A for three updates.
 4. It hands the turn to `free_aim::add_turn()`, which saves it up for the next game update.
-   Gyro aiming can call `add_turn()` too.
+   The gyro's turn (#118) is added to it, timed by the guest's clock.
 5. It centres the C-stick, so the game does not turn the pilot itself.
 6. It turns the left stick by the angle between the camera's heading and the pilot's yaw,
    so the pilot walks relative to the camera. Keys bound to the stick reach the filter as the
@@ -309,8 +314,9 @@ small, and the game's framing stays.
   goes through the same `fn_800335CC`, so the reticle and the box move the same way.
 - **Dual Stick only**, as above. The game's Invert Y and Controls > Aiming flips apply to the
   C-stick, which Free takes away; the camera has its own inverts.
-- **Gyro** is not read yet. Aiming = Modern's gyro feeds the C-stick, which Free centres;
-  a later change can feed it through `add_turn()`.
+- **Gyro** turns the camera since #118, through `add_turn()`: with Aiming = Modern's Gyro aiming
+  at its Gyro speed, else with Controls > On foot's Gyro at On. Tested with a scripted gyro only
+  (`SFASSAULT_GYRO_TEST`), not with a real controller.
 - **The scope with the mouse** was not tested: the versus route's pilot has no scope weapon.
 - The mouse is player 1's only, as `input_ports` gives it.
 - The turn's size follows host time, so it does not change with the frame rate (60 or 120).
