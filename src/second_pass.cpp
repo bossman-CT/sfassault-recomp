@@ -1242,6 +1242,9 @@ void pass(uint32_t frame) {
     const std::vector<uint8_t> pipe = guest_worker_pipe(a.w);
     Runs whole;
     guest_worker_diff(a.w, add_run, &whole);
+    std::vector<Entry> whole_entries[2];
+    for (int l = 0; l < 2; l++) whole_entries[l].assign(a.extra[l], a.extra[l] + a.extra_count[l]);
+    const std::vector<Segment> whole_segs = a.segs;
     // The pass's room is above RAM, free from lo to hi, and the parts' results go there anyway.
     guest_worker_copy_out(a.w, lo, end_cur - lo);
     guest_worker_copy_out(a.w, end_top, hi - end_top);
@@ -1250,7 +1253,7 @@ void pass(uint32_t frame) {
     iw.assign(g_mem, g_mem + 0x01800000);
     is = iw;
     overlay(iw, whole);
-    int needs_shown = 0;
+    int needs_shown = 0, entries_shown = 0;
     for (int seed = 0; seed < kSeeds; seed++)
     for (size_t d = 1; d < drawn.size(); d++) {
         const Drawn& at = drawn[d];
@@ -1344,6 +1347,34 @@ void pass(uint32_t frame) {
         // Back to the whole pass's, for the next split.
         memcpy(g_mem + phys(lo), room.data(), end_cur - lo);
         memcpy(g_mem + phys(end_top), &room[end_top - lo], hi - end_top);
+        // The sort lists' entries and the runs of queue nodes.
+        for (int l = 0; l < 2; l++) {
+            std::vector<Entry> e(a.extra[l], a.extra[l] + a.extra_count[l]);
+            e.insert(e.end(), b.extra[l], b.extra[l] + b.extra_count[l]);
+            size_t n = 0;
+            while (n < e.size() && n < whole_entries[l].size() && !memcmp(&e[n], &whole_entries[l][n], sizeof(Entry))) n++;
+            if (n == e.size() && n == whole_entries[l].size()) continue;
+            lists = true;
+            s_in[seed][Key{3u + l, (uint32_t)whole_entries[l].size(), (uint32_t)e.size(), (uint32_t)n}].count++;
+            if (n < e.size() && n < whole_entries[l].size() && entries_shown++ < 12)
+                fprintf(stderr, "[pass check] %u %s split %d list %d entry %zu of %zu/%zu: whole %08X %08X %d, split %08X %08X %d\n",
+                        frame, kSeedName[seed], (int)d, l, n, whole_entries[l].size(), e.size(), whole_entries[l][n].key,
+                        whole_entries[l][n].packet, whole_entries[l][n].flush, e[n].key, e[n].packet, e[n].flush);
+        }
+        std::vector<Segment> segs = a.segs;
+        segs.insert(segs.end(), b.segs.begin(), b.segs.end());
+        size_t n = 0;
+        while (n < segs.size() && n < whole_segs.size() && !memcmp(&segs[n], &whole_segs[n], sizeof(Segment))) n++;
+        if (n < segs.size() || n < whole_segs.size()) {
+            lists = true;
+            s_in[seed][Key{5u, (uint32_t)whole_segs.size(), (uint32_t)segs.size(), (uint32_t)n}].count++;
+            if (n < segs.size() && n < whole_segs.size() && entries_shown++ < 12) {
+                const uint32_t* x = reinterpret_cast<const uint32_t*>(&whole_segs[n]);
+                const uint32_t* y = reinterpret_cast<const uint32_t*>(&segs[n]);
+                fprintf(stderr, "[pass check] %u %s split %d segment %zu: whole %08X %08X %08X %08X %u, split %08X %08X %08X %08X %u\n",
+                        frame, kSeedName[seed], (int)d, n, x[0], x[1], x[2], x[3], x[4], y[0], y[1], y[2], y[3], y[4]);
+            }
+        }
         std::vector<uint8_t> both = guest_worker_pipe(a.w);
         both.insert(both.end(), guest_worker_pipe(b.w).begin(), guest_worker_pipe(b.w).end());
         if (both != pipe) {

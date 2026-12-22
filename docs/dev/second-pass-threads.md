@@ -1,8 +1,12 @@
 # The second pass on other threads
 
 A study for issue #195: can the second pass (`docs/dev/second-pass.md`) run on other CPU
-threads, so that draw distance 8x costs less time on the guest thread? This note is a design.
-There is no prototype: the reasons are in "Why no prototype".
+threads, so that draw distance 8x costs less time on the guest thread? This note holds the
+design, the prototype and its results.
+
+**Status, 2026-12-21: stopped.** With 3 workers the pass takes 2.1 ms less of the guest thread
+(mean), and the limit to go on was 3 ms. Pictures are also not exact on one route ("Open
+fault"). Both options are off by default, and the default build is as before.
 
 ## The problem
 
@@ -240,23 +244,68 @@ Nothing of it is drawn.
 
 ### Checks
 
-Mission 7, recording `20261218-150808`, unpaced, fixed 8x, guest frames 0-21,000: state
-hashes every 600 frames, and frames dumped every 60 from 14,400.
+All unpaced, at 8x unless the table says otherwise. "Off" is `GCN_THREAD_CONTEXT` off.
 
-| Run | State hashes equal | Frames byte-identical | Passes split / run again |
-|---|---|---|---|
-| 1 worker, against the pass alone | 37 of 37 | 110 of 110 | 7,096 / 1 |
-| 2 workers, against 1 | 37 of 37 | 109 of 110 | 7,093 / 4 |
-| 3 workers, against 1 | 37 of 37 | 111 of 111 | 7,093 / 4 |
+| Run | Against | Result |
+|---|---|---|
+| Off: regress at Original and 8x (`fortuna`, `title-short`, `katina`) | the build before this work | SAME: 419, 22 and 166 frames byte-identical |
+| On, 0, 1, 2 and 3 workers: mission 7, frames 0-21,000 | off | 37 of 37 state hashes and 220 of 220 frames equal, each |
+| On, 3 workers: regress `title-short`, `katina` | off | SAME, byte-identical |
+| On, 3 workers: regress `fortuna` | off | **CHANGED: 37 of 419 frames differ**, up to 1.9% of the pixels |
 
-The one frame that differs (18,180) has 0.065% of its pixels changed: part of one far object
-at the right edge of the screen. The objects drawn again are the same count in all runs
-(437,322 by frame 20,400). With the option off, the generated code is the same as before,
-section for section (53 of 53 objects).
+With the option off, the generated code is the same as before, section for section (53 of 53
+objects). Netplay and input lag were not tested apart from the state hashes.
 
-The measurement for each step: mission 7, recording `20261218-150808`, guest frames
-14,400-21,000, at 8x with Adaptive off and on: presented frames/s, p99 frame time, and the
-guest thread's time in the pass (`SFASSAULT_PASS_TIMES`).
+### Open fault
 
-Until then, the cheaper options in #195 stay first: adaptive drops the heaviest objects first,
+On `fortuna` with 2 or 3 workers, damaged ships lose their purple glow in some frames (for
+example 4,920-5,400). What is known:
+
+- With 1 worker, the 5 frames compared in that stretch are exact.
+- The frames that differ change from run to run with the same number of workers.
+- The parts run one after the other on the guest thread also give the fault.
+- With `GCN_DRAWLOG` on frame 5,280, which makes the run much slower, the frame is exact with
+  2 workers and has the same 649 draws.
+- The split check, which also compares the sort-list entries and the segments, finds no
+  difference in the lists in that stretch.
+
+So the fault depends on timing. A likely place is what another host thread reads while the
+results are taken, but the cause is not found.
+
+### Speed
+
+Mission 7, recording `20261218-150808`, paced, 4K, 8x, guest frames 14,400-21,000, one run at a
+time on a quiet PC (Ryzen 7 9800X3D). "Pass" is the guest thread's time in the pass: the mean,
+and the largest of the 120-frame means. Adaptive off:
+
+| Build | Frames/s | p99 (ms) | Pass mean (ms) | Pass largest (ms) |
+|---|---|---|---|---|
+| Before this work, run 1 | 62.3 | 33.56 | 6.33 | 12.63 |
+| Before this work, run 2 | 63.1 | 30.38 | 6.20 | 12.62 |
+| Off, run 1 | 63.6 | 32.97 | 6.10 | 13.48 |
+| Off, run 2 | 64.0 | 31.23 | 6.04 | 12.36 |
+| On, 0 workers | 57.5 | 35.57 | 7.26 | 15.28 |
+| On, 1 worker | 55.2 | 39.62 | 7.67 | 15.35 |
+| On, 2 workers | 66.1 | 29.11 | 5.06 | 9.98 |
+| On, 3 workers | 71.0 | 26.62 | 4.00 | 7.25 |
+
+- With the option off, the guest thread is not slower than before this work.
+- The option itself costs about 1.2 ms of pass time and 10% of the frames/s (0 workers).
+- 3 workers save 2.1 ms (mean) against off, and 3.3 ms against the same build with 0 workers.
+- Each row with the option on is one run. Second runs with 0 and 3 workers gave 54.3 and
+  55.4 frames/s, but other processes ran at the end of both, so they are left out.
+
+Adaptive on, one run each, option on (there is no run with the option off):
+
+| Workers | Frames/s | p99 (ms) | Pass mean (ms) | Mean draw distance |
+|---|---|---|---|---|
+| 0 | 112.3 | 14.75 | 1.08 | 5.53x |
+| 1 | 111.5 | 16.44 | 1.28 | 7.00x |
+| 2 | 103.2 | 24.55 | 1.14 | 2.16x |
+| 3 | 110.7 | 15.83 | 1.14 | 8.00x |
+
+Workers give no more frames/s here, because Adaptive already keeps the pass near 1 ms. The
+draw distance varies too much between single runs to show a gain.
+
+The cheaper options in #195 stay first: adaptive drops the heaviest objects first,
 and faster recompiled model code in gcn-recomp helps the game's own pass as well.
