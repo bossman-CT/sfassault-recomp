@@ -34,16 +34,19 @@
 #include "runtime.h"
 #include "frame_rate.h"
 #include "latency.h"
+#include "menu.h"
 #include "second_pass.h"
 #include "settings.h"
 #include "wide_cull.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -259,6 +262,8 @@ constexpr double kStuckFor = 2.0;    // s late with nothing to shed before the w
 constexpr int64_t kObjPresent = 500000000;  // ns: drawn this recently, an object counts
 constexpr int64_t kObjReset = 1000000000;  // ns: a gap this long (a load) forgets them all
 constexpr size_t kShedMax = 64;
+
+std::atomic<float> s_shown_scenery{0.0f}, s_shown_actors{0.0f};
 
 struct Adaptive {
     double level = kLevels, ceiling = kLevels;
@@ -630,6 +635,8 @@ void adapt(uint32_t guest_frame) {
         d.actor_factor = s_replayed[guest_frame].actor_factor;
         set_shed(s_replayed[guest_frame].shed, s_replayed[guest_frame].shed_types);
     }
+    s_shown_scenery.store((float)d.factor, std::memory_order_relaxed);
+    s_shown_actors.store((float)d.actor_factor, std::memory_order_relaxed);
     if (FILE* f = adaptive_log()) {
         fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %.3f %zu", guest_frame, frame, (long long)at, d.ema_ms, d.level,
                 d.ceiling, d.factor, d.actor_factor, s_marked.size());
@@ -644,8 +651,24 @@ void adapt(uint32_t guest_frame) {
     }
 }
 
+// The performance overlay's Full view (Interface > Overlays): the factor the second pass draws
+// to now, for the scenery and for the ships, as the last guest frame set it. Read on the main
+// thread, which is why the two are atomics.
+void perf_line(std::vector<std::string>& out) {
+    const float scenery = s_shown_scenery.load(std::memory_order_relaxed);
+    const float actors = s_shown_actors.load(std::memory_order_relaxed);
+    char text[96];
+    if (max_factor() <= 1.0 || scenery <= 0.0f) snprintf(text, sizeof text, "draw distance: Original");
+    else if (std::fabs(scenery - actors) < 0.05f) snprintf(text, sizeof text, "draw distance: %.2fx", scenery);
+    else snprintf(text, sizeof text, "draw distance: %.2fx (ships %.2fx)", scenery, actors);
+    out.push_back(text);
+}
+
 struct Adapt {
-    Adapt() { settings::on_guest_frame(adapt); }
+    Adapt() {
+        settings::on_guest_frame(adapt);
+        menu::perf_lines(perf_line);
+    }
 } s_adapt_hook;
 
 // What the extra drawing goes to this frame, for the object whose callback is running: the

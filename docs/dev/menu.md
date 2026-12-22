@@ -27,8 +27,9 @@ yet), and this project adds nothing of its own so far.
 | `run_on_guest` (a menu button that writes guest memory, logged for replays) | planned |
 | Window mode choice, VSync, frame cap, music and effects volume, statistics | planned (stage 3) |
 | Controls > Players and Controls > Remap (#40): [Controls](#controls) | done |
-| Quality of life (#41), cheats, this game's own entries in `src/` | planned |
-| Cheats > Unlocks (#203): Peppy, Wolf, every versus stage, every versus rule (`src/cheats/unlock.cpp`, layout in [save-data.md](save-data.md)) | done |
+| Quality of life (#41), this game's own entries in `src/` | planned |
+| Cheats > Gameplay (#227): infinite health, weapon ammo, smart bombs, boost and lives (`src/cheats/player.cpp`, [cheats.md](cheats.md)) | done |
+| Cheats > Unlocks (#203, #227): every mission and medal, the bonus extras, Peppy, Wolf, every versus stage and rule, and the story's Continue point (`src/cheats/unlock.cpp`, layout in [save-data.md](save-data.md)) | done |
 | A `GCN_OVERLAY` CMake option | not done: the overlay is always built into the desktop executable |
 
 Notes from building it:
@@ -125,7 +126,7 @@ gcn-recomp: `runtime/save_data.{h,cpp}` (the work: import, export, backups) and
 The game's part is `src/save_summary.cpp`, which gives the list of backups a line for each card
 (the players' names, the versus stages and rules unlocked, Peppy and Wolf, the versus matches,
 the number of saves; layout in [save-data.md](save-data.md)). Story progress and medals are not in
-it yet: where the game keeps them was not found.
+it yet.
 
 - **Backups.** A backup is a copy of the whole card in `saves\backups\`, named
   `memcard_a.<yyyyMMdd-HHmmss>.<kind>.raw`. The kind says why: `manual` (Back up now), `start`
@@ -499,8 +500,8 @@ A cheat that does its work each frame:
 static void refill_health(uint32_t) { /* write the player's health in guest RAM */ }
 
 static auto& infinite_health =
-    settings::toggle("cheats.infinite_health", "Cheats/Player", "Infinite health")
-        .flags(settings::AffectsGuest | settings::Cheat)
+    settings::toggle("cheats.infinite_health", "Cheats/Gameplay", "Infinite health")
+        .flags(settings::Cheat)
         .while_on(refill_health);
 ```
 
@@ -629,7 +630,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Aspect ratio | Widescreen projection; HUD placement (centered 4:3, stretched, at the edges); culling margin | here | M4 #11 |
 | Frame rate | Target rate (native, 60, 120, 144, unlimited) through `recomp/steps.txt` and `step_set_scale`. Done: 60 / 120 (`graphics.frame_rate`, docs/dev/frame-rate.md) | up (mechanism), here (which modes allow what) | M4 #12 |
 | Upscaling | Off or FSR 1 (`graphics.upscaling`), FSR sharpness (`graphics.fsr_sharpness`), render resolution below the window with Match window (`graphics.fsr_render`). Done: FSR 1 (gcn-recomp `docs/graphics.md`, "Upscaling"). DLSS and temporal upscaling where motion vectors allow: not yet | up | M4 #13 |
-| Statistics overlay | FPS, frame time (shortcut to the same toggles in Developer) | up | M5 |
+| Statistics overlay | FPS, frame time, 1% lows, GPU time. Done as Interface > Overlays > Performance overlay (docs/dev/overlays.md) | up | M5 #228 |
 
 ### Controls
 
@@ -667,15 +668,23 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 
 | Page / section | Items | Layer | Roadmap |
 |---|---|---|---|
-| Player | Infinite health; infinite ammo; infinite bombs | here | M5 |
+| Gameplay | Infinite health; infinite weapon ammo; infinite smart bombs; infinite boost; infinite lives | here | M5 |
 | Unlocks | Unlock everything (missions, medals, versus content, bonus extras), with a warning before it touches a save | here | M5 |
 
-Unlocks (#203) has a button for Peppy, Wolf, every versus stage and every versus rule. A button
-asks first, since the change is permanent on the card, and the first one in a run backs the card
-up (an "unlock" backup in `saves\backups`, see [Save data](#save-data)). The flags are set in both of the game's copies of its save
+Gameplay (#227) has five toggles, all off by default, for player 1. A cheat that is on sets the
+game's own value to its full amount at the end of each guest frame. Each label says "(changes
+play)", and the log says when a cheat goes on or off. Not in netplay. [cheats.md](cheats.md) has
+the values.
+
+Unlocks (#203, #227) has a button for every mission, every medal, the bonus extras, Peppy, Wolf,
+every versus stage and every versus rule, and one for all of them. Unlocks > Story sets the
+mission where Story mode continues. That button changes play, so "Everything" leaves it out. A
+button asks first, since the change is permanent on the card, and the first one in a run backs
+the card up (an "unlock" backup in `saves\backups`, see [Save data](#save-data)). The flags are
+set in both of the game's copies of its save
 body at the end of a guest frame, once a save is loaded, and the game writes them at its next
 save with its own checksum. Using one sets `cheats.unlocks_used` (the `Cheat` flag; hidden, kept
-in settings.txt). Not in netplay. Missions, medals and bonus extras are still to do.
+in settings.txt). Not in netplay.
 
 Every entry here carries the `Cheat` flag, which turns on the speedrun page's "modified run"
 marker.
