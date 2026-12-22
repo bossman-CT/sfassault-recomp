@@ -64,6 +64,7 @@ constexpr uint32_t kViewArray = 0x8029B2F0;  // + 0xBC * view
 constexpr uint32_t kViewSize = 0xBC;
 
 std::atomic<float> g_widen{1.0f};
+std::atomic<bool> g_solo{false};
 // The guest thread's own copy of the decision: the point shown (x < 0: every view) and the
 // number of views.
 float g_solo_x = -1.0f, g_solo_y = 0.0f;
@@ -101,6 +102,7 @@ void frame(uint32_t frame) {
     gx::render_set_solo_view(solo ? x : -1.0f, y);
     g_solo_x = solo ? x : -1.0f, g_solo_y = y, g_solo_views = views;
     g_widen.store(solo && views == 2 ? 2.0f : 1.0f);
+    g_solo.store(solo);
     static int last = -1;
     const int now = solo ? views : 0;
     if (g_log && now != last) {
@@ -116,6 +118,7 @@ const bool g_hooked = (settings::on_guest_frame(frame), true);
 
 namespace cpu_screens {
 float widen() { return g_widen.load(std::memory_order_relaxed); }
+bool solo() { return g_solo.load(std::memory_order_relaxed); }
 
 bool view_hidden() {
     if (g_solo_x < 0.0f) return false;

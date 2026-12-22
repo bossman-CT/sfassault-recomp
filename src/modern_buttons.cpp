@@ -364,6 +364,19 @@ std::string buttons_for(int port, const Resolved& res, int action) {
     return out;
 }
 
+}  // namespace
+
+// The button that Aim is on now, as the player's controller names it, for the game's pictures
+// that name the scope's X (button_prompts.cpp): with Modern no button is X, and Aim holds the
+// scope. "" when Aim is on nothing or no scheme is in force on foot.
+std::string sfa_aim_button(int port) {
+    if (in_force(port) != &g_foot) return "";
+    const Control c = resolve(g_foot, port).on[kAim][0];
+    return c == kNone ? "" : input_ports::source_label(port, std::string("gamepad ") + kSourceName[c]);
+}
+
+namespace {
+
 constexpr double kExitHintSeconds = 4.0;
 
 const char* vehicle_hint() {

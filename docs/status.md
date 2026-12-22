@@ -126,6 +126,10 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       with Dual Stick (#141, [onfoot-controls.md](dev/onfoot-controls.md))
 - [x] With a Modern layout or a moved vehicle action, a hint names the real button to get into
       and out of a vehicle (#162, [onfoot-controls.md](dev/onfoot-controls.md))
+- [x] The game's own button prompts show the player's buttons: Xbox, PlayStation or keyboard,
+      with the current mapping (#210, Controls > Button prompts,
+      [button-prompts.md](dev/button-prompts.md)); Match my controller for new players, Original
+      for the rest
 - [x] Modern controls on foot and in the Landmaster for new players, with a one-time hint, and
       Controls > Presets to set Modern or Original together (#173,
       [onfoot-controls.md](dev/onfoot-controls.md))
