@@ -155,9 +155,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] Cheats: infinite health, ammo, bombs, boost and lives (Cheats > Gameplay, #227), and
       unlock everything: missions, medals, bonus extras and versus content (Cheats > Unlocks,
       #203 and #227)
-- [ ] Another character in the on-foot story missions (#260). The study and the first step are done:
-      Krystal in mission 2, off by default: Game > Story ([story-character.md](dev/story-character.md)).
-      Still to do: the other characters and missions
+- [ ] Another character in the on-foot story missions (#260). Falco, Slippy, Krystal, Peppy and Wolf in
+      missions 2, 3, 4, 6, 7 and 9, off by default: Game > Story
+      ([story-character.md](dev/story-character.md)). Still to do: a person plays them to their ends
 - [ ] Cosmetics: Arwing, Landmaster and character color editors
 - [ ] Save editor in the menu
 - [x] Save manager: back up the memory card, restore and delete backups, with a summary of each,

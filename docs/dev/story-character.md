@@ -1,8 +1,8 @@
 # Another character in a story mission (issue #260)
 
 In the original, the player is Fox in all on-foot parts of the story. This page says how the game
-chooses the character, where the data is, and what is necessary to play as another one. The first
-step is built: Krystal in mission 2, with a setting that is off by default.
+chooses the character, where the data is, and what is necessary to play as another one. The setting
+is off by default.
 
 Addresses are for USA `GF7E01`, revision 0. Module addresses are those of `build/main_rels.dol`.
 
@@ -13,8 +13,8 @@ Addresses are for USA `GF7E01`, revision 0. Module addresses are those of `build
   them.
 - The data must be loaded with the mission, and the area for motions must be larger. All else has
   room.
-- All five characters play in mission 2. Krystal also plays the first part of missions 3, 4, 6 and 7 in
-  a test. Mission 9 needs more work.
+- The setting offers all five in the six missions with a part on foot: 2, 3, 4, 6, 7 and 9. In tests,
+  each of them gets from the start to the result screen.
 - The cutscenes, the radio talk and the result screen stay as they are, with Fox.
 - An emulator cheat that changes only the byte works in three missions. Those missions hold the
   models of Slippy or Krystal for another reason (see "Why a simple cheat works in three missions").
@@ -69,13 +69,19 @@ and 9). So the story's own code already runs with other characters.
 Versus and the story have different model numbers for each character. So the versus packs do not help
 in a mission: the pilot asks for the story model.
 
+The motions of the two sets have the same numbers. The game keeps one pointer for each number, so the
+last pack that loads gives the motion.
+
 Packs 62 to 66 are for Falco, Slippy, Krystal, Peppy and Wolf. Packs 62, 63 and 64 do not have the
 second body model. The game uses that model for the shadow image during a roll. The draw code tests for
 a model that is not loaded, so only that image is missing.
 
 Versus loads each pack as a loose file (`0x8005F1D8`). A mission loads one `.fpc` file, and the script
 of the level says which entry is which by the order alone (`0x8005ECA4`). So an entry cannot be added
-to the `.fpc`.
+to the `.fpc`. An entry must not be skipped either. If a pack with the same number is there already,
+`0x800954EC` (motions) and `0x80019344` (sounds) do not take the entry, and all entries after it go to
+the wrong place. Mission 3 asks for Slippy's motions itself (pack 1), so they must not load before it.
+With them the game crashed.
 
 ## Room in memory
 
@@ -114,17 +120,32 @@ homeworld and the Sargasso station. The packs agree with this:
 | 7 Corneria | 20 to 23 | Fox | Fox |
 | 9 Aparoid homeworld | 27, 28 | Fox, **Krystal** (pack 39) | Fox, Krystal (92 of 101) |
 
-In missions 6 and 9, the player and the computer's Krystal can share one record of health
-(`0x802A2D20` + 16 for each character). In the test of mission 9, Krystal starts at another place than
-Fox, with almost no health. We did not find the exact cause. The shared record is a possible one.
+Missions 1, 8 and 10 have no motions for a pilot on foot.
+Missions 4 and 7 also put the player on a wing. The module of those parts (m10.rel) gives the number 0
+as a constant (`0x8180BB64`, `0x8180BEA8`).
 
-Missions 1, 8 and 10 have no motions for a pilot on foot. Mission 5 puts Fox on a wing, and its module
-gives the number 0 as a constant (`0x8180BB68`, `0x8180BEAC`).
+## Places that read number 0 as the player
+
+The story code uses the pilot's number to know who the player is: 0 is Fox. With another character
+these places take the wrong branch:
+
+| Place | What it does for the player |
+|---|---|
+| `0x8005711C`, `0x80057218` | count the hits on a wingman (`0x802A2D40`), for the complaint on the radio |
+| `0x8007919C`, `0x80077328`, `0x80087A8C` | write the health record of the team |
+| `0x818C3564` | say who destroyed a target |
+
+The health record has 16 bytes for each character, from `0x802A2D44`: the health is at `+4` and the
+highest health at `+6`. The game writes it with the number of the pilot. The pilots of the computer
+have player number 1 (byte at `+0x1FA` of the pilot). So with Krystal in missions 6 and 9, the player
+and the computer's Krystal wrote the same record. Now player 1's pilot gives 0 in these places, and
+the player has the record that Fox has.
 
 ## What each part of a mission does
 
 | Part | With another character |
 |---|---|
+| on a wing (missions 4 and 7) | works |
 | on foot: walk, jump, shoot, charge a shot, take hits, pick up a weapon | works |
 | a lost life and the new start | works |
 | the change to the next part of the mission, and the boss part | works |
@@ -136,8 +157,10 @@ gives the number 0 as a constant (`0x8180BB68`, `0x8180BEAC`).
 
 ## What is built
 
-**Game > Story > Mission 2 on foot (changes play)**: Original or Krystal. Original is the default.
-The code is in `src/story_character.cpp`, with five patches in `recomp/patches.txt`:
+**Game > Story > On-foot character (changes play)**: Original, Falco, Slippy, Krystal, Peppy or Wolf.
+Original is the default. The key is `game.story_character`, so a saved `krystal` stays valid, but it now
+counts for all six missions.
+The code is in `src/story_character.cpp`, with these patches in `recomp/patches.txt`:
 
 | Patch | What it does |
 |---|---|
@@ -145,6 +168,8 @@ The code is in `src/story_character.cpp`, with five patches in `recomp/patches.t
 | `0x8005F510` | makes the area for motions `0xCD000` for a mission with another character |
 | `0x8005F090` | loads the character's voice, motions and models as loose files, before the mission's `.fpc` steps. The loading task waits until they are in |
 | `0x81833988`, `0x81833A64` | let the result screen keep one model pack more |
+| `0x80057170`, `0x80057190`, `0x80057244`, `0x80057264`, `0x800773B8`, `0x80087D14`, `0x818C359C`, `0x818C35B4` | give 0 for player 1's pilot in the places that read 0 as the player |
+| `0x8180BB64`, `0x8180BEA8` | give the character on a wing (missions 4 and 7) |
 
 - The setting changes the game, so the input log records it (`AffectsGuest`). A run with it on is a
   modified run (`Cheat`).
@@ -153,8 +178,8 @@ The code is in `src/story_character.cpp`, with five patches in `recomp/patches.t
 - If a pack does not fit, the mission stays with Fox and the log says so.
 - It is off in online play.
 
-For tests, `SFASSAULT_STORY_CHARACTER=<1 to 5>` chooses another character in mission 2. With `:all`
-after the number, it does so in all on-foot missions. The input log does not record it.
+For tests, `SFASSAULT_STORY_CHARACTER=<1 to 5>` chooses the character, whatever the setting says. The
+input log does not record it.
 `SFASSAULT_STORY_LOG=1` prints the packs and their room.
 
 ## Tested
@@ -170,15 +195,20 @@ All runs were hidden, in Mission mode. Most use the inputs of the route `katina`
 - Two replays with Krystal give the same frames (66 compared).
 - A live run with the setting on, then the replay of its recording: the same frames (49 compared). The
   recording has the setting.
-- Five live runs with the setting give the same frames (68 compared), and so do five with Original. In
-  another set, one live run of Krystal had very small differences from the others. The cause is not
-  found. Replays did not show this.
-- With a temporary test patch that ends each part early: all four parts of mission 2, a lost life in
-  each part, the cutscenes, the end scene and the result screen. The patch is not in the code.
+- Six live runs as Krystal and six as Fox, each with its recording: every replay equals its live run in
+  all 580 state hashes (one each 20 frames, to frame 11600).
+- Two live runs with the same scripted presses can differ, also as Fox. The main thread of the host
+  reads the pad, so a press at a set frame reaches the game at one pad read or at a later one (read
+  41302 or 41311 in the test). The recording has the read, so a replay is always the same.
+- Each of the five characters in each of the six missions, from the mission menu to the result screen,
+  with one lost life in each part. A temporary test patch ends each part early and is not in the code.
+  So the runs show the loads, the starts, the changes of part and the end, but not the full fights.
 - With another temporary patch: a start in the Landmaster and in the Arwing.
-- Falco, Slippy, Peppy and Wolf with `SFASSAULT_STORY_CHARACTER`: the first part of mission 2, and the
-  result screen. Falco also picks up a weapon.
-- Krystal in the first part of missions 3, 4, 6, 7 and 9, to frame 20000.
+- Krystal in missions 6 and 9: she starts where Fox starts, with full health (480). In mission 9 the
+  record of the computer's Krystal is separate. Slippy in mission 3: the same.
+- Live runs with the setting and its recording, two replays of each: Wolf in mission 7 (600 state hashes
+  a run), Slippy in mission 3 (450) and Krystal in mission 9 (450). All replays equal their live runs.
+- A recording from before the other characters were added, with `krystal` in it, still plays Krystal.
 - After a mission with Krystal, mission 2 again with Original: Fox is back.
 
 ## Not tested
@@ -186,12 +216,12 @@ All runs were hidden, in Mission mode. Most use the inputs of the route `katina`
 - No person has played it with this setting on. The boss fight and the real ends of the parts are not played through.
 - The sound: no person has listened to the voice.
 - Story mode, a continue from a story save, Silver and Gold level, and the 60 fps setting on foot.
-- Mods with larger models in mission 2 together with this setting.
-- Missions 3, 4, 6 and 7 after their first part.
+- The hits on a wingman (`0x802A2D40`): no test run hits one. The change comes from the code only.
+- Mods with larger models together with this setting.
+- The real fights of missions 3, 4, 6, 7 and 9 as another character. A character with less health or a
+  lower jump can find a place harder than Fox does. We did not look for a place that they cannot reach.
 
 ## Next steps
 
-1. Let a person play mission 2 to its end as Krystal.
-2. Add Falco, Slippy, Peppy and Wolf to the setting for mission 2. The code is the same.
-3. Test missions 3, 4 and 7 to their ends, then add them.
-4. Find how missions 6 and 9 treat two Krystals, and give the player a record of their own.
+1. Let a person play the missions to their ends, first mission 2 as Krystal.
+2. Look for places that need Fox's jump: Peppy (0.7) and Slippy (0.75) jump lower.

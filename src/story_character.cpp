@@ -9,7 +9,7 @@
 // with the game's own functions:
 //
 // - The number. fn_8001D5B4 stores what sfa_story_character gives (0 with the setting on
-//   Original, and in every mission but the ones below).
+//   Original, and in every mission without a part on foot).
 // - Room. A story mission's area for motions has 0x7D000 bytes, and a mission with a second
 //   character needs up to 0xC52E4. sfa_story_motion_area makes the area as large as in versus,
 //   0xCD000, for such a mission only.
@@ -21,7 +21,6 @@
 // - The end. The result screen keeps the mission's first model pack, which has the portraits,
 //   and removes the packs after it. sfa_story_keep makes it keep one more, since the
 //   character's pack is now the first.
-//
 // - The role. Some places read the pilot's number to know if it is the player: 0, Fox. They are
 //   a wingman's words when the player shoots him, the team's record of health and who destroyed
 //   a target. sfa_story_role gives them 0 for player 1's pilot. The computer's pilots are
@@ -31,9 +30,9 @@
 // so the input log records it and a replay does what its recording did. A mission keeps the
 // character it was loaded with, whatever the setting says later. Not in online play.
 //
-// SFASSAULT_STORY_CHARACTER=<character>[:all] is for tests: another character (1 Falco,
-// 2 Slippy, 3 Krystal, 4 Peppy, 5 Wolf), and with ":all" every on-foot mission. The input log
-// does not record it. SFASSAULT_STORY_LOG=1 prints the packs and the room they leave.
+// SFASSAULT_STORY_CHARACTER=<character> is for tests: 1 Falco, 2 Slippy, 3 Krystal, 4 Peppy,
+// 5 Wolf, whatever the setting says. The input log does not record it. SFASSAULT_STORY_LOG=1
+// prints the packs and the room they leave.
 //
 // The study is docs/dev/story-character.md.
 #include "netplay.h"
@@ -43,7 +42,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 
 extern "C" {
 void fn_80017958(CPU*);  // load a model pack (number)
@@ -56,10 +54,10 @@ namespace {
 
 auto& s_story = settings::choice("game.story_character", "Game/Story", "On-foot character (changes play)",
                                  {"Original", "Falco", "Slippy", "Krystal", "Peppy", "Wolf"}, 0)
-                    .help("Who you play in the on-foot parts of mission 2, Katina. Krystal has her own model, voice, "
-                          "motions, speed and health, as in versus: less health than Fox. The radio talk and the "
-                          "cutscenes stay as they are, with Fox. It counts from the next time the mission loads. Not "
-                          "in online play.")
+                    .help("Who you play in the on-foot parts of the story: missions 2, 3, 4, 6, 7 and 9. Each has their "
+                          "own model, voice, motions, speed and health, as in versus: only Slippy has more health "
+                          "than Fox. The radio talk and the cutscenes stay as they are, with Fox. It counts from the "
+                          "next time a mission loads. Not in online play.")
                     .flags(settings::AffectsGuest | settings::Cheat)
                     .enabled_if([] { return !netplay::wanted(); }, "Not in online play.");
 
@@ -84,10 +82,8 @@ constexpr int kCharacters = 6;
 // The on-foot missions: the level that loads everything, and the last level of the mission.
 struct Mission {
     int first, last;
-    bool done;  // the setting covers it
 };
-constexpr Mission kMissions[] = {{5, 8, true},    {9, 10, false},  {11, 14, false},
-                                 {19, 19, false}, {20, 23, false}, {27, 28, false}};
+constexpr Mission kMissions[] = {{5, 8}, {9, 10}, {11, 14}, {19, 19}, {20, 23}, {27, 28}};  // 2, 3, 4, 6, 7, 9
 
 const bool g_log = getenv("SFASSAULT_STORY_LOG") != nullptr;
 const char* const g_test = getenv("SFASSAULT_STORY_CHARACTER");
@@ -107,9 +103,9 @@ int wanted(const Mission* m) {
     if (!m || netplay::active()) return 0;
     if (g_test) {
         const int ch = atoi(g_test);
-        return ch > 0 && ch < kCharacters && (m->done || strstr(g_test, ":all")) ? ch : 0;
+        return ch > 0 && ch < kCharacters ? ch : 0;
     }
-    return m->done ? s_story.get() : 0;
+    return s_story.get();
 }
 
 int of(uint32_t table) { return (int16_t)mem_r16(table + 2 * g_character); }
