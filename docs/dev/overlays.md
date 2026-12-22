@@ -49,11 +49,19 @@ The measured numbers are in the pull request for #228.
 ## Speedrun timer
 
 Setting: `interface.speedrun_timer` (Off by default). Setting: `interface.timer_corner`
-(Top left, Top right, Bottom left, Bottom right; Top right by default).
+(Top left, Top right, Bottom left, Bottom right, Top centre; Top centre by default).
 
-The timer shows the game time of the run in a corner of the picture. Under it, it shows the
+The timer shows the game time of the run on the picture. Under it, it shows the
 time of the last finished mission. It draws with the menu's text boxes (`menu::labels`), so it
 stays in the same place on the picture at any window size, and it hides while the menu is open.
+
+Where it sits: the default is the top centre. The game's hit counter takes the top right of the
+picture in the Arwing, the Landmaster and on foot. The status panel takes the bottom left, and the
+radar and the target counter take the bottom right. The top centre is free in all three, at 4:3 and at
+16:9 (checked with `GCN_DUMP_WINDOW=1`, which writes the window with the overlays as `window_<n>.png`).
+The performance overlay sits at the top left by default, so the two do not meet. A corner choice is
+pinned to the edge of the whole shown picture (`menu::Label::pin`): at 16:9 it is at the edge of
+the wide picture, not at the edge of the game's 4:3 area. The picture is 640 x 448 guest pixels.
 At the end of each mission, it writes the splits to `saves/splits/<date>-<time>.txt`.
 
 Turn the timer on before the briefing of the first mission. A mission that starts with no briefing
