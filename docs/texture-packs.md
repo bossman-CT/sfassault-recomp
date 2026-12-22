@@ -20,6 +20,7 @@ To go back to the game's own textures, select **Original** in the same place.
 - A texture shows the game's own picture until the pack's picture is ready. The game does not
   stop to load.
 - `Play.bat -Update` does not change the `textures` folder.
+- A [mod](mods.md) can have pictures too. A mod's picture wins over the pack's.
 - The project has no packs and does not download them.
 
 **Texture pack memory** sets how much graphics memory a pack can use. The default is 1024 MB.

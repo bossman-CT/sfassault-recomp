@@ -10,7 +10,7 @@ mechanism, the checks and the log's format.
 | Step | State |
 |---|---|
 | 1. Whole files of the disc | done |
-| 2. The `textures` folder of a mod, through the loader of the texture packs (#14) | to do |
+| 2. The `textures` folder of a mod, through the loader of the texture packs (#14) | done |
 | 3. Single files inside `.pac` and `.fpc` | to do, needs a study of the formats |
 | 4. Text | to do, needs a study of where it is |
 
@@ -35,10 +35,11 @@ The sizes of the game's own buffers are not known. A larger file can be too larg
 ## Test
 
 ```powershell
-python tools\test_mods.py            # needs a build, your disc image, and the routes title-short and fortuna
+python tools\test_mods.py            # needs a build, your disc image, Pillow, and the routes title-short and fortuna
+python tools\test_mods.py textures   # only the pictures
 ```
 
-It makes test mods from your own disc in `build\mods-test`, replays the start of routes hidden, and
+It makes test mods from your own disc, and test pictures from a texture dump, in `build\mods-test`, replays the start of routes hidden, and
 compares the state of the game's memory and the frames. The mods are game data: never commit or
 attach them. gcn-recomp's `gcn_mods_test` tests the refused cases without a disc:
 
