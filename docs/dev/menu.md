@@ -628,6 +628,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Rendering | Draw distance: Original, 2x to 8x, Unlimited (`graphics.draw_distance`, docs/dev/draw-distance.md) | here | #76 |
 | Aspect ratio | Output aspect (4:3, 16:9, 16:10, 21:9, window), replacing the fixed 4:3 letterbox | up | M4 #11 |
 | Aspect ratio | Widescreen projection; HUD placement (centered 4:3, stretched, at the edges); culling margin | here | M4 #11 |
+| HUD | HUD scale, 0.75x to 1.5x, Original by default (`graphics.hud_scale`, docs/dev/hud-scale.md) | here (the gate and the marker list), up (the scaling) | #223 |
 | Frame rate | Target rate (native, 60, 120, 144, unlimited) through `recomp/steps.txt` and `step_set_scale`. Done: 60 / 120 (`graphics.frame_rate`, docs/dev/frame-rate.md) | up (mechanism), here (which modes allow what) | M4 #12 |
 | Upscaling | Off or FSR 1 (`graphics.upscaling`), FSR sharpness (`graphics.fsr_sharpness`), render resolution below the window with Match window (`graphics.fsr_render`). Done: FSR 1 (gcn-recomp `docs/graphics.md`, "Upscaling"). DLSS and temporal upscaling where motion vectors allow: not yet | up | M4 #13 |
 | Textures | Texture pack: Original or a folder in `textures` (`graphics.texture_pack`); texture memory limit (`graphics.texture_memory`). Dump: Developer > Textures (`dev.dump_textures`). Done (docs/texture-packs.md) | up | #14 |
