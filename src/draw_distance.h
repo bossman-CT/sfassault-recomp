@@ -18,5 +18,7 @@ void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns);
 // A part of the extra drawing is done (the pass, the second flush, a stretch of the walk): its host
 // time. With the callbacks' it tells adaptive draw distance what drawing an object more costs.
 void pass_done(uint64_t ns);
+// Of that, what the guest thread waited for the pass's worker threads: it has no CPU time there.
+void pass_waited(uint64_t ns);
 
 }  // namespace draw_distance

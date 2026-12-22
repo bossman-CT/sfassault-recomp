@@ -109,7 +109,7 @@
 # per node; the console never took one for a node the second pass added.
 # At the walk's start the second pass's segments are spliced into the queues (the loop's
 # counter is set to 0 here), and put back when it is done.
-8017522C ~0DDD { void sfassault_walk_begin(void); sfassault_walk_begin(); c->r[29] = 0x0u; }
+8017522C ~0DDD { void sfassault_walk_begin(CPU*); sfassault_walk_begin(c); c->r[29] = 0x0u; }
 80175238 ~6618 { void sfassault_walk_node(uint32_t); sfassault_walk_node(c->r[30]); c->r[3] = LD32(c->r[30]); }
 8017524C ~BA53 { int sfassault_walk_next(uint32_t); if ((!CRB(2))) { if (!sfassault_walk_next(c->r[30])) IRQ_CHECK(); goto L_80175238; } }
 80175250 ~0DBD { void sfassault_walk_leave(void); sfassault_walk_leave(); c->r[29] = c->r[29] + (uint32_t)1; }

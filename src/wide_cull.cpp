@@ -88,8 +88,8 @@ bool logging() {
 bool s_valid;
 float s_wide[2][4];
 
-// Counts for the log.
-uint64_t s_tested, s_marked, s_drawn, s_mismatch, s_widened;
+// Counts for the log (the guest thread's: a worker thread of the second pass counts its own).
+SP_LOCAL uint64_t s_tested, s_marked, s_drawn, s_mismatch, s_widened;
 
 float plane_distance(const float p[4], const float v[3]) { return p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3]; }
 float game_plane_distance(int i, const float v[3]) {
@@ -173,6 +173,7 @@ void restore_view(const SavedView& saved) {
 // as the game does, with the x row narrowed by the factor gcn-recomp narrows a wide frame's x
 // by (3/4 at 16:9), which makes them the wide frame's planes.
 extern "C" void sfa_cull_planes(double m0, double m32, double m44, double k2, double k1, double k0) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     const float aspect = view_aspect();
     s_valid = aspect > 4.0f / 3.0f + 1e-3f;
     if (!s_valid) return;
@@ -190,7 +191,7 @@ extern "C" void sfa_cull_planes(double m0, double m32, double m44, double k2, do
 }
 
 // fn_80180F0C builds an orthographic view's planes instead: no wide planes for it.
-extern "C" void sfa_cull_planes_ortho() { s_valid = false; }
+extern "C" void sfa_cull_planes_ortho() { SECOND_PASS_REFUSE_ON_WORKER(); s_valid = false; }
 
 // A sphere test's verdict where its paths meet (recomp/patches.txt): culled (1) or drawn (0),
 // with the sphere's address. Returns the verdict the drawing goes on with.

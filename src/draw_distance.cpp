@@ -273,6 +273,7 @@ struct Adaptive {
     double actor_ms = 0.0, actor_kb = 0.0;    // the actors' extra drawing a frame, smoothed
     uint64_t frame_actor_ns = 0, frame_actor_bytes = 0;  // this guest frame's so far (drawn_in_pass)
     uint64_t frame_calls_ns = 0;              // every callback's of the second pass
+    uint64_t frame_wait_ns = 0;               // the guest thread's wait for the pass's workers
     uint64_t frame_extra_ns = 0;              // and all the extra drawing's (pass_done)
     double base_ms = 0.0, base_dev = 0.0;     // the guest thread's time a frame without it, smoothed
     double over_share = 0.3;                  // what the extra drawing costs more than its callbacks
@@ -307,7 +308,7 @@ struct Obj {
 };
 std::vector<Obj> s_objs;
 Obj* find_obj(uint32_t object) {
-    static size_t last;  // the share functions ask for the same object many times in a row
+    static SP_LOCAL size_t last;  // the share functions ask for the same object many times in a row
     if (last < s_objs.size() && s_objs[last].object == object) return &s_objs[last];
     for (size_t i = 0; i < s_objs.size(); i++)
         if (s_objs[i].object == object) {
@@ -472,7 +473,9 @@ void measure_room(double busy_ms, double rate_ms) {
     const double extra_ms = d.frame_extra_ns / 1e6, calls_ms = d.frame_calls_ns / 1e6;
     const double k = 1.0 - std::exp(-frame_s / kBaseTau);
     if (calls_ms > 0.5) {
-        const double over = std::clamp((extra_ms - kPassFixedMs) / calls_ms - 1.0, 0.0, 1.5);
+        // Below 0 when worker threads run a part of the callbacks (SFASSAULT_PASS_WORKERS): the pass
+        // then takes the guest thread less than their sum.
+        const double over = std::clamp((extra_ms - kPassFixedMs) / calls_ms - 1.0, second_pass::worker_count() > 1 ? -0.8 : 0.0, 1.5);
         d.over_share += (over - d.over_share) * k;
     }
     if (busy_ms > 0.0) {
@@ -564,9 +567,10 @@ void choose_objects(double frame_s) {
 void adapt(uint32_t guest_frame) {
     static double busy_at;
     const double busy_now = thread_cpu_ms();
-    const double busy_ms = busy_at > 0.0 && busy_now > busy_at ? busy_now - busy_at : 0.0;  // the frame just done
-    busy_at = busy_now;
     Adaptive& d = s_adapt;
+    // The frame just done, with its wait for the pass's workers.
+    const double busy_ms = busy_at > 0.0 && busy_now > busy_at ? busy_now - busy_at + d.frame_wait_ns / 1e6 : 0.0;
+    busy_at = busy_now;
     if (FILE* f = adaptive_log()) {  // the frame just done: what was drawn, and what was held back
         fprintf(f, "%u %u %lld %.3f %.3f %.3f %.3f %.3f %zu", guest_frame, d.frame, (long long)d.at, d.ema_ms,
                 d.room_ms, d.limit_ms < kNoLimit ? d.limit_ms : -1.0, d.factor, d.actor_factor, s_marked.size());
@@ -700,7 +704,7 @@ void adapt(uint32_t guest_frame) {
     }
     d.frame = frame;
     d.at = at;
-    d.frame_actor_ns = d.frame_actor_bytes = d.frame_calls_ns = d.frame_extra_ns = 0;
+    d.frame_actor_ns = d.frame_actor_bytes = d.frame_calls_ns = d.frame_extra_ns = d.frame_wait_ns = 0;
     d.factor = top;
     // Unlimited (hidden, for tests) shrinks from 8x.
     d.actor_factor = d.actors >= 1.0 ? top : 1.0 + (std::min(top, (double)kShownMax) - 1.0) * d.actors;
@@ -811,22 +815,23 @@ Obj* chosen_object() {
 // at full strength (almost faded out, it is skipped), so the game's own pass draws it faded,
 // as on the console, and the second pass draws it again at full strength. The faded copy
 // blends over the full one, which looks the same.
-CPU s_copy;
-bool s_shadow;
-double s_shadow_scale = 1.0;  // what the shadow's reads are multiplied by
-double s_pending = -1.0;      // the shadow's share
-bool s_pending_on;
-double s_pending_size = 0.0;  // the model's size on the screen
-Obj* s_pending_obj;           // the object of the shadow's share, with the option at work
-double s_pending_strip = -1.0;  // the share at Original's distance in the wide view, for one held back
-double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
+// SP_LOCAL (second_pass.h): each worker thread of the second pass has its own.
+SP_LOCAL CPU s_copy;
+SP_LOCAL bool s_shadow;
+SP_LOCAL double s_shadow_scale = 1.0;  // what the shadow's reads are multiplied by
+SP_LOCAL double s_pending = -1.0;      // the shadow's share
+SP_LOCAL bool s_pending_on;
+SP_LOCAL double s_pending_size = 0.0;  // the model's size on the screen
+SP_LOCAL Obj* s_pending_obj;           // the object of the shadow's share, with the option at work
+SP_LOCAL double s_pending_strip = -1.0;  // the share at Original's distance in the wide view, for one held back
+SP_LOCAL double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
 
 // Widescreen (issue #149): fn_80068C7C also tests the model against the game's 4:3 view
 // (wide_cull.h), so a model wholly in a strip widescreen adds is "not in view". In the game's
 // own pass the shadow evaluation sees the wide frame's view, and a model only it draws marks
 // its object as draw distance does; in the second pass the call itself sees the wide view.
-wide_cull::SavedView s_wide_view;  // the camera's own view, while the second pass's call runs
-uint32_t s_game_drew = 0;          // second pass: the object whose model the game drew at full
+SP_LOCAL wide_cull::SavedView s_wide_view;  // the camera's own view, while the second pass's call runs
+SP_LOCAL uint32_t s_game_drew = 0;          // second pass: the object whose model the game drew at full
 void end_wide_view() {
     wide_cull::restore_view(s_wide_view);
     s_wide_view = wide_cull::SavedView();
@@ -880,9 +885,14 @@ static double shadow_share(CPU* c, void (*fn)(CPU*), int range_arg, double scale
     const bool widened = widen && wide_cull::widen_view(&view);
     second_pass::Timed timed(second_pass::kTimeShadow);
     s_shadow = true;
-    const uint64_t count = g_vcount;
+#ifdef GCN_THREAD_CONTEXT
+    volatile uint64_t& clock = *t_gcn.vcount;  // the thread's own clock (a worker's, in the pass)
+#else
+    volatile uint64_t& clock = g_vcount;
+#endif
+    const uint64_t count = clock;
     fn(&s_copy);
-    g_vcount = count;
+    clock = count;
     s_shadow = false;
     if (widened) wide_cull::restore_view(view);
     return s_copy.f[1].d;
@@ -1008,6 +1018,7 @@ extern "C" double sfassault_draw_range_grid(double v) {
 namespace draw_distance {
 
 void pass_done(uint64_t ns) { s_adapt.frame_extra_ns += ns; }
+void pass_waited(uint64_t ns) { s_adapt.frame_wait_ns += ns; }
 
 void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns) {
     if (adaptive_log()) s_drawn.push_back({object, (uint32_t)std::min<uint64_t>(ns, ~0u)});

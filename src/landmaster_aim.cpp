@@ -24,6 +24,7 @@
 // The speeds are settings the guest reads, latched at a frame boundary and logged in the input
 // log, so a replay plays with the speeds its recording had.
 #include "runtime.h"
+#include "second_pass.h"
 #include "settings.h"
 
 #include <cfloat>
@@ -80,6 +81,7 @@ Carry& carry_of(uint32_t obj, int axis) {
 // scaled by the step scale and, for the pitch, the vertical speed; the fraction the truncation
 // drops is added back next time.
 extern "C" void sfassault_lm_step(CPU* c, int d, int k, int v, int o, int obj, int axis) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     const double speed = axis == 1 ? (double)s_speed_y.get() : 1.0;
     const double scale = step_scale() * speed;
     if (scale == 1.0) {
@@ -99,6 +101,7 @@ extern "C" void sfassault_lm_step(CPU* c, int d, int k, int v, int o, int obj, i
 // The store of the X input that turns the hull (fn_8002FDD0, +0x1B0): f[d] = f[a] * f[b], the
 // stick's X times the game's constant, scaled by the horizontal speed.
 extern "C" void sfassault_lm_input_mul(CPU* c, int d, int a, int b) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     const double speed = s_speed_x.get();
     set_single(c, d, speed == 1.0 ? c->f[a].d * c->f[b].d : c->f[a].d * c->f[b].d * speed);
 }

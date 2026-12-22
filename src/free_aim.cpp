@@ -23,6 +23,7 @@
 #include "netplay.h"
 #include "onfoot_modern.h"
 #include "runtime.h"
+#include "second_pass.h"
 #include "settings.h"
 #include "vehicle_aim.h"
 
@@ -368,6 +369,7 @@ bool camera_free() { return s_camera.get() == 1 && !netplay::active(); }
 // The patch at 8003F868, in fn_8003F224 (the camera task's update), right after it has copied
 // its controllers' blended result into the task (r30).
 extern "C" void sfa_freecam_orbit(CPU* c) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     using namespace free_aim;
     const uint32_t cam = c->r[30];
     const uint32_t player = peek(cam + kCamPlayer);
@@ -465,6 +467,7 @@ Reticle g_reticle;
 // the reticle point moves to that point (sfa_freeaim_reticle), so the reticle and the lock
 // search's box sit at the centre of the screen. With Camera = Original, it returns at once.
 extern "C" void sfa_freeaim_lock(CPU* c) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     using namespace free_aim;
     g_reticle.on = false;
     if (!camera_free()) return;
@@ -487,12 +490,13 @@ extern "C" void sfa_freeaim_lock(CPU* c) {
 }
 
 // After that call: the reticle point is only for that one search.
-extern "C" void sfa_freeaim_lock_done(void) { free_aim::g_reticle.on = false; }
+extern "C" void sfa_freeaim_lock_done(void) { SECOND_PASS_REFUSE_ON_WORKER(); free_aim::g_reticle.on = false; }
 
 // The patch at 800337F0, in fn_800335CC, after it has put the reticle point (r1+108) at the
 // gun plus the aim direction times the reticle distance, before it projects it onto the
 // screen. The lock search's box is centred there.
 extern "C" void sfa_freeaim_reticle(CPU* c) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     using namespace free_aim;
     if (!g_reticle.on) return;
     g_reticle.on = false;
@@ -632,6 +636,7 @@ const bool g_hooked = (settings::on_guest_frame(log_frame), true);
 // The patch at 8003F144, in fn_8003ED3C, just before it builds a player's view from the
 // camera task (r31). Only the probe uses it.
 extern "C" void sfa_freecam_view(CPU* c) {
+    SECOND_PASS_REFUSE_ON_WORKER();
     const uint32_t cam = c->r[31];
     const uint32_t player = free_aim::peek(cam + 0x114);
     if (player < 4) free_aim::g_camera[player] = cam;

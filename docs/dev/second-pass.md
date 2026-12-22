@@ -271,6 +271,21 @@ A register that a patch or a hook reads or writes is still in the CPU struct at 
   frames and in the pass's parts: the whole pass, making the journal and ending it, the
   callbacks, the second flush, the queue walk and the shadow evaluations of the share
   functions, each with how many times a frame it ran.
+- `SFASSAULT_THREAD_STUDY=1` prints, every 120 guest frames, what a pass on worker threads
+  would cost: the pages of RAM changed since the last pass, the time to copy them or all of
+  RAM, and the host time from the pass's end to the next flush and to the walk
+  (`docs/dev/second-pass-threads.md`). It adds about 1.7 ms a frame.
+- `SFASSAULT_FLUSH2_AT_WALK=1` runs the second flush at the start of the walk, not at the
+  game's next flush (`docs/dev/second-pass-threads.md`). Guest state and pictures are the same.
+- `SFASSAULT_PASS_WORKERS=<n>`, in a build configured with `-DGCN_THREAD_CONTEXT=ON`, splits
+  each pass over n threads: the guest thread and n - 1 more, each on its own copy of RAM
+  (`docs/dev/second-pass-threads.md`). A pass whose parts can't be used runs again on the guest
+  thread alone. With `SFASSAULT_SECOND_PASS_LOG=1`, a `[pass workers]` line every 600 frames
+  counts both, with the last reason, and a second line counts the parts that started with a draw
+  state other than the part before left.
+- `SFASSAULT_PASS_CHECK=<n>` (with `SFASSAULT_PASS_WORKERS=2` or more), every n frames, tries
+  every place where the pass can be split and prints what the split changes. Slow; nothing of
+  it is drawn (`docs/dev/second-pass-threads.md`).
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. Each callback also gets its host time and display-list bytes:
