@@ -686,7 +686,9 @@ the card up (an "unlock" backup in `saves\backups`, see [Save data](#save-data))
 set in both of the game's copies of its save
 body at the end of a guest frame, once a save is loaded, and the game writes them at its next
 save with its own checksum. Using one sets `cheats.unlocks_used` (the `Cheat` flag; hidden, kept
-in settings.txt). Not in netplay.
+in settings.txt). Not in netplay. The input log holds each request as the hidden setting
+`cheats.unlock_request`, so a replay unlocks the same content at the same frame (#213). A
+recording of an older build does not hold it: from an unlock on, its replay can go another way.
 
 Every entry here carries the `Cheat` flag, which turns on the speedrun page's "modified run"
 marker.

@@ -21,6 +21,8 @@
 //   settings.txt, since the card stays changed.
 // - Only on the card a normal run plays on: not in netplay (the other player's game would
 //   differ) and not in a replay (it plays on a copy, and would differ from its recording).
+// - The input log holds each request (cheats.unlock_request, below), so a replay sets the same
+//   flags at the same frame.
 //
 // SFASSAULT_UNLOCK=<frame>:<what>,... (the names in kUnlocks, or all) presses the buttons at
 // that submitted frame, without the menu, for tests. SFASSAULT_UNLOCK_LOG=1 prints each step.
@@ -71,9 +73,9 @@ void missions(uint32_t player) { mem_w8(player + 0x14, kMissions); }
 // new story starts with.
 auto& s_story = settings::slider("cheats.story_mission", "Cheats/Unlocks/Story", "Story mission", 10, 2, 10)
                     .help("The mission for the button below.");
-std::atomic<int> g_story{10};
+int g_story = 10;  // guest thread: the mission of the request being done
 void story(uint32_t player) {
-    mem_w8(player + 0x13, (uint8_t)(g_story.load(std::memory_order_relaxed) - 1));
+    mem_w8(player + 0x13, (uint8_t)(g_story - 1));
     if ((int8_t)mem_r8(player + 0x12) <= 0) mem_w8(player + 0x12, 4);
 }
 
@@ -108,6 +110,7 @@ constexpr Unlock kUnlocks[] = {
     {"story", players<story>, true},    // changes the Continue point, so not in "all"
 };
 constexpr uint32_t kAll = (1u << (sizeof(kUnlocks) / sizeof(kUnlocks[0]) - 1)) - 1;
+constexpr uint32_t kAny = (1u << (sizeof(kUnlocks) / sizeof(kUnlocks[0]))) - 1;
 constexpr uint32_t bit(const char* name) {
     for (size_t i = 0; i < sizeof(kUnlocks) / sizeof(kUnlocks[0]); i++) {
         const char *a = kUnlocks[i].name, *b = name;
@@ -122,6 +125,19 @@ auto& s_used = settings::toggle("cheats.unlocks_used", "Cheats/Unlocks", "Unlock
                    .flags(settings::Cheat)
                    .visible_if([] { return false; });
 
+// What the buttons ask of the guest: a setting that the guest reads, so the input log holds each
+// request with the frame it was taken at, and a replay sets the same bytes at the same frame.
+// Without it a replay went on with the content locked: on Select Stage the same presses then
+// chose another stage (issue #213). The value: the unlocks (bits 0 to 7, the order of kUnlocks),
+// the story's mission (bits 8 to 11) and a count of the requests, so that each one is a change.
+constexpr int kStoryShift = 8, kCountShift = 12, kCountMax = 0x3FFFF;
+static_assert(sizeof(kUnlocks) / sizeof(kUnlocks[0]) <= kStoryShift);
+auto& s_request = settings::slider("cheats.unlock_request", "Cheats/Unlocks", "Unlock request", 0, 0,
+                                   (kCountMax << kCountShift) | 0xFFF)
+                      .help("What the buttons on Cheats > Unlocks ask of the game. For recordings only.")
+                      .flags(settings::Cheat | settings::AffectsGuest | settings::RunOnly)
+                      .visible_if([] { return false; });
+std::atomic<int> g_taken{0};         // the last request the guest took
 std::atomic<uint32_t> g_pending{0};  // unlocks asked for, not yet set
 std::atomic<uint32_t> g_frame{0};    // the last guest frame: the count GCN_INPUT keys on
 bool g_backed_up = false;            // main thread
@@ -147,8 +163,12 @@ void ask(uint32_t mask) {
         if (b.made) fprintf(stderr, "[unlock] card backed up to %s\n", b.path.c_str());
         g_backed_up = true;
     }
-    if (mask & bit("story")) g_story.store(s_story.get(), std::memory_order_relaxed);
-    g_pending.fetch_or(mask);
+    // The menu holds the game, so several buttons can be used before the guest takes a request:
+    // each new one then holds the others too.
+    const int last = (int)s_request.value(), now = last != g_taken.load() ? last : 0;
+    const int mission = mask & bit("story") ? s_story.get() : now >> kStoryShift & 0xF;
+    const int count = (last >> kCountShift) % kCountMax + 1;
+    s_request.set(count << kCountShift | mission << kStoryShift | (now & 0xFF) | (int)mask);
     if (!s_used.get()) s_used.set(true);
     if (g_log) fprintf(stderr, "[unlock] asked for %X\n", mask);
 }
@@ -156,6 +176,12 @@ void ask(uint32_t mask) {
 // The guest thread, at the end of each guest frame.
 void frame(uint32_t frame) {
     g_frame.store(frame, std::memory_order_relaxed);
+    const int request = s_request.get();
+    if (request != g_taken.load(std::memory_order_relaxed)) {
+        if (const int mission = request >> kStoryShift & 0xF) g_story = mission;
+        g_pending.fetch_or((uint32_t)request & kAny);
+        g_taken.store(request);
+    }
     const uint32_t pending = g_pending.load(std::memory_order_relaxed);
     if (!pending || !save_loaded()) return;
     const bool has_player = mem_r32(kLive + kPlayerCount) != 0;

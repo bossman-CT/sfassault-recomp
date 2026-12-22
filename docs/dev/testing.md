@@ -46,12 +46,12 @@ crash, and the game's error line is shown). The frame comparison needs Pillow
 
 A visual fix should show up as `CHANGED` in the places it was meant to, and nowhere else.
 
-Frames are numbered by the frames presented. A renderer held up for 2 s (a shader build in the
-first run of a new build, a busy PC) used to drop a frame, and every frame after it was then
-numbered one too low: a baseline made that way showed `CHANGED` from there on (the same pictures,
-a frame or two apart), though the game ran the same. While frames are dumped the game now waits
-for the renderer instead, and prints `[gx] the renderer took no frame for 2 s` when it does. A
-baseline made with an older build may still have the shift: record it again.
+Frames are numbered by the frames presented. The game waits for a renderer that is late (a shader
+build in the first run of a new build, a busy PC), and prints `[gx] the renderer took no frame for
+2 s: waiting for it` when that takes long. An older build dropped a frame after 2 s: every frame
+after it was numbered one too low. A baseline made that way shows `CHANGED` from there on (the
+same pictures, a frame or two apart). Record it again. Before #213, a run without frame dumps
+could also part from its recording there, because the game then read a depth of 0.
 
 ## Playthrough review: mark it now, look later
 
@@ -181,3 +181,26 @@ screenshot instead.
   `the replay has parted from its recording` when it notices. Rendering changes don't
   affect replays. Audio changes usually don't, though the game does read some audio state
   (the talking portraits follow a bus's level).
+- **An unlock in an old recording.** A build from before #213 did not record the buttons on
+  Cheats > Unlocks. The replay then keeps the content locked, so the same presses choose another
+  character or stage. The replay parts when the match loads. To repair a copy of such a
+  recording, add this line after the `setting 0` lines: `setting <frame> cheats.unlock_request
+  <value>`. The value is 4096 plus 1 for Peppy, 2 for Wolf, 4 for every stage, 8 for every rule
+  and 127 for Everything. Use what the player unlocked, at the time of the press: a row of
+  pilots or stages with more places moves the cursor to another one. The presses in
+  `inputs.txt` show the time, as a pause between them on Select Player or Select Stage. The
+  card that the session saved at its end shows what was unlocked. A wrong value or frame parts
+  at the match load. In the run's log (`last-run.log`), `[unlock] card backed up` shows that a
+  button was used, but only when no equal backup existed.
+- **A picture shape that is not the recording's.** The game reads the depth of the picture (light
+  flares). The aspect ratio moves the points that it reads, so the state hashes of a replay at
+  4:3 and a recording at 16:9 can differ. For a strict comparison, replay with the aspect ratio
+  of the recording.
+- **Adaptive draw distance in a late live run.** The extra scenery is in the depth that the game
+  reads. A late live run draws less of it, and a fast replay draws all of it. Some state hashes
+  then differ, while the clock and the polls stay equal, and the run joins again. For a strict
+  comparison, record with `graphics.adaptive_draw_distance` off. Or write the run's choices with
+  `SFASSAULT_ADAPTIVE_LOG=<file>` and replay with `SFASSAULT_ADAPTIVE_REPLAY=<file>`.
+- **A recording made during a replay by an old build.** Before #213, such a recording (a route
+  that you played on from) lacked the replayed part's clock jumps, poses and settings, and
+  started the console's clock at another time. It does not replay exactly. Record it again.
