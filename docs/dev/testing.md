@@ -186,7 +186,7 @@ screenshot instead.
   character or stage. The replay parts when the match loads. To repair a copy of such a
   recording, add this line after the `setting 0` lines: `setting <frame> cheats.unlock_request
   <value>`. The value is 4096 plus 1 for Peppy, 2 for Wolf, 4 for every stage, 8 for every rule
-  and 127 for Unlock all. Use what the player unlocked, at the time of the press: a row of
+  and 127 for Everything. Use what the player unlocked, at the time of the press: a row of
   pilots or stages with more places moves the cursor to another one. The presses in
   `inputs.txt` show the time, as a pause between them on Select Player or Select Stage. The
   card that the session saved at its end shows what was unlocked. A wrong value or frame parts
