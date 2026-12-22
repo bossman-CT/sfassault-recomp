@@ -29,8 +29,10 @@ auto& s_on = settings::toggle("interface.speedrun_timer", "Interface/Overlays", 
                        "in loads, briefings, results or the pause screen. Turn it on before the briefing of the "
                        "first mission. See docs/dev/overlays.md for the rule.");
 auto& s_corner = settings::choice("interface.timer_corner", "Interface/Overlays", "Speedrun timer corner",
-                                  {"Top left", "Top right", "Bottom left", "Bottom right"}, 1)
-                     .help("Which corner of the picture the speedrun timer sits in.");
+                                  {"Top left", "Top right", "Bottom left", "Bottom right", "Top centre"}, 4)
+                     .help("Where the speedrun timer sits on the picture. Top centre is the default: the game's own "
+                           "counters take the top right and the bottom corners, and the performance overlay sits at "
+                           "the top left. A corner is at the edge of the whole picture, also in a wide one.");
 
 // The guest's memory (addresses only; see src/game_mode.cpp for the first two).
 constexpr uint32_t kPaused = 0x80386B04u;      // the pause screen is up
@@ -273,15 +275,23 @@ void timer_labels(std::vector<menu::Label>& out) {
         clock = g_shown_clock.empty() ? "0:00.000" : g_shown_clock;
         split = g_shown_split;
     }
+    static const bool demo = getenv("SFASSAULT_SPEEDRUN_DEMO") != nullptr;  // a test aid: the split line, for a picture
+    if (demo && split.empty()) split = "M9 24:51.732";
     const int corner = (int)s_corner.value();
-    // The text's width is not known here: about 0.62 of its height a character.
+    // The picture is 640 x 448 guest pixels. The text width is not known here: about 0.62 of its height a character.
     auto place = [&](const std::string& text, float size, float row) {
         menu::Label l;
         l.text = text;
         l.size = size;
         const float w = 0.62f * size * (float)text.size() + 10.0f, h = size + 6.0f, margin = 12.0f;
-        l.x = (corner & 1) ? 640.0f - margin - w / 2 : margin + w / 2;
-        l.y = (corner & 2) ? 480.0f - margin - h / 2 - row : margin + h / 2 + row;
+        if (corner == 4) {
+            l.x = 320.0f;  // the middle of the picture
+        } else {
+            // Pinned to the edge of the whole shown picture: at 16:9 that is past the game's own 4:3 area.
+            l.pin = (corner & 1) ? menu::Label::RightEdge : menu::Label::LeftEdge;
+            l.x = margin + w / 2;
+        }
+        l.y = (corner & 2) ? 448.0f - margin - h / 2 - row : margin + h / 2 + row;
         out.push_back(l);
     };
     place(clock, 22.0f, 0.0f);
