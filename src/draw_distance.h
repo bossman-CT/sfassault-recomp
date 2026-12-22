@@ -15,8 +15,8 @@ bool game_drew_model();
 // cutting the ships could help a late frame.
 void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns);
 
-// After each second pass: its whole host time. Less the actors' callbacks, it is the scenery's
-// extra drawing: adaptive draw distance cuts the scenery only while that costs enough.
+// A part of the extra drawing is done (the pass, the second flush, a stretch of the walk): its host
+// time. With the callbacks' it tells adaptive draw distance what drawing an object more costs.
 void pass_done(uint64_t ns);
 
 }  // namespace draw_distance
