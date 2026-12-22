@@ -44,8 +44,14 @@
 // frames now shows a black frame, and the new picture fades in over 0.2 s
 // (render_set_aspect_fade). Changes next to a black frame, such as at a mission's start,
 // show as before. At 4:3 the aspect never changes, so nothing fades.
-// See docs/dev/widescreen.md.
+// The HUD scale (issue #223, Graphics > HUD scale) scales the HUD about the corner or edge it
+// sits at, in gcn-recomp (render_set_hud_scale). The renderer scales the 2D draws of a frame
+// that has a scene; this file turns it on while a mission or a versus match runs and says
+// which textures are markers over a point of the scene, which scale about their own centre.
+// See docs/dev/widescreen.md and docs/dev/hud-scale.md.
+#include "game_mode.h"
 #include "gx/render_gl.h"
+#include "settings.h"
 
 #include <cstdint>
 
@@ -60,8 +66,54 @@ constexpr uint64_t kSceneMarkers[] = {
     0x2e9c66f818445369, 0xcd9bbec80747f48d, 0x6432a6aacfad6180, 0x1960c099b160fc53,
     0x209ac4fb2f3eebed, 0x5d444f2a66b55532, 0xfcf23dabf96043ca, 0x49ecec18027be227,
     0xeb16cf3aa5e9b4d6, 0x9c73aa5e639f09ec,
-    0x8a85e8f1917f2a67, 0xc8f5138dc68de8a3,  // cutscene dialogue box: the strip, the right cap
 };
+// Pieces of the on-foot reticle that never cross the split: the ammo ladder and its tick, the
+// bracket's sides and its corner arrows. They scale about the reticle's centre with the rest.
+constexpr uint64_t kReticlePieces[] = {
+    0xc66224a1213a2270, 0xe049de1e4af009f9, 0x4ce4fe4ba65a462d, 0x1731182559f9d987,
+};
+// The reticle's circle and brackets and the lock-on brackets: the centre of a marker is the
+// middle of these, and its other pieces scale about it.
+constexpr uint64_t kMarkerCores[] = {
+    0xfd76946037015a35, 0x0f173a78621357ac, 0x3372c4b30e503d77, 0x8cf5a057de96756a,
+};
+// The cutscene dialogue box's textures. Centred with the scene's markers, but part of the HUD:
+// the box scales about its own anchor, not about each tile's centre.
+constexpr uint64_t kDialogueBox[] = {
+    0x8a85e8f1917f2a67, 0xc8f5138dc68de8a3,  // the strip, the right cap
+};
+
+// ---- HUD scale ----
+const char* hud_format(float v) { return v > 0.995f && v < 1.005f ? "Original" : "%.2fx"; }
+void hud_relabel(float v);
+auto& s_hud_scale = settings::slider("graphics.hud_scale", "Graphics/HUD", "HUD scale", 1.0f, 0.75f, 1.5f)
+                        .step(0.05)
+                        .format("Original")
+                        .help("The size of the HUD in a mission or a versus match: the shield and boost bars, "
+                              "bombs, radar, reticle, lock-on box, score and timer, and the talk box. Each part "
+                              "grows or shrinks about the corner or edge it sits at, so a larger HUD grows towards "
+                              "the middle and stays on screen. Original is the game's own size. The menus, the "
+                              "pause screen and the cutscenes' movies are not changed.")
+                        .on_change(hud_relabel);
+void hud_relabel(float v) { s_hud_scale.format(hud_format(v)); }
+
+// Applied at the end of each guest frame, so it follows the game into and out of a mission,
+// and the pause screen shows as the game drew it.
+struct HudScale {
+    HudScale() {
+        constexpr unsigned kM = sizeof(kSceneMarkers) / sizeof(kSceneMarkers[0]), kR = sizeof(kReticlePieces) / sizeof(kReticlePieces[0]);
+        static uint64_t pivots[kM + kR];
+        for (unsigned i = 0; i < kM; i++) pivots[i] = kSceneMarkers[i];
+        for (unsigned i = 0; i < kR; i++) pivots[kM + i] = kReticlePieces[i];
+        gx::render_set_hud_pivot_textures(pivots, kM + kR);
+        gx::render_set_hud_core_textures(kMarkerCores, sizeof(kMarkerCores) / sizeof(kMarkerCores[0]));
+        settings::on_guest_frame([](uint32_t) {
+            static bool labelled;
+            if (!labelled) { labelled = true; hud_relabel(s_hud_scale.get()); }
+            gx::render_set_hud_scale(game_mode::hud_shown() ? s_hud_scale.get() : 1.0f);
+        });
+    }
+} s_hud;
 
 struct WidescreenHud {
     WidescreenHud() {
@@ -69,7 +121,12 @@ struct WidescreenHud {
         gx::render_set_wide_split_views(true);
         gx::render_set_wide_scene_scissor(0.9f);
         gx::render_set_aspect_fade(0.2f);
-        gx::render_set_wide_centred_textures(kSceneMarkers, sizeof(kSceneMarkers) / sizeof(kSceneMarkers[0]));
+        // The markers and the dialogue box stay centred, with the scene.
+        constexpr unsigned kM = sizeof(kSceneMarkers) / sizeof(kSceneMarkers[0]), kD = sizeof(kDialogueBox) / sizeof(kDialogueBox[0]);
+        static uint64_t all[kM + kD];
+        for (unsigned i = 0; i < kM; i++) all[i] = kSceneMarkers[i];
+        for (unsigned i = 0; i < kD; i++) all[kM + i] = kDialogueBox[i];
+        gx::render_set_wide_centred_textures(all, kM + kD);
     }
 } s_widescreen_hud;
 }  // namespace

@@ -33,6 +33,11 @@ bool vehicle_in_reach(int player);
 enum class Scope { Unknown, Off, On };
 Scope scope_of(int player);
 
+// Whether a mission or a versus match is on screen and running: the game is not paused and at
+// least one player has a pilot. The HUD is drawn then (issue #223); the title, the menus, the
+// briefing, the pause screen and loading are not.
+bool hud_shown();
+
 // The front end's screen, while it takes input: the title ("Press Start") or the main menu
 // after it (Single Mode, VS Mode, Options, Bonus Game). Other for anything else, the menus
 // behind the main menu and the moments a screen comes or goes included.
