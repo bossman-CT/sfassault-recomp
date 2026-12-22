@@ -13,7 +13,7 @@ mechanism, the checks and the log's format. The packed files of this game are in
 | 1. Whole files of the disc | done |
 | 2. The `textures` folder of a mod, through the loader of the texture packs (#14) | done |
 | 3. Single files inside `.pac` and `.fpc` | done ([below](#how-the-loader-changes-a-pack)) |
-| 4. Text | to do, needs a study of where it is |
+| 4. Text | to do. The study of it is in [text.md](text.md) |
 
 Code is not planned. The game's 23 `.rel` files and `main.dol` are recompiled at build time, so a
 changed copy could not run.
