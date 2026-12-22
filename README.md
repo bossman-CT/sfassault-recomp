@@ -145,9 +145,10 @@ settings.
 ## Status
 
 **Playable start to finish on Windows.** The whole game has been played through on this port,
-from the first mission to the credits. There's no packaged release yet: you build it yourself
-from your own disc (below). See [docs/status.md](docs/status.md) for the roadmap and known
-problems, and the [issues](../../issues) for what's being worked on.
+from the first mission to the credits. The [releases](../../releases) contain no game: `Play.bat`
+builds it on your PC from your own disc ([Quick start](#quick-start-windows)). See
+[docs/status.md](docs/status.md) for the roadmap and known problems, and the
+[issues](../../issues) for what's being worked on.
 
 **Works today:**
 - Native Windows build, no emulator
@@ -162,15 +163,23 @@ problems, and the [issues](../../issues) for what's being worked on.
 - The console's own system font, from your own IPL dump ([System font](#system-font))
 - Keyboard and up to four game controllers through SDL, one per port, with remapping, a
   PlayStation-style face-button layout and gyro aiming ([Controls](#controls))
+- Mouse aiming on foot, in the Arwing and in the Landmaster, and button prompts that match your
+  controller ([Controls](#controls))
 - Optional sparring bots for versus on foot, off by default: add and remove CPU players on
   Select Player with R and L, or set a number in Game > Versus
   ([versus-bots.md](docs/dev/versus-bots.md))
+- Texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)) and mods that replace
+  files or pictures of the game ([Mods](docs/mods.md)), all off until you turn them on
+- A save manager with backups, and import and export of Dolphin and console saves
+- Cheats and unlocks, a performance overlay, a speedrun timer and a HUD scale, all off by default
 
-**Known problems:** in widescreen, some objects at the far left and right edges are missing
-(#94); with the Droid Sans substitute font, system-font text has almost no space between words (#25).
+**Known problems:** on Corneria at a high draw distance, some buildings still appear late or go
+away for a moment (#195); the last mission's Queen cutscenes can be slow at a high internal
+resolution (#198); with the Droid Sans substitute font, system-font text has almost no space
+between words (#25).
 
-**Being worked on:** the widescreen edges (#94), a launcher so you don't need to build from
-source (#34), unlocked frame rates (#12), and input-latency measurements (#66).
+**Being worked on:** less display lag at 120 fps (#253), more kinds of mods (#224), a Linux and
+Steam Deck build (#98), other frame rates (#12), and online versus (#36, not in a release yet).
 
 ## Planned features
 
@@ -244,7 +253,7 @@ multiplier (`2.25` works too), `--scale=window` draws at the window's resolution
 it, `--aspect=16:9` turns on widescreen, and `--fullscreen` starts in fullscreen. The menu's
 Graphics page has the same settings.
 The game can use texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)),
-and mods that replace files of the disc ([Mods](docs/mods.md)).
+and mods that replace files or pictures of the game ([Mods](docs/mods.md)).
 While playing, **F11** or **Alt+Enter**
 toggles fullscreen and **Esc** quits.
 
