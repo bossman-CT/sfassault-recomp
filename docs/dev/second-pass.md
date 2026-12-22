@@ -121,6 +121,19 @@ Where the whole city of mission 7 is in view at 8x, 2 MB a frame was still short
 guard held back 446 frames in a row, and the smoke columns, which the callback list draws last,
 were missing. So the region grew to 2.93 MB and the part kept free fell from 0.75 to 0.5 MB.
 
+Checked over recording `20261218-210948`, frames 0-575,000 (missions 7 to 10), unpaced at a fixed 8x
+with Adaptive off: no pass is undone. The least room left after a callback, of 3,076,096 bytes:
+
+| Missions | Least left | Most in one callback | Frames held back by the guard |
+|---|---|---|---|
+| 7 and 8 | 496,756 | 1,305,552 | 442 |
+| 9 | 1,903,788 | 416,988 | 0 |
+| 10 (the final one) | 2,604,784 | 183,180 | 0 |
+
+One callback now has 1 MB past the guard to run into, 1.25 MB before. The largest one takes more than
+that, but it is the scenery's (`fn_80072658`), which asks for the room at each model and so stops at the
+guard. The next largest callback in those frames takes 64 KB (`fn_800D6B24`).
+
 ## The walk's swaps
 
 The pass also writes outside its room: display lists kept with a model, vertices, matrices, the GX
