@@ -13,8 +13,8 @@ measured numbers and a recommendation. No backend was written.
 - **Pipeline cache: do the small version**, inside OpenGL. A program that the driver sees for the
   first time takes 12 ms to build. That is longer than a frame at 120.
 - **First steps:** keep the hash of each palette in the front end (done in #251), and test a
-  present path that does not queue. At 120 frames a second on a 120 Hz display, the queue of the driver holds a
-  frame for 20 to 30 ms.
+  present path that does not queue (#253). At 120 frames a second, a frame waited 20 to 30 ms. The
+  likely cause is a frame limit of 117 in the driver of the test PC. `Wait` removes most of the wait.
 
 The guest thread sets the frame rate. It runs the game's own code and the extra drawing of the
 draw distance, and no graphics API makes that faster.
@@ -149,13 +149,10 @@ display, all seconds with 50 frames or more:
 | Less than 116 | 95 | 2.9 ms | 0.8 ms |
 | 116 or more | 36 | 21.8 ms | 4.5 ms |
 
-When the game is as fast as the display, the driver holds 2 to 3 frames in its queue. gcn-recomp's
-`docs/diagnostics.md` ("Input latency") describes this queue. The swap interval is already 0. A
-DXGI flip-model swap chain with a waitable object is made to prevent such a queue. It should not
-need a new renderer: OpenGL can draw into a D3D11 texture (`WGL_NV_DX_interop2`). I tested neither.
+When the game is as fast as the display, 2 to 3 frames wait. The swap interval is already 0. This
+does not need a new renderer. #253 found a likely cause and tested three ways round it: see step 4.
 
-These runs used a hidden window. A visible window can behave differently, so that test comes
-first.
+These runs used a hidden window. A visible window can behave differently.
 
 ## 3. GX processing off the guest thread
 
@@ -202,7 +199,7 @@ kind: a renderer that was more than 2 s late changed what the game read.
 | 1. No wait at the token read | 3.4 ms a frame in scene A | Done in #242 | See section 3 | Done |
 | 2. Keep the palette hash | 1.4 ms a frame in scene A, none in versus | Done in #251 | See below | Done |
 | 3. Ship the shader keys and store program binaries | No 12 ms stop for each new program | Small: load 4 functions, make a key list | Low | **Do** |
-| 4. Present without a queue (flip model) | Up to 19 ms less lag at 120 on 120 Hz | Medium: one present path, Windows only | Medium: drivers, capture tools, fullscreen | **Do a test first** |
+| 4. Present without a queue | 21 to 25 ms less wait at 120, with the frame limit of the test PC | Done in #253, as a developer option | A check with a visible window is open | Use `Wait` if that check is good |
 | 5. A faster `draw_impl` and `gx::process` | Part of the 1.1 ms wait, only at a high draw distance | Medium | Low | Do later |
 | 6. Merge draws that differ only in the matrix | At most 910 of 3,540 draws, on the render thread | Small | Low, but the headset renderer needs the matrix | Do not: that thread has time left |
 | 7. Other buffer upload methods | None measured: there is one upload a frame | Small | Medium | Do not |
@@ -257,8 +254,49 @@ and leaves these functions out. `gl_load.cpp` already loads `glBufferStorage` by
 binaries can use the same way. A key describes a pixel state and holds no data of the disc. The
 owner must agree before a key list goes into the public repository.
 
-**Step 4.** A cheaper test is possible inside OpenGL: leave out one present when the swap call
-blocks. That empties the queue once. One real frame is then not shown.
+**Step 4.** #253 adds Developer > Tools > Frame queue (`graphics.frame_queue`). gcn-recomp's
+`docs/diagnostics.md` ("Input latency") describes the options `Driver` (the default), `Wait` and
+`Direct` (the flip model). A third option, `Skip`, left out one present after a swap that blocked. It
+did not empty the queue, so #253 does not keep it.
+
+The likely cause: the NVIDIA driver of the test PC has a global frame limit of 117 frames a second. The game
+makes 120, so the frames wait in each queue on the way. With `Direct`, no frame waits after the swap,
+but the wait before it stays. So most of the wait is in the port's own queues, and a flip model does
+not remove it. I did not turn the limit off, because it is a setting of the owner. So a run without
+the limit is not measured.
+
+Time from the end of a frame until the GPU is through with its swap. Hidden window, 3840x2160, frame
+rate 120, draw distance 8x, quiet window, 3 runs of each. Mean of the runs, with the range. The
+build is from before the new adaptive rule of #195 (#258), so the numbers with Adaptive on are for
+the older rule:
+
+| Scene | Driver | Wait | Skip | Direct |
+| --- | --- | --- | --- | --- |
+| Mission 7, light part (frames 13,000 to 14,290) | 37.3 ms (36.7 to 38.0) | 13.0 ms (12.8 to 13.1) | 34.6 ms (32.1 to 35.9) | 29.3 ms (28.9 to 29.6) |
+| Mission 7, heavy part on foot (14,400 to 15,120) | 12.5 ms (11.6 to 13.0) | 8.9 ms (8.6 to 9.4) | 9.6 ms (8.4 to 10.2) | 8.5 ms (7.1 to 9.8) |
+| The same, Adaptive draw distance on | 30.7 ms (28.6 to 31.9) | 9.5 ms (9.4 to 9.7) | | |
+| Versus, 4 views (20,400 to 21,600), 2 runs | 8.1 ms (8.0 to 8.1) | 8.1 ms (8.0 to 8.1) | 8.0 ms (7.8 to 8.2) | 6.9 ms (6.3 to 7.6) |
+
+For `Direct`, add the time until the display takes the frame. The log gives 6 to 8 ms more in the
+light part and 13 ms more in the others.
+
+What `Wait` does to the frame rate (frames a second; p99 of the frame time; mean frame time of the
+slowest 0.25 s):
+
+| Scene | Driver | Wait |
+| --- | --- | --- |
+| Mission 7, light part | 116.5; 16.0 ms; 11.1 ms | 116.7; 13.4 ms; 9.3 ms |
+| Mission 7, heavy part | 71.3 (63.3 to 75.4); 22.1 ms; 18.7 ms | 74.5 (70.3 to 77.1); 20.8 ms; 18.3 ms |
+| The same, Adaptive on | 116.3 (115.6 to 116.8); 14.0 ms; 10.5 ms | 114.5 (114.1 to 115.2); 13.4 ms; 10.9 ms |
+| Versus, 4 views, 2 runs | 66.9 (65.4 to 68.4); 21.4 ms; 18.6 ms | 68.0 (67.8 to 68.3); 21.4 ms; 18.7 ms |
+
+- `Wait` costs 1.8 frames a second in the heavy part with Adaptive on (the older rule). The ranges do
+  not overlap.
+- Without Adaptive, no cost shows. But the runs of the heavy part vary by 12 frames a second, so a
+  cost of less than about 10 % can stay hidden there.
+- `Skip` left out 14 to 18 frames in about 11 s. The limit needs about 3 each second.
+- The second versus run of each option is left out: other programs used up to 16 CPU threads.
+- The game's own pictures are the same with each option.
 
 **Step 9.** The cost of a second backend:
 
@@ -284,7 +322,8 @@ it.
 - AMD and Intel drivers. Their OpenGL drivers can cost more CPU time than the NVIDIA driver.
 - A real PC with a slow CPU. The 4-thread runs above only limit the number of threads.
 - A real Vulkan or D3D12 renderer. `--headless` gives a limit, not a result.
-- Input lag from the click to the screen, and a DXGI flip-model swap chain.
+- Input lag from the click to the screen.
+- The options of step 4 in a visible window, and without the driver's frame limit.
 - The Linux build and the headset builds.
 - The 3D (eye) renderer.
 - Other scenes.
