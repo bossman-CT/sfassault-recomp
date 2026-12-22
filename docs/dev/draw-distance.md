@@ -122,46 +122,59 @@ that becomes the upper limit. Original and 2x to 8x stay exactly as they are whe
 off, and at Original it has no effect.
 
 The extra drawing is not free on the host. The second pass runs each extra object's draw callback
-again, on the guest thread. In the Corneria city at 8x that is up to 18 ms a frame for about 100
-objects, where a frame at 120 has 8.3 ms and the game's own work needs 6 to 9 of them. With the
-option on, each frame draws only as many of the far objects as it has time for (issue #195). An
-object held back is drawn as at Original; the others keep the slider's whole distance. Widescreen
-culling, the other user of the second pass, is not touched.
+again, on the guest thread. In the Corneria city at 8x that is up to 18 ms a frame, where a frame at
+120 has 8.3 ms. With the option on, each frame draws only as many of the far models as it has time
+for, the largest first (issue #195). A model held back is drawn as at Original; the others keep the
+slider's whole distance. Widescreen culling, the other user of the second pass, is not touched.
 
+- **Models, not objects.** An object of the city is a whole block, or most of the city: one of them
+  draws hundreds of models and takes 6 ms. So the option chooses each model. The scenery's drawers
+  ask for the share of each model of a list: `fn_8007017C`, `fn_8006F414`, `fn_8006E2A8`,
+  `fn_8006E57C` and `fn_8006E888`. Registers at those calls lead to the model's record or place, and
+  that is its key (`model_key`). It is the same in every frame. The sea (`fn_8006EB8C`) is a grid of
+  cells around the camera, and the key of a cell is its position. The second pass decides when the
+  callback asks for the model's share: a model held back gets "out of range". An object whose
+  callback asks in another way is chosen as a whole, in the game's own pass.
 - **The room.** The guest thread's own CPU time in a frame, without its waits, is measured
   (`thread_cpu_ms`: the thread's cycle count on Windows, its CPU clock elsewhere). Less the extra
   drawing (the pass, the second flush and the walk), it is what the game needs. That is smoothed
-  over 0.25 s, plus half its mean deviation. What is left of 90% of a frame is the room. So the
-  option knows what it can afford before a frame is late, and how much more it could draw while the
-  frames are on time.
-- **The cost.** Each object's callback in the second pass, smoothed over 0.5 s (0.1 s while it
+  over 0.25 s, plus half its mean deviation. What is left of 95% of a frame is the room. The walk
+  through the models that are held back, and the strips that widescreen adds, are taken off it.
+- **The cost.** The time from a model's share to the next one, smoothed over 0.5 s (0.1 s while it
   rises) over the frames it is drawn in, and kept while it is not. The rest of the extra drawing is
-  added as a share of it. An object not drawn yet is taken to cost what the others with its
-  callback do. One frame counts at most 3 times the usual cost, so a callback that the PC
-  interrupted does not look heavy. A second frame like it in a row, or one of the first two frames
-  in view, is taken as the cost.
+  added as a share of it. A model not drawn yet is taken to cost what the others with its callback
+  did when they were first drawn. One frame counts at most 3 times the usual cost, so a model that
+  the PC interrupted does not look heavy. A second frame like it in a row is taken as the cost.
 - **The size.** The share functions get a model's position and the radius of its sphere. The radius
   over the distance from the camera, as a share of half the view across, is its size on the screen
-  (`screen_size`). An object has the size of its largest model that the setting adds. It is looked
-  for when the object comes into view and each 8 frames.
-- **Large and cheap.** An object of 0.3 or more on the screen that costs 0.12 ms or less is always
-  drawn, up to 1 ms for all of them, also when the game alone fills the frame or frames are late.
-  In the Corneria city most large buildings are of this kind.
-- **Objects that come into view** are decided before their first frame. The game's own pass tells
-  which objects the setting's distance would draw (`want`), also the ones held back. One that fits
-  in the room is drawn at once; one that does not is held back at once, and so is one smaller than
-  0.3 that would take more than 35% of the room alone. So a camera turn changes nothing on the
-  screen but what the turn itself brings.
+  (`screen_size`). For a group of models it is the radius of the group, so the size of an object
+  was much too large before. The cells of the sea are flat, so their size is less, by the square
+  root of the camera's height over the distance.
+- **The worth.** The size, at most 2, times the fourth root of 0.01 ms over the cost, if the model
+  costs more than 0.01 ms. So the large models are drawn first, and of two as large the cheaper one.
+- **What the mission is about goes last.** All objects of the scenery have one callback
+  (`fn_80072658`). The others are enemies, hatchers and other targets, and items. They are small on
+  the screen but matter to the player, and all of those in view cost less than 0.2 ms a frame in
+  missions 7 and 9. Their worth counts 8 times.
+- **The bar.** The models in view, the one worth the most first, fit in 90% of the room down to some
+  worth. That is the bar. A model that comes into view above it is drawn from its first frame; one
+  below it is held back from its first frame. So a camera turn changes nothing on the screen but what
+  the turn itself brings. After a camera cut the bar of the last view says nothing about the new one.
+  So for 3 frames after much came into view at once the choice is made anew, without a fade.
+- **Large and cheap.** A model of 0.3 or more on the screen that costs 0.12 ms or less is always
+  drawn when it comes into view, up to 0.4 ms for all of them. In a versus match the game alone
+  fills the frame, and 1 ms made it slower.
 - **Too much for the room** (by 20% for 0.5 s, or more than twice the room plus 0.5 ms for 3
-  frames, or 5 frames in a row in which the guest thread worked longer than 1/rate): of the objects
-  that cost enough to cover the excess, the one that is smallest on the screen is held back. If
-  none does, it is the one that costs the most for the area it covers.
-- **Room again** for 2 s: of the held back objects in view that fit in 90% of the room, the one
-  that costs the least for its area comes back, one each 0.2 s, and not within 4 s of going.
-- **Fades.** An object that goes or comes while it is in view fades, over 0.35 s and 1 s. While the
-  guest thread works longer than 1/rate it goes in 0.1 s, as a fading object still costs its time. One in
-  view for less than 0.25 s goes at once: after a camera cut the costs are known only after a frame
-  or two. The fade is the one the game gives a model at the end of its range: the second pass
+  frames, or 5 frames in a row in which the guest thread worked longer than 1/rate): the models worth
+  the least go. One step is 10% of what is drawn, or 25% in the last two cases. The steps are 0.1 s
+  apart and stop when the rest fits.
+- **Back.** A model held back for 4 s comes back when it is worth 25% more than the bar, now and
+  smoothed over 0.5 s. At most 10% of the room comes back each 0.2 s. If the room is full, models
+  below the bar make place. While less than 75% of the room is used, 1 s and the bar are enough.
+- **Fades.** A model that goes or comes while it is in view fades, over 0.35 s and 1 s. While the
+  guest thread works longer than 1/rate it goes in 0.15 s, as a fading model still costs its time. One
+  in view for less than 0.25 s goes at once: after a camera cut the costs are known only after a
+  frame or two. The fade is the one the game gives a model at the end of its range: the second pass
   changes the share it gets (0.8 is full strength, 1 is nothing). A model within the game's own
   distance, which the pass draws for a strip that widescreen adds, does not fade.
 - **Lateness.** The guest thread is not all that can be slow: the front end, the renderer, the GPU
@@ -170,25 +183,30 @@ culling, the other user of the second pass, is not touched.
   frame counted once and at most 1.3 times the budget. The budget is 1/rate for the game's rate now
   (`frame_rate::target()`), or the best frame time the run presents at, if that is slower: a
   display or driver may hold presenting a little under the rate (this PC presents at most about 117
-  a second at 120), and that is not lateness. More than 5% over the budget for 0.5 s is late. Then
-  the extra drawing is limited to 70% of what it costs now, again each 0.25 s, if it costs 10% of
-  the frame or the frames have been late for 2 s (GPU time does not show in the cost). A limit
-  holds for 5 s, twice as long each time it is needed again within 20 s of growing, up to 40 s, and
-  then grows by 0.5 ms a second.
+  a second at 120), and that is not lateness. More than 5% over the budget for 0.5 s is late, or
+  for 1.5 s if the guest thread has time left (it works less than 95% of the frame): short late
+  stretches come several times a minute in missions 7 and 9, whatever is drawn, and end alone. Then
+  the extra drawing is limited to 70% of what it costs now, if it costs 10% of the frame or the
+  frames have been late for 2 s (GPU time does not show in the cost).
+- **A cut must help.** After 0.8 s the cut must have taken 30% of the lateness away. If it has,
+  another one follows while the frames are late, up to 3 in one lateness. If it has not, and the
+  guest thread is not what is late (less than 95% of the frame), the limit goes back to what it was
+  and no cut follows for 10 s. A limit holds for 5 s, twice as long each time it is needed again
+  within 20 s of growing, up to 20 s. Then it grows by 0.5 ms or 30% a second, the larger of the two.
 - **Ships** (issue #176). The objects whose draw callback is `fn_80055918`, the wingmen's and Star
   Wolf's fighters, are never held back for the room. Their distance shrinks only while frames are
   late, the scenery's extra drawing costs less than 10% of the frame, and theirs costs at least 0.5
   ms or 96 KB of display lists.
 - **Not measured.** Unpaced runs (`--fast`) have no budget and draw to the slider's value. A gap of
   more than 100 ms between presented frames (a load, a pause, the menu) starts the frame time
-  afresh, and one of more than 1 s forgets the objects.
+  afresh, and one of more than 1 s forgets the models.
 
-The performance overlay's Full view shows how many of the far objects in view are drawn.
+The performance overlay's Full view shows how many of the far models in view are drawn.
 
 Before (PRs #142 to #218) the option cut the distance itself, then the heaviest objects first and
-whole types of cheap ones, by lateness alone. The measurements further down that speak of steps, a
-level, a scenery factor and shed types are of those versions. The scenery factor said 8.00x while
-most of the far objects were shed ("The budget", below).
+whole types of cheap ones, by lateness alone. PR #244 gave it the room, but still chose whole
+objects ("The budget", below). The measurements further down that speak of steps, a level, a scenery
+factor and shed types are of the versions before #244.
 
 The option changes only what the second pass adds, never the game's own pass or its memory, so it
 is not `AffectsGuest`: replays and netplay stay exact, and each player of a netplay session adapts
@@ -203,12 +221,14 @@ For testing:
   room (ms), the limit (ms, -1 for none), the scenery's factor, the ships' factor, the objects drawn
   further (count, then `object:callback` pairs). Then by name: `busy` the guest thread's CPU time
   (ms), `drawn` each callback of the second pass (count, then `object:ns`), `held` the objects
-  not drawn in full (count, then `object:fade`), `sizes` the size on the screen of each object the
-  setting adds (count, then `object:size`), and `budget` the game's own time, its deviation,
-  the share the extra drawing costs over its callbacks, what the objects drawn are taken to cost
-  and the extra drawing's time.
-- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's factors and its held back objects with their
-  fades for each guest frame, whatever the option or the pace. An unpaced run of the same replay
+  not drawn in full (count, then `object:fade`), and `budget` the game's own time, its deviation,
+  the share the extra drawing costs over its callbacks, what the models drawn are taken to cost
+  and the extra drawing's time. Then `bar` the bar, the time of the walk and of the models that fade
+  (ms); `view` the models in view, those drawn, the area of both, and the large ones in view and
+  drawn; `gone` and `back` those that went and came while in view (count, then
+  `object.key:size:us:frames in view`); and `models` those whose fade changed (count, then `object.key:fade`).
+- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's factors and the fades of its objects and
+  models for each guest frame, whatever the option or the pace. An unpaced run of the same replay
   then dumps a paced run's frames, without the dumps' cost changing what was chosen.
 - `SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated>` replaces the list of actor
   callbacks, to see what a callback draws.
@@ -260,6 +280,66 @@ in mission 7, the slowest at 85-95 before and 96-99 after. With #221 it is 1 and
 other; where none went, most were never drawn. In mission 7 all of the far objects took 16 ms a
 frame, so some must still be held back: where the camera turns to buildings that cost up to 2.8 ms
 each, some large ones still go.
+
+### One model at a time (issue #195)
+
+With the budget, buildings of the city still went and came. Recording `20261222-034215`, mission 7,
+guest frames 15,000-45,500 (marks 1-9), shows three causes:
+
+- **Whole objects.** One object holds a block, or most of the city, and takes up to 6 ms. When the
+  room was short for 5 frames, all of it went in one step.
+- **The limit.** Frames are late for up to about 1.2 s, several times a minute, whatever is drawn.
+  Each time the limit was cut by 0.7, until almost nothing was left, and it grew by only 0.5 ms a
+  second.
+- **The game's sort lists.** They hold 2,048 entries each. At 8x the city gives up to 1,933 and
+  3,741 in a frame, and what comes last found no place: most smoke columns. The second pass now has
+  lists of its own (`second-pass.md`).
+
+One paced run of each build at 3840 x 2160, 120, 8x, each beside one other game process on the PC.
+"Before" is main 3b87ce7. "Area" and "large" (0.3 or more of half the view) count models by their
+own size, for both builds, so they do not compare with the table above. The old choices are the old
+log's, looked at for each model.
+
+| | Before | After |
+|---|---|---|
+| Frames/s | 115.4 | 116.3 |
+| p99 (ms) | 15.7 | 10.8 |
+| Frames over 12 ms | 747 | 124 |
+| Slowest 0.25 s, 0.5 s, 1 s (frames/s) | 68, 90, 101 | 88, 92, 98 |
+| Frames with a limit | 30% | 11% |
+| Area drawn | 72% | 94% |
+| Large models in view that are drawn | 64% | 97% |
+| Large models gone a minute | 122 | 6 |
+
+Pictures: the choices of both runs replayed unpaced (`SFASSAULT_ADAPTIVE_REPLAY`), nine frames
+around each mark, against a run that draws everything. The share of the pixels that differ by more
+than 24 of 255:
+
+| Mark | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | All |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Before (%) | 1.4 | 22.1 | 7.0 | 10.1 | 1.6 | 4.9 | 11.8 | 13.4 | 16.9 | 9.9 |
+| After (%) | 0.0 | 7.0 | 1.2 | 5.5 | 0.0 | 3.9 | 3.0 | 3.4 | 9.3 | 3.7 |
+
+At every mark the large buildings and the smoke columns are there. What still differs is the far
+edge of the sea, trees and small signs.
+
+A run that draws everything (`--fast`) still finds the pass's display-list room short in 298 of the
+30,500 frames, around marks 3 and 4 (446 before the room grew). With Adaptive no frame does.
+
+More load on the PC makes the game's own work slower, and then fewer models fit. With test programs
+of other projects on up to 11 cores, the same build had 54 large models gone a minute.
+
+Versus on Corneria (recording `20261220-003536`, guest frames 20,400-22,300, on a quiet PC):
+
+| | Before (2 runs) | After |
+|---|---|---|
+| Frames/s | 116.8, 116.9 | 116.8 |
+| p99 (ms) | 9.5, 9.3 | 9.7 |
+| Area drawn | 74%, 80% | 92% |
+| Large models gone a minute | 121, 114 | 129 |
+
+There the game alone needs 5.6 ms of the 8.3 ms, and 7 ms or more beside other programs. So large
+models still go when its work grows.
 
 ### Measured
 

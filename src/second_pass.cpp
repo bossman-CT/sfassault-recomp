@@ -40,24 +40,31 @@ constexpr double kKeepFree = 0.5;
 // of the display-list buffer, kArenaSize each, with a gap after each that a list running past
 // its region's end lands in. A region's next list and its lowest node (s_arena_cur, s_arena_top;
 // 0 before its first pass) go in the game's write state and queue table while the pass runs, and
-// back out after. The two regions and their gaps (6.5 MB) fit in the host block (7 MB).
+// back out after. The two regions, their gaps and the sort lists fit in the host block (7 MB).
 //
 // The room is the pass's own, so it need not be the size of the game's half (1.5 MB). It was,
 // and only half of it could be used: at 8x in mission 7 (Corneria) the guard below then held
 // back extra drawing in about half the frames, and whole far buildings dropped out on some
-// frames and came back on others (issue #190).
-constexpr uint32_t kArenaSize = 0x2C0000u, kArenaGap = 0x80000u;
+// frames and came back on others (issue #190). 2.75 MB with 0.75 MB kept free was still short where
+// the whole city is in view at 8x, and the smoke columns, which come last, were missing (issue #195).
+constexpr uint32_t kArenaSize = 0x2EF000u, kArenaGap = 0x80000u;
 // The host block is one, the same for every caller, so what else needs memory there gets a page
 // after the regions (second_pass::host_page).
-constexpr uint32_t kRegionsSize = 2 * (kArenaSize + kArenaGap), kHostSize = kRegionsSize + 0x1000u;
+constexpr uint32_t kRegionsSize = 2 * (kArenaSize + kArenaGap);
+// After that page, the pass's own sort lists (kSortList, below): the game's hold 2,048 entries each, and
+// a model that finds its list full is not drawn. The Corneria city at 8x has more than that, so what
+// its callback list draws last, the smoke, was missing (issue #195).
+constexpr uint32_t kMostEntries = 8192;
+constexpr uint32_t kListsAt = kRegionsSize + 0x1000u, kHostSize = kListsAt + 2 * kMostEntries * 8;
 // Extra models are drawn only while the region still has this much room free (checked at the
 // feature's reads and before each callback).
-constexpr uint32_t kKeepFreeBytes = 0xC0000u;
+constexpr uint32_t kKeepFreeBytes = 0x80000u;
 // A model can draw far more than that in one callback (a model that reads the distance once
 // and then draws everything within it), so the guard alone can't bound the pass. When a callback
 // leaves less than this free, the whole pass is undone and that object is left out of later
-// passes. With the gap, a callback so has 1.1 MB past the guard to run into.
-constexpr uint32_t kHardFreeBytes = 0x9A000u;
+// passes. With the gap, a callback so has 1 MB past the guard to run into.
+constexpr uint32_t kHardFreeBytes = 0x60000u;
+static_assert(kHostSize <= 0x700000u);
 uint32_t s_arena_base, s_arena_size;
 bool s_arena_failed;
 uint32_t s_arena_cur[2], s_arena_top[2];
@@ -92,6 +99,7 @@ uint64_t s_full_swaps;     // stretches of the pass's nodes that swapped in all 
 uint64_t s_redone;         // bytes of RAM the walk swapped in for the second pass's nodes (below)
 uint64_t s_guard_frames;   // frames in which the guard held back extra drawing
 uint64_t s_undone_passes;  // passes undone because a callback took too much room
+int s_most_entries[2];     // the most sort-list entries of a frame's passes, since the last log line
 
 // In the second pass the room is its own (above), else the game's half.
 bool room_for_more() {
@@ -124,14 +132,15 @@ struct Log {
                     "[second pass] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
                     "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone, %llu full swaps, "
                     "guard held back %llu frames, %llu passes undone, %llu segments, %llu splices missed, "
-                    "%llu stretches of the pipe diverted, %llu refused\n",
+                    "%llu stretches of the pipe diverted, %llu refused, at most %d and %d entries\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
                     (unsigned long long)s_regions, (unsigned long long)s_linked,
                     (unsigned long long)clock_uncounted_edges(),
                     (unsigned long long)s_journal_pages, (unsigned long long)s_redone, (unsigned long long)s_full_swaps,
                     (unsigned long long)s_guard_frames, (unsigned long long)s_undone_passes,
                     (unsigned long long)s_segments, (unsigned long long)s_splice_misses, (unsigned long long)diverted,
-                    (unsigned long long)refused);
+                    (unsigned long long)refused, s_most_entries[0], s_most_entries[1]);
+            s_most_entries[0] = s_most_entries[1] = 0;
             g_min_free = 0xFFFFFFFFu;
         });
     }
@@ -148,7 +157,8 @@ struct Times {
             if (!last_ns) { last_ns = now; last_frame = frame; return; }
             if (frame < last_frame + 120) return;
             const double n = double(frame - last_frame);
-            static const char* names[] = {"pass", "journal begin", "journal end", "callbacks", "flush2", "walk", "shadow"};
+            static const char* names[] = {"pass", "journal begin", "journal end", "callbacks", "flush2", "walk", "shadow",
+                                          "share", "held", "wait"};
             fprintf(stderr, "[pass times] f%u per frame: interval %.3f ms", frame, (now - last_ns) / 1e6 / n);
             for (int i = 0; i < second_pass::kTimerCount; i++) {
                 fprintf(stderr, ", %s %.3f ms (%.1f)", names[i], s_time_ns[i] / 1e6 / n, s_time_count[i] / n);
@@ -271,20 +281,29 @@ struct Entry {
     uint32_t key, packet;
     int flush;  // the game's flush the entry belongs to (FlushRecord), -1 if not known
 };
-Entry s_extra[2][4096];
+Entry s_extra[2][kMostEntries];
 int s_entry_flush = -1;  // the flush the entries of the callback running in the pass belong to
 int s_extra_count[2];
 uint32_t s_extra_frame = ~0u;  // the guest frame they were drawn in
-// How many entries of each list were there before the pass's own: the game's.
+// How many entries of each list are in s_extra already.
 uint32_t s_listed[2];
 // The pass's entries so far, into s_extra.
 void collect_entries() {
     for (int l = 0; l < 2; l++) {
         const uint32_t base = mem_r32(kSortList[l] + 28);
         const uint32_t count = mem_r32(kSortList[l]);
-        for (uint32_t i = s_listed[l]; i < count && s_extra_count[l] < 4096; i++)
+        for (uint32_t i = s_listed[l]; i < count && s_extra_count[l] < (int)kMostEntries; i++)
             s_extra[l][s_extra_count[l]++] = {mem_r32(base + i * 8), mem_r32(base + i * 8 + 4), s_entry_flush};
         if (count > s_listed[l]) s_listed[l] = count;
+        s_most_entries[l] = std::max(s_most_entries[l], s_extra_count[l]);
+    }
+}
+// The pass's own lists, empty, in place of the game's: under a journal, which puts those back.
+void own_lists(uint32_t r13) {
+    for (int l = 0; l < 2; l++) {
+        mem_w32(kSortList[l], 0);
+        mem_w32(kSortList[l] + 28, s_arena_base + kListsAt + (uint32_t)l * kMostEntries * 8);
+        mem_w32(r13 + (uint32_t)kSortListRoom[l], kMostEntries);
     }
 }
 
@@ -649,6 +668,7 @@ int bookkeeping(MemRange* r, const Queues& q) {
     const uint32_t state = mem_r32(kWriteState);
     if (in_ram(state)) r[n++] = {state, state + 16};
     r[n++] = {kQueueTable, kQueueTable + 0x60};
+    r[n++] = {kSortList[0], kSortList[1] + 32};
     if (in_ram(q.at)) {
         r[n++] = {q.at, q.at + 0x40};
         for (int i = 0; i < 4; i++)
@@ -769,7 +789,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     redo.nskip = bookkeeping(redo.skip, before);
     if (s_extra_frame != s_trace_frame) s_extra_count[0] = s_extra_count[1] = 0;
     s_extra_frame = s_trace_frame;
-    for (int l = 0; l < 2; l++) s_listed[l] = mem_r32(kSortList[l]);
+    s_listed[0] = s_listed[1] = 0;
     const int extra_before[2] = {s_extra_count[0], s_extra_count[1]};
     bool undo = false, too_much = false, bad_run = false;
     std::vector<Segment> segs;  // the pass's runs of nodes, kept if it is not undone
@@ -777,7 +797,10 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     const uint32_t wptr_before = pi_fifo_wptr();
     // The pass writes the game's memory for a while. The front end has read the last frame's by
     // now, nearly always (src/draw_sync.cpp).
-    gx::wait_draw_sync();
+    {
+        second_pass::Timed t(second_pass::kTimeWait);
+        gx::wait_draw_sync();
+    }
     {
         second_pass::Timed t(second_pass::kTimeJournalBegin);
         mem_journal_begin(nullptr, 0);
@@ -787,6 +810,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     // The pass's own room in place of the game's.
     mem_w32(state + 8, s_arena_cur[half]);
     mem_w32(top_at, s_arena_top[half]);
+    own_lists(c->r[13]);
     s_pass2 = true;
     const uint64_t callbacks_t0 = second_pass::timing() ? second_pass::now_ns() : 0;
     for (int i = first; i < s_far_count; i++) {
@@ -993,15 +1017,14 @@ extern "C" void sfassault_flush_done(CPU* c) {
     mem_journal_begin(nullptr, 0);
     clock_uncounted_begin();
     const bool diverted = gp_divert_begin();
+    own_lists(c->r[13]);
     for (int l = 0; l < 2; l++) {
         const uint32_t base = mem_r32(kSortList[l] + 28);
-        const uint32_t room = mem_r32(c->r[13] + (uint32_t)kSortListRoom[l]);
         uint32_t count = 0;
-        if (in_ram(base))
-            for (; count < (uint32_t)s_extra_count[l] && count < room; count++) {
-                mem_w32(base + count * 8, s_extra[l][count].key);
-                mem_w32(base + count * 8 + 4, s_extra[l][count].packet);
-            }
+        for (; count < (uint32_t)s_extra_count[l]; count++) {
+            mem_w32(base + count * 8, s_extra[l][count].key);
+            mem_w32(base + count * 8 + 4, s_extra[l][count].packet);
+        }
         mem_w32(kSortList[l], count);
         s_linked += count;
     }

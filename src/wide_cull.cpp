@@ -142,18 +142,27 @@ bool widen_view(SavedView* saved) {
     if (cam < 0x80000000u || cam >= 0x81800000u) return false;
     const float sn = rf(cam + kConeSin), cs = rf(cam + kConeCos), ratio = rf(cam + kConeRatio);
     if (!(cs > 1e-4f) || !(sn > 0.0f) || !std::isfinite(ratio)) return false;
-    // The wide half-angle: its tangent times the factor the frame is wider by (4/3 at 16:9).
-    const double k = view_aspect() / (4.0 / 3.0);
-    const double t = (double)sn / cs, tw = t * k;
-    const double a = std::atan(tw);
+    // The camera's cone is the same for thousands of calls a frame.
+    static struct {
+        float sn = 0.0f, cs = 0.0f, ratio = 0.0f, aspect = 0.0f;
+        float wide_sn, wide_cs, wide_ratio;
+    } last;
+    const float aspect = view_aspect();
+    if (sn != last.sn || cs != last.cs || ratio != last.ratio || aspect != last.aspect) {
+        // The wide half-angle: its tangent times the factor the frame is wider by (4/3 at 16:9).
+        const double k = aspect / (4.0 / 3.0);
+        const double t = (double)sn / cs, tw = t * k;
+        const double a = std::atan(tw);
+        // The height test multiplies the ratio by the sine over the cosine: keep that product.
+        last = {sn, cs, ratio, aspect, (float)std::sin(a), (float)std::cos(a), (float)(ratio * t / tw)};
+    }
     saved->camera = cam;
     saved->words[0] = mem_r32(cam + kConeSin);
     saved->words[1] = mem_r32(cam + kConeCos);
     saved->words[2] = mem_r32(cam + kConeRatio);
-    wf(cam + kConeSin, (float)std::sin(a));
-    wf(cam + kConeCos, (float)std::cos(a));
-    // The height test multiplies the ratio by the sine over the cosine: keep that product.
-    wf(cam + kConeRatio, (float)(ratio * t / tw));
+    wf(cam + kConeSin, last.wide_sn);
+    wf(cam + kConeCos, last.wide_cs);
+    wf(cam + kConeRatio, last.wide_ratio);
     if (logging()) s_widened++;
     return true;
 }

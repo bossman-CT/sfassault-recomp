@@ -49,6 +49,7 @@
 #include <cstring>
 #include <string>
 #include <time.h>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -137,8 +138,8 @@ double max_factor() {
 auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics/Rendering",
                                     "Adaptive draw distance", true)
                        .help("When the PC cannot keep up with the frame rate, draw only as many of the far "
-                             "objects as it has time for. The others stay as at Original, and fade in when "
-                             "there is time. Never less than Original. Has no effect at Original.");
+                             "models as it has time for, the largest first. The others stay as at Original, and fade in "
+                             "when there is time. Never less than Original. Has no effect at Original.");
 
 // The adaptive distance: a time budget for the extra drawing (issue #195).
 //
@@ -150,29 +151,32 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 //   the extra drawing is what the game needs, smoothed (kBaseTau, plus its mean deviation). What is
 //   left of kUse of a frame is the room. So the option knows what it can afford before a frame is
 //   late, and also how much more it could draw while the frames are on time.
-// - The cost. Each object's callback in the second pass, smoothed over kCostTau (kRiseTau while it
-//   rises) over the frames it is drawn in and kept while it is not; the pass's own work, the second
-//   flush and the walk are added as a share of it (over_share). An object not drawn yet is taken to
-//   cost what the others with its callback do.
-// - The choice, where it does not show. An object the game's own pass wants drawn further (want) is
-//   known also while it is held back. One that comes into view is drawn from its first frame if it
-//   fits, and held back from its first frame if it does not. So a camera turn changes nothing on the
-//   screen but what the turn itself brings. One that would take more than kEnterShare of the room
-//   waits for the cheaper ones: in the city ten objects of a hundred make 76% of the cost.
-// - The size. An object that is large on the screen (screen_size) is missed the most, and most of
-//   those are cheap: in the city three of thirty take two thirds of the time. So what goes is small
-//   or costs a lot for its size. One that is large (kLarge) and costs next to nothing (kCheapMs) is
-//   always drawn, up to kCheapMost for all of them, also when the game alone fills the frame or
-//   frames are late (below).
+// - What is chosen. The models, one by one (model_key): one object of the city holds most of it and
+//   takes 6 ms, so whole objects cannot be chosen well. In an object whose callback draws its models
+//   through the scenery's two drawers, each model has its own state, and the second pass decides when
+//   the model's share is asked. Any other object is chosen as a whole, in the game's own pass.
+// - The cost. The time from a model's share to the next one, or the whole callback, in the second
+//   pass, smoothed over kCostTau (kRiseTau while it rises) over the frames it is drawn in and kept
+//   while it is not. The pass's own work, the second flush and the walk are added as a share of it
+//   (over_share). One not drawn yet is taken to cost what the others of its callback do.
+// - The worth. The size on the screen (screen_size), less for a model that costs more than most
+//   (worth_of). So the large models are drawn first, and what is left out is the smallest.
+// - The bar. The models in view, the one worth the most first, fit in the room down to some worth.
+//   One that comes into view is drawn from its first frame if it is worth more than that, else it is
+//   held back from its first frame. So a camera turn changes nothing on the screen but what the turn
+//   itself brings.
 // - Too much for the room (kOver, for kOverFor; sooner if it is far too much, or if the thread works
-//   longer than a frame): of the objects whose cost covers the excess, the smallest on the screen is
-//   held back, so as few as can be. Room again: of those that fit in kFill of the room, the cheapest
-//   for its size comes, one each kNextFor, and not within kOffFor of going.
-// - An object held back or brought back while it is in view fades (kFadeOut, kFadeIn), with the
-//   fade the game itself gives a model at the end of its range. One in view for less than kNewFor
-//   goes at once: after a camera cut the costs are only known after a frame or two.
+//   longer than a frame): the models worth the least go, kStep of what is drawn at a time, one step
+//   each kStepFor, until the rest fits. Never a whole group at once: that showed the most (#195).
+// - Back. One held back for kOffFor that is worth clearly more than the bar comes back, kBackShare of
+//   the room each kNextFor. If there is no room, those below the bar make place for it.
+// - A model that goes or comes while it is in view fades (kFadeOut, kFadeIn), with the fade the game
+//   itself gives a model at the end of its range. One in view for less than kNewFor goes at once:
+//   after a camera cut the costs are only known after a frame or two.
+// - Large models (kLarge) that cost next to nothing (kCheapMs) always have kCheapMost, also when the
+//   game alone fills the frame or frames are late.
 //
-// A held back object is drawn as at Original: the game's own pass draws what it always does. The
+// A model held back is drawn as at Original: the game's own pass draws what it always does. The
 // others keep the slider's whole distance.
 //
 // Actors (issue #176): the ships, which are few, small and cheap to draw again, but are what the
@@ -190,23 +194,30 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 // hold presenting a little under the rate (116 a second for 120), and that is not lateness. The best
 // starts at kBestMax times 1/rate and follows the smoothed frame time down only, over kBestTau.
 //
-// Late (more than kLate over the budget) for kLateFor: the extra drawing is limited to kLimitCut of
-// what it costs now, again each kSettle, while it costs enough to be the cause (kSceneryShare of the
-// frame) or has been late for kStuckFor (GPU time, which the cost does not show). The limit holds
-// for kLimitHold, twice as long each time it was needed again soon after it grew, and then grows by
-// kLimitGrow. Single late frames come about twice a second in mission 3 even at Original (#176), and
-// in clusters in the mission 9 low flight (#195): they are not lateness.
+// Late (more than kLate over the budget) for kLateFor, or kLateElse if the guest thread has time left:
+// frames are late for up to about 1.2 s several times a minute in missions 7 and 9, whatever is drawn
+// (#195), and a cut then takes the buildings away for nothing. The extra drawing is then limited to
+// kLimitCut of what it costs now, if it costs enough to be the cause (kSceneryShare of the frame) or
+// the frames are late for kStuckFor (GPU time, which the cost does not show). After kCutSettle the cut
+// must have taken kHelped of the lateness away. If it has, another follows while frames are late, up
+// to kCutsMost. If not, and the guest thread is not what is late, the limit goes back to what it was, and
+// there is no cut for kNoCutFor: something else makes the frames late. A limit holds for kLimitHold,
+// twice as long each time it was needed again soon after it grew, and then grows. Single late frames
+// come about twice a second in mission 3 even at Original (#176), and in clusters in the mission 9
+// low flight (#195): they are not lateness.
 //
 // Unpaced (--fast) has no budget: everything is drawn, so such runs stay the same. A gap longer
 // than kGap (a load, a pause, the menu) starts the frame time afresh.
 constexpr double kTau = 0.12;        // s, smoothing of the frame time
 constexpr double kClamp = 1.3;       // the most one frame counts, times 1/rate
 constexpr double kLate = 1.05;       // frame time over budget that is late
-constexpr double kLateFor = 0.5;     // s it must last first
+constexpr double kLateFor = 0.5;     // s it must last first, if the guest thread is what is late
+constexpr double kLateElse = 1.5;    // and if it is not
 constexpr double kOnTime = 1.02;     // frame time over budget below which a limit may grow
 constexpr double kBestMax = 1.1;     // where the best starts, times 1/rate
 constexpr double kBestTau = 2.0;     // s
 constexpr double kSettle = 0.25;     // s
+constexpr double kCutSettle = 0.8;   // s until a cut shows in the frame time: its steps, their fade, the smoothing
 constexpr double kHold = 1.0;        // s on time before growing
 constexpr double kStuckFor = 2.0;    // s
 constexpr double kForget = 20.0;     // s
@@ -218,8 +229,8 @@ constexpr double kRiseTau = 0.1;     // s, while it rises
 constexpr double kCostMost = 3.0;
 constexpr double kLarge = 0.3;       // of half the view across (screen_size)
 constexpr double kCheapMs = 0.12;    // of an object that is large on the screen: worth it always
-constexpr double kCheapMost = 1.0;   // ms, all of them together
-constexpr double kUse = 0.90;        // of a frame, for the game's work and the extra drawing
+constexpr double kCheapMost = 0.4;   // ms, all of them together: a versus match fills the frame alone
+constexpr double kUse = 0.95;        // of a frame, for the game's work and the extra drawing
 constexpr double kBaseTau = 0.25;    // s
 constexpr double kPassFixedMs = 0.55;  // ms: the pass with nothing in it (its journals, the flush)
 constexpr double kOver = 1.20;       // of the room
@@ -228,21 +239,37 @@ constexpr double kFarOver = 2.0;     // of the room, plus kFarOverMs: too much a
 constexpr double kFarOverMs = 0.5;
 constexpr int kOverFrames = 3;       // for that
 constexpr int kSlowFrames = 5;       // or that many frames in a row that take the thread longer than 1/rate
-constexpr double kEnterShare = 0.35; // of the room: the most one object may take when it comes into view
 constexpr double kEnterWait = 0.5;   // s: held back when it came into view, it may come this soon
 constexpr double kFill = 0.90;       // of the room, for one that comes back
-constexpr double kRoomFor = 2.0;     // s that there must have been so much room
 constexpr double kNextFor = 0.20;    // s
+constexpr double kBackShare = 0.10;  // of the room: what may come back each time
+constexpr double kBackOver = 1.25;   // over the bar: how much more one is worth that comes back
+constexpr double kUnused = 0.75;     // of the room: with less than this drawn, they come back sooner
+constexpr double kOffForUnused = 1.0;  // s, then, and worth no more than the bar
+constexpr double kBarTau = 0.5;      // s, smoothing of the bar for that
+constexpr double kStepFor = 0.10;    // s between two steps down
+constexpr double kStep = 0.10;       // of what is drawn: one step down
+constexpr double kStepFar = 0.25;    // and one while it is far too much, or the thread is too slow
 constexpr double kOffFor = 4.0;      // s
 constexpr double kFadeOut = 0.35;    // s
-constexpr double kFadeOutSlow = 0.1;  // s, while the thread takes longer than 1/rate: a fading object still costs its time
+constexpr double kFadeOutSlow = 0.15;  // s, while the thread is too slow: a fading model still costs its time
 constexpr double kFadeIn = 1.0;      // s
 constexpr double kNewFor = 0.25;     // s in view: it goes without a fade
+constexpr uint32_t kCutFrames = 3;   // after a camera cut the choice is made anew for so many frames
+constexpr double kCutShare = 0.3;    // of the room: what comes into view at once in a cut
 constexpr double kNewMs = 0.05;      // ms: an object of a callback not seen yet
+constexpr double kWorthMs = 0.010;   // ms: what most models cost, or less
+constexpr double kOwnWorth = 8.0;    // times: an object that is not the scenery's
+constexpr double kWorthMost = 2.0;   // of half the view across: larger is not worth more
 constexpr double kLimitCut = 0.7;
 constexpr double kLimitHold = 5.0;   // s
-constexpr double kLimitHoldMax = 40.0;
+constexpr double kLimitHoldMax = 20.0;
 constexpr double kLimitGrow = 0.5;   // ms a second
+constexpr double kLimitGrowBy = 0.3; // of itself a second, if that is more
+constexpr double kHelped = 0.3;      // of the lateness: what a cut must take away
+constexpr int kCutsMost = 3;         // in one lateness: to about a third
+constexpr double kNoCutFor = 10.0;   // s after a cut that did not help
+constexpr double kThreadBusy = 0.95; // of a frame: the guest thread is what is late
 constexpr double kNoLimit = 1e9;
 constexpr uint32_t kSizeEvery = 8;   // guest frames
 constexpr double kObjForget = 60.0;  // s not wanted: forgotten
@@ -281,91 +308,153 @@ struct Adaptive {
     double limit_ms = kNoLimit;               // after lateness (above)
     double limit_hold = kLimitHold;
     int64_t limit_until = 0, limit_grew = 0;
+    int cuts = 0;                             // in the lateness now
+    double uncut_ms = kNoLimit;               // the limit before them
+    double cut_ema = 0.0;                     // the frame time at the last one
+    int64_t no_cut_until = 0;
+    double busy_ms = 0.0;                     // the guest thread's time a frame, smoothed
     double room_ms = 0.0;                     // for the scenery's callbacks, this frame
-    double planned_ms = 0.0;                  // what the objects drawn are taken to cost
+    double planned_ms = 0.0;                  // what the models drawn are taken to cost
+    double bar = 0.0, slow_bar = 0.0;         // the least worth that the room is enough for (choose_objects)
+    double fading_ms = 0.0;                   // what those that go still cost
+    int64_t last_step = 0;
+    bool stepping = false;                    // too much is drawn, and goes step by step
     int over_frames = 0, far_over_frames = 0, slow_frames = 0;
-    int64_t last_back = 0, last_full = 0;
+    int64_t last_back = 0;
 } s_adapt;
 
-// The far objects of the scenery: those the game's own pass wants drawn further.
+// What the option draws or leaves out: a model of an object, or a whole object (key 0) whose callback
+// does not ask for its models one by one through the scenery's drawers (model_key).
 struct Obj {
     uint32_t object, callback;
-    double ms = -1.0;        // its extra drawing a frame, smoothed; kept while held back; < 0: not known
-    bool more = false;       // its last frame took much more than that
-    uint64_t frame_ns = 0;   // this guest frame's so far (drawn_in_pass)
-    uint32_t wanted = 0;     // the guest frame it was last wanted in
+    uint32_t key = 0;        // the model in the object (model_key); 0: the whole object
+    bool models = false;     // of a whole object: its models are chosen one by one
     bool on = true;          // drawn further; false: held back
-    double fade = 1.0;       // 0: not drawn further, 1: in full
+    bool more = false;       // its last frame took much more than ms
+    bool shown = true;       // for the log: it was drawn at half strength or more
+    float ms = -1.0f;        // its extra drawing a frame, smoothed; kept while held back; < 0: not known
+    float fade = 1.0f;       // 0: not drawn further, 1: in full
+    float size = 0.0f;       // on the screen (screen_size); of a whole object: its largest model
+    float worth = 0.0f;      // what is drawn first (worth_of)
+    uint32_t frame_ns = 0;   // this guest frame's drawing so far
+    uint32_t wanted = 0;     // the guest frame it was last wanted in
+    uint32_t came = 0;       // the guest frame it came into view in
     int64_t changed_at = 0;  // when it was last held back or came back
-    double size = 0.0;       // on the screen (screen_size): its largest model the setting adds
-    bool visible() const { return on || fade > 0.0; }
-    // The frames in which its size is looked for anew, over all its models.
+    bool visible() const { return on || fade > 0.0f; }
+    // The frames in which a whole object's size is looked for anew, over all its models.
     bool sizing() const {
         return (s_guest_frame + (object >> 5)) % kSizeEvery == 0 || !came || s_guest_frame - came < 1;
     }
-    uint32_t came = 0;  // the guest frame it came into view in
 };
-std::vector<Obj> s_objs;
-Obj* find_obj(uint32_t object) {
-    static size_t last;  // the share functions ask for the same object many times in a row
-    if (last < s_objs.size() && s_objs[last].object == object) return &s_objs[last];
-    for (size_t i = 0; i < s_objs.size(); i++)
-        if (s_objs[i].object == object) {
-            last = i;
-            return &s_objs[i];
-        }
-    return nullptr;
+constexpr size_t kObjMost = 12000;
+constexpr uint32_t kIndexSize = 1u << 15;
+std::vector<Obj> s_objs;       // room for kObjMost from the start, so a pointer to one stays good in a frame
+std::vector<uint16_t> s_index; // by hash of object and key: the place in s_objs plus 1, 0: none
+std::vector<uint32_t> s_seen;  // the places in s_objs of those wanted in this guest frame
+uint32_t index_at(uint32_t object, uint32_t key) {
+    return ((object >> 5) * 0x9E3779B1u ^ key * 0x85EBCA6Bu) >> (32 - 15);
 }
-// What an object's callback in the second pass costs: its own, or its callback's usual one.
+Obj* find_obj(uint32_t object, uint32_t key = 0) {
+    if (s_index.empty()) return nullptr;
+    for (uint32_t i = index_at(object, key);; i = (i + 1) % kIndexSize) {
+        if (!s_index[i]) return nullptr;
+        Obj& o = s_objs[s_index[i] - 1u];
+        if (o.object == object && o.key == key) return &o;
+    }
+}
+void index_obj(size_t place) {
+    uint32_t i = index_at(s_objs[place].object, s_objs[place].key);
+    while (s_index[i]) i = (i + 1) % kIndexSize;
+    s_index[i] = (uint16_t)(place + 1);
+}
+Obj* add_obj(uint32_t object, uint32_t callback, uint32_t key) {
+    if (s_index.empty()) {
+        s_index.resize(kIndexSize);
+        s_objs.reserve(kObjMost);
+    }
+    if (s_objs.size() >= kObjMost) return nullptr;
+    Obj o{object, callback};
+    o.key = key;
+    s_objs.push_back(o);
+    index_obj(s_objs.size() - 1);
+    return &s_objs.back();
+}
+// What one costs in the second pass: its own, or the usual one of its callback (models apart).
 struct Kind {
     uint32_t callback;
-    double ms;
+    bool model;
+    double ms;    // the mean of the first cost of each
+    int count = 1;
 };
+constexpr int kKindMost = 1000;  // the mean follows the last so many
 std::vector<Kind> s_kinds;
 double cost_of(const Obj& o) {
-    if (o.ms >= 0.0) return o.ms;
+    if (o.ms >= 0.0f) return o.ms;
     for (const Kind& k : s_kinds)
-        if (k.callback == o.callback) return k.ms;
-    return kNewMs;
+        if (k.callback == o.callback && k.model == (o.key != 0)) return k.ms;
+    return o.key ? kWorthMs : kNewMs;
 }
-// The part of the view it covers, and what it costs for that.
-double area(const Obj& o) {
-    const double across = std::min(o.size, 1.0);
-    return std::max(across * across, 1e-4);
+// What is drawn first: the largest on the screen, and of two as large the cheaper one. With the square
+// root it would be the area for the time. But a large model that goes is seen more than ten small
+// ones that cost as much, so the cost counts for half of that.
+//
+// The scenery's objects all have one callback (kScenery). The others are what the mission is about:
+// enemies, their hatchers and other targets, items. They are small on the screen, and all of those in
+// view cost 0.2 ms a frame at most in missions 7 and 9. So they go last (issue #195).
+constexpr uint32_t kScenery = 0x80072658u;
+double worth_of(const Obj& o) {
+    const double own = o.callback == kScenery ? 1.0 : kOwnWorth;
+    return own * std::min((double)o.size, kWorthMost) * std::sqrt(std::sqrt(kWorthMs / std::max(cost_of(o), kWorthMs)));
 }
-double price(const Obj& o) { return cost_of(o) / area(o); }
 bool cheap(const Obj& o) { return o.size >= kLarge && cost_of(o) <= kCheapMs; }
 void forget_objects() {
     s_objs.clear();
-    s_adapt.planned_ms = 0.0;
+    s_seen.clear();
+    std::fill(s_index.begin(), s_index.end(), (uint16_t)0);
+    s_adapt.planned_ms = s_adapt.bar = s_adapt.slow_bar = 0.0;
     s_adapt.over_frames = s_adapt.far_over_frames = s_adapt.slow_frames = 0;
+    s_adapt.stepping = false;
 }
-// In the game's own pass: `object` would be drawn further at the setting's distance. Whether it is
-// to be. One that comes into view is decided here, before its first frame.
+// Those not wanted for kObjForget go.
+void forget_old(uint32_t guest_frame, uint32_t fps) {
+    const auto old = [&](const Obj& o) { return guest_frame - o.wanted > (uint32_t)(kObjForget * fps); };
+    const auto end = std::remove_if(s_objs.begin(), s_objs.end(), old);
+    if (end == s_objs.end()) return;
+    s_objs.erase(end, s_objs.end());
+    std::fill(s_index.begin(), s_index.end(), (uint16_t)0);
+    for (size_t i = 0; i < s_objs.size(); i++) index_obj(i);
+}
+bool s_replaying;              // SFASSAULT_ADAPTIVE_REPLAY is at work (below)
+float replayed_fade(const Obj& o);
+// It would be drawn further at the setting's distance. Whether it is to be. One that comes into view
+// is decided here, before its first frame.
 bool want(Obj* o, double size) {
     Adaptive& d = s_adapt;
     if (o->wanted == s_guest_frame) {
-        o->size = std::max(o->size, size);
-    } else {
-        o->size = o->sizing() ? size : std::max(o->size, size);
-        const bool enters = !o->wanted || s_guest_frame - o->wanted > 2;
-        if (enters) {
-            o->came = s_guest_frame;
-            const double ms = cost_of(*o);
-            const bool fits = d.planned_ms + ms <= d.room_ms;
-            const bool small_share = o->size >= kLarge || ms <= std::max(kEnterShare * d.room_ms, kNewMs);
-            if (cheap(*o) && d.cheap_ms + ms <= kCheapMost) {
-                o->on = true;
-                d.cheap_ms += ms;
-            } else {
-                o->on = fits && small_share;
-            }
-            o->fade = o->on ? 1.0 : 0.0;
-            o->changed_at = o->on ? d.at : d.at - (int64_t)((kOffFor - kEnterWait) * 1e9);
-            if (o->on) d.planned_ms += ms;
-        }
-        o->wanted = s_guest_frame;
+        o->size = std::max(o->size, (float)size);
+        return o->visible();
     }
+    o->size = o->key || o->sizing() ? (float)size : std::max(o->size, (float)size);
+    const bool enters = !o->wanted || s_guest_frame - o->wanted > 2;
+    if (enters) o->came = s_guest_frame;
+    if (s_replaying) {
+        o->fade = replayed_fade(*o);
+        o->on = o->fade >= 1.0f;
+    } else if (enters) {
+        const double ms = cost_of(*o);
+        o->worth = (float)worth_of(*o);
+        if (cheap(*o) && d.cheap_ms + ms <= kCheapMost) {
+            o->on = true;
+            d.cheap_ms += ms;
+        } else {
+            o->on = o->worth >= d.bar && d.planned_ms + ms <= kOver * d.room_ms;
+        }
+        o->fade = o->on ? 1.0f : 0.0f;
+        o->changed_at = o->on ? d.at : d.at - (int64_t)((kOffFor - kEnterWait) * 1e9);
+        if (o->on) d.planned_ms += ms;
+    }
+    o->wanted = s_guest_frame;
+    s_seen.push_back((uint32_t)(o - s_objs.data()));
     return o->visible();
 }
 
@@ -399,7 +488,6 @@ FILE* adaptive_log() {
     return f;
 }
 std::vector<uint32_t> s_marked;  // for the log: objects drawn further this frame
-std::vector<std::pair<uint32_t, float>> s_sizes;  // and the size on the screen of the largest model
 struct Drawn { uint32_t object, ns; };
 std::vector<Drawn> s_drawn;      // for the log: each object's callback in the second pass, host ns
 
@@ -407,16 +495,21 @@ std::vector<Drawn> s_drawn;      // for the log: each object's callback in the s
 // factors that log has for each guest frame, whatever the option or the pace. A paced run's
 // choices can then be dumped frame by frame in an unpaced run of the same replay, without the
 // dumps' cost changing them.
+struct Fade {
+    uint32_t object, key;
+    float fade;
+};
 struct Replayed {
     double factor = 0.0, actor_factor = 0.0;  // 0 where the log has none
-    std::vector<std::pair<uint32_t, float>> held;  // the objects not drawn in full, and their fade
+    std::vector<Fade> held;     // the whole objects not drawn in full, and their fade
+    std::vector<Fade> changed;  // the models whose fade is not the one it was
 };
 std::vector<Replayed> s_replayed;  // by guest frame
 void load_replayed() {
     const char* path = getenv("SFASSAULT_ADAPTIVE_REPLAY");
     FILE* f = path ? fopen(path, "r") : nullptr;
     if (!f) return;
-    static char line[1 << 16];  // a line lists the objects marked that frame
+    static char line[1 << 18];  // a line lists the objects marked that frame
     while (fgets(line, sizeof line, f)) {
         unsigned frame, pf;
         long long at;
@@ -435,12 +528,39 @@ void load_replayed() {
                 const unsigned long object = strtoul(end, &end, 16);
                 if (*end != ':') break;
                 const float fade = strtof(end + 1, &end);
-                if (frame > 0) s_replayed[frame - 1].held.push_back({(uint32_t)object, fade});
+                if (frame > 0) s_replayed[frame - 1].held.push_back({(uint32_t)object, 0, fade});
+            }
+        }
+        // " models <count> <object>.<key>:<fade> ...": those whose fade is not the one they had before.
+        if (const char* s = strstr(line, " models ")) {
+            char* end;
+            unsigned long count = strtoul(s + 8, &end, 10);
+            while (count-- > 0) {
+                const unsigned long object = strtoul(end, &end, 16);
+                if (*end != '.') break;
+                const unsigned long key = strtoul(end + 1, &end, 16);
+                if (*end != ':') break;
+                const float fade = strtof(end + 1, &end);
+                if (frame > 0) s_replayed[frame - 1].changed.push_back({(uint32_t)object, (uint32_t)key, fade});
             }
         }
     }
     fclose(f);
     fprintf(stderr, "[sfassault] adaptive draw distance: %zu frames from %s\n", s_replayed.size(), path);
+}
+std::unordered_map<uint64_t, float> s_replayed_models;  // as the log's lines so far leave them
+std::unordered_map<uint32_t, float> s_replayed_objects;  // this frame's
+void replay_fades(const Replayed& p) {
+    s_replayed_objects.clear();
+    for (const Fade& h : p.held) s_replayed_objects[h.object] = h.fade;
+    for (const Fade& h : p.changed) s_replayed_models[(uint64_t)h.object << 32 | h.key] = h.fade;
+}
+float replayed_fade(const Obj& o) {
+    const auto whole = s_replayed_objects.find(o.object);  // a log from before the models has only these
+    const float fade = whole != s_replayed_objects.end() ? whole->second : 1.0f;
+    if (!o.key) return fade;
+    const auto model = s_replayed_models.find((uint64_t)o.object << 32 | o.key);
+    return model != s_replayed_models.end() ? std::min(fade, model->second) : fade;
 }
 
 // The CPU time the calling thread has used, in ms, without the time it waits or is preempted. On
@@ -480,12 +600,13 @@ void measure_room(double busy_ms, double rate_ms) {
         if (d.base_ms <= 0.0) d.base_ms = base;
         d.base_dev += (std::fabs(base - d.base_ms) - d.base_dev) * k;
         d.base_ms += (base - d.base_ms) * k;
+        d.busy_ms += (busy_ms - d.busy_ms) * k;
     }
-    // The callbacks that run in any case, next to the ships': those that only draw the strips
-    // widescreen adds.
+    // What the callbacks take in any case, next to the ships': the walk through an object's models,
+    // drawn or not, and the strips widescreen adds.
     double strips = calls_ms - d.frame_actor_ns / 1e6;
-    for (const Obj& o : s_objs)
-        if (o.visible()) strips -= o.frame_ns / 1e6;
+    for (const uint32_t i : s_seen)
+        if (s_objs[i].visible()) strips -= s_objs[i].frame_ns / 1e6;
     d.strips_ms += (std::max(strips, 0.0) - d.strips_ms) * k;
     const double left = kUse * rate_ms - d.base_ms - 0.5 * d.base_dev - kPassFixedMs;
     const double room = left / (1.0 + d.over_share) - d.actor_ms - d.strips_ms;
@@ -493,72 +614,198 @@ void measure_room(double busy_ms, double rate_ms) {
     d.room_ms = std::max(std::min(room, d.limit_ms), std::min(d.cheap_ms, kCheapMost));
 }
 
-// Each guest frame: which of the objects in view are held back, and which come back.
+// Each guest frame: which of the models in view are held back, and which come back.
+//
+// All of them in view, the one that is worth the most first (worth_of), fit in the room down to some
+// worth: the bar. So the bar follows the view and the room, and below it are the smallest. One that
+// comes into view is measured against it (want). When too much is drawn, those that are worth the
+// least go, a step at a time; one held back that is worth more than the bar comes back, and if the
+// room is full, the ones below the bar make place for it.
+constexpr int kBars = 160, kBarsPerOctave = 10, kBarLowest = -13;  // the bar is found to 1/10 of an octave
+int bar_of(double worth) {
+    const int b = worth > 0.0 ? (int)std::floor((std::log2(worth) - kBarLowest) * kBarsPerOctave) : 0;
+    return std::clamp(b, 0, kBars - 1);
+}
+struct Ranked {
+    float worth;
+    uint32_t place;
+    bool operator<(const Ranked& o) const { return worth < o.worth || (worth == o.worth && place < o.place); }
+};
+void hold_back(Obj& o, double frame_s) {
+    o.on = false;
+    // One that has only just come into view, after a camera cut say, goes at once.
+    if ((s_guest_frame - o.came) * frame_s < kNewFor) o.fade = 0.0f;
+    o.changed_at = s_adapt.at;
+}
 void choose_objects(double frame_s) {
     Adaptive& d = s_adapt;
-    const uint32_t last = s_guest_frame - 1;
-    double planned = 0.0, cheap_ms = 0.0;
-    int wanted = 0, held = 0;
+    double planned = 0.0, cheap_ms = 0.0, fading = 0.0, new_ms = 0.0;
+    int held = 0;
     const double fade_out = d.slow_frames >= kSlowFrames ? kFadeOutSlow : kFadeOut;
-    for (Obj& o : s_objs) {
-        const bool here = o.wanted == last;
-        o.fade = o.on ? std::min(1.0, o.fade + frame_s / kFadeIn) : std::max(0.0, o.fade - frame_s / fade_out);
-        if (!here) continue;
-        wanted++;
+    static double cost[kBars];
+    std::fill(cost, cost + kBars, 0.0);
+    for (const uint32_t i : s_seen) {
+        Obj& o = s_objs[i];
+        const double ms = cost_of(o);
+        o.fade = o.on ? std::min(1.0f, o.fade + (float)(frame_s / kFadeIn))
+                      : std::max(0.0f, o.fade - (float)(frame_s / fade_out));
+        o.worth = (float)worth_of(o);
+        cost[bar_of(o.worth)] += ms;
         held += !o.on;
-        if (o.on) planned += cost_of(o);
-        if (cheap(o)) cheap_ms += cost_of(o);
+        if (o.on) planned += ms;
+        else if (o.fade > 0.0f) fading += ms;
+        if (cheap(o)) cheap_ms += ms;
+        if (s_guest_frame - o.came < kCutFrames) new_ms += ms;
     }
     d.cheap_ms = cheap_ms;
-    s_shown_wanted.store(wanted, std::memory_order_relaxed);
+    d.fading_ms = fading;
+    s_shown_wanted.store((int)s_seen.size(), std::memory_order_relaxed);
     s_shown_held.store(held, std::memory_order_relaxed);
-    if (planned > kOver * d.room_ms) {
-        d.last_full = d.at;
-        d.far_over_frames = planned > kFarOver * d.room_ms + kFarOverMs ? d.far_over_frames + 1 : 0;
-        if (++d.over_frames >= (int)(kOverFor / frame_s) || d.far_over_frames >= kOverFrames ||
-            d.slow_frames >= kSlowFrames)
-            while (planned > d.room_ms) {
-                const double need = planned - d.room_ms;
-                // The smallest on the screen that covers it, else the one that costs the most for its
-                // size. The large and cheap ones go last.
-                Obj* best = nullptr;
-                for (Obj& o : s_objs) {
-                    if (!o.on || o.wanted != last) continue;
-                    if (!best) {
-                        best = &o;
-                        continue;
-                    }
-                    if (cheap(o) != cheap(*best)) {
-                        if (cheap(*best)) best = &o;
-                        continue;
-                    }
-                    const bool a = cost_of(o) >= need, b = cost_of(*best) >= need;
-                    if (a != b ? a : a ? area(o) < area(*best) : price(o) > price(*best)) best = &o;
-                }
-                if (!best) break;
-                best->on = false;
-                // One that has only just come into view, after a camera cut say, goes at once.
-                if ((s_guest_frame - best->came) * frame_s < kNewFor) best->fade = 0.0;
-                best->changed_at = d.at;
-                planned -= cost_of(*best);
+    int b = kBars;
+    for (double sum = 0.0; b > 0 && sum + cost[b - 1] <= kFill * d.room_ms; b--) sum += cost[b - 1];
+    d.bar = b > 0 ? std::exp2(kBarLowest + (double)b / kBarsPerOctave) : 0.0;
+    // A camera cut brings a whole new view, and its first frame was chosen by the last view's bar. By
+    // this frame the view and most costs are known: the choice is made anew, at once.
+    if (new_ms > kCutShare * d.room_ms) {
+        for (const uint32_t i : s_seen) {
+            Obj& o = s_objs[i];
+            if (s_guest_frame - o.came >= kCutFrames || (o.on && cheap(o)) || o.on == (o.worth >= d.bar)) continue;
+            planned += o.on ? -cost_of(o) : cost_of(o);
+            o.on = !o.on;
+            o.fade = o.on ? 1.0f : 0.0f;
+            o.changed_at = o.on ? d.at : d.at - (int64_t)((kOffFor - kEnterWait) * 1e9);
+        }
+    }
+    // Smoothed as a logarithm. With room for all it falls to the lowest and is then 0.
+    const double lowest = std::exp2((double)kBarLowest);
+    const double k = 1.0 - std::exp(-frame_s / kBarTau);
+    d.slow_bar = std::max(d.slow_bar, lowest) * std::pow(std::max(d.bar, lowest) / std::max(d.slow_bar, lowest), k);
+
+    static std::vector<Ranked> ranked;
+    // For a heap with the least on top.
+    const auto least_first = [](const Ranked& a, const Ranked& b) { return b < a; };
+    if (planned <= d.room_ms) d.stepping = false;
+    if (planned > kOver * d.room_ms || d.stepping) {
+        const bool far_over = planned > kFarOver * d.room_ms + kFarOverMs, slow = d.slow_frames >= kSlowFrames;
+        d.far_over_frames = far_over ? d.far_over_frames + 1 : 0;
+        if (++d.over_frames >= (int)(kOverFor / frame_s) || d.far_over_frames >= kOverFrames || slow) d.stepping = true;
+        if (d.stepping && d.at - d.last_step >= (int64_t)(kStepFor * 1e9)) {
+            d.last_step = d.at;
+            double step = std::min(planned - d.room_ms, planned * (far_over || slow ? kStepFar : kStep));
+            ranked.clear();
+            for (const uint32_t i : s_seen)
+                if (s_objs[i].on) ranked.push_back({s_objs[i].worth, i});
+            std::make_heap(ranked.begin(), ranked.end(), least_first);
+            while (step > 0.0 && !ranked.empty()) {
+                Obj& o = s_objs[ranked.front().place];
+                std::pop_heap(ranked.begin(), ranked.end(), least_first);
+                ranked.pop_back();
+                hold_back(o, frame_s);
+                step -= cost_of(o);
+                planned -= cost_of(o);
             }
+        }
     } else {
         d.over_frames = d.far_over_frames = 0;
-        if (planned > kFill * d.room_ms) d.last_full = d.at;
-        if (d.at - d.last_full >= (int64_t)(kRoomFor * 1e9) && d.at - d.last_back >= (int64_t)(kNextFor * 1e9)) {
-            Obj* best = nullptr;
-            for (Obj& o : s_objs)
-                if (!o.on && o.wanted == last && d.at - o.changed_at >= (int64_t)(kOffFor * 1e9) &&
-                    planned + cost_of(o) <= kFill * d.room_ms && (!best || price(o) < price(*best)))
-                    best = &o;
-            if (best) {
-                best->on = true;
-                best->changed_at = d.last_back = d.at;
-                planned += cost_of(*best);
+        if (d.at - d.last_back >= (int64_t)(kNextFor * 1e9)) {
+            d.last_back = d.at;
+            const bool unused = planned < kUnused * d.room_ms;
+            const double least = unused ? d.bar : std::max(d.bar, d.slow_bar <= lowest * 1.01 ? 0.0 : d.slow_bar) * kBackOver;
+            const int64_t off_for = (int64_t)((unused ? kOffForUnused : kOffFor) * 1e9);
+            static std::vector<Ranked> back;
+            back.clear();
+            for (const uint32_t i : s_seen) {
+                const Obj& o = s_objs[i];
+                if (!o.on && o.worth >= least && d.at - o.changed_at >= off_for)
+                    back.push_back({o.worth, i});
+            }
+            if (!back.empty()) {
+                std::make_heap(back.begin(), back.end());
+                ranked.clear();
+                double step = std::max(kBackShare * d.room_ms, 0.0);
+                bool first = true;
+                while (!back.empty()) {
+                    Obj& o = s_objs[back.front().place];
+                    std::pop_heap(back.begin(), back.end());
+                    back.pop_back();
+                    const double ms = cost_of(o);
+                    if (ms > step && !first) break;
+                    if (planned + ms > kFill * d.room_ms) {  // the ones below the bar make place
+                        if (ranked.empty()) {
+                            for (const uint32_t i : s_seen)
+                                if (s_objs[i].on && s_objs[i].worth < d.bar) ranked.push_back({s_objs[i].worth, i});
+                            std::make_heap(ranked.begin(), ranked.end(), least_first);
+                        }
+                        double place = 0.0;
+                        size_t n = 0;
+                        while (n < ranked.size() && planned - place + ms > kFill * d.room_ms) {
+                            std::pop_heap(ranked.begin(), ranked.end() - n, least_first);
+                            n++;
+                            place += cost_of(s_objs[ranked[ranked.size() - n].place]);
+                        }
+                        if (planned - place + ms > kFill * d.room_ms) break;  // not enough of them
+                        for (; n > 0; n--) {
+                            hold_back(s_objs[ranked.back().place], frame_s);
+                            ranked.pop_back();
+                        }
+                        planned -= place;
+                    }
+                    o.on = true;
+                    o.changed_at = d.at;
+                    planned += ms;
+                    step -= ms;
+                    first = false;
+                }
             }
         }
     }
     d.planned_ms = planned;
+}
+
+// For the log: the models of the frame just done. " bar <bar> <strips ms> <fading ms> view <wanted>
+// <shown> <their areas> <large ones wanted> <shown>", then those that went and that came while in
+// view (" gone <count> <object>.<key>:<size>:<us>:<frames in view> ...", " back ..."; from kLogged on the screen), and
+// those whose fade is not the one last written (" models <count> <object>.<key>:<fade> ...").
+constexpr float kLogged = 0.05f;
+void log_models(FILE* f) {
+    static std::vector<Fade> changed;
+    static std::vector<uint32_t> gone, back;
+    static std::unordered_map<uint64_t, float> written;
+    changed.clear();
+    gone.clear();
+    back.clear();
+    int shown = 0, large = 0, large_shown = 0;
+    double area = 0.0, area_shown = 0.0;
+    for (const uint32_t i : s_seen) {
+        Obj& o = s_objs[i];
+        const bool now = o.fade >= 0.5f;
+        const double across = std::min(o.size, 1.0f);
+        shown += now;
+        area += across * across;
+        area_shown += across * across * o.fade;
+        large += o.size >= kLarge;
+        large_shown += now && o.size >= kLarge;
+        if (o.came != s_guest_frame && now != o.shown && o.size >= kLogged) (now ? back : gone).push_back(i);
+        o.shown = now;
+        if (!o.key) continue;
+        const uint64_t id = (uint64_t)o.object << 32 | o.key;
+        const auto was = written.find(id);
+        if (std::fabs((was == written.end() ? 1.0f : was->second) - o.fade) < 0.0005f) continue;
+        written[id] = o.fade;
+        changed.push_back({o.object, o.key, o.fade});
+    }
+    fprintf(f, " bar %.5f %.3f %.3f view %zu %d %.3f %.3f %d %d", s_adapt.bar, s_adapt.strips_ms, s_adapt.fading_ms,
+            s_seen.size(), shown, area, area_shown, large, large_shown);
+    const auto list = [f](const char* name, const std::vector<uint32_t>& v) {
+        fprintf(f, " %s %zu", name, v.size());
+        for (const uint32_t i : v)
+            fprintf(f, " %X.%X:%.3f:%.0f:%u", s_objs[i].object, s_objs[i].key, s_objs[i].size,
+                    cost_of(s_objs[i]) * 1000.0, s_guest_frame - s_objs[i].came);
+    };
+    list("gone", gone);
+    list("back", back);
+    fprintf(f, " models %zu", changed.size());
+    for (const Fade& c : changed) fprintf(f, " %X.%X:%.3f", c.object, c.key, c.fade);
 }
 
 void adapt(uint32_t guest_frame) {
@@ -574,17 +821,16 @@ void adapt(uint32_t guest_frame) {
         fprintf(f, " busy %.3f drawn %zu", busy_ms, s_drawn.size());
         for (const Drawn& o : s_drawn) fprintf(f, " %X:%u", o.object, o.ns);
         size_t held = 0;
-        for (const Obj& o : s_objs) held += o.wanted == s_guest_frame && o.fade < 1.0;
+        for (const uint32_t i : s_seen) held += !s_objs[i].key && s_objs[i].fade < 1.0f;
         fprintf(f, " held %zu", held);
-        for (const Obj& o : s_objs)
-            if (o.wanted == s_guest_frame && o.fade < 1.0) fprintf(f, " %X:%.3f", o.object, o.fade);
-        fprintf(f, " sizes %zu", s_sizes.size());
-        for (const auto& o : s_sizes) fprintf(f, " %X:%.4f", o.first, o.second);
-        fprintf(f, " budget %.3f %.3f %.3f %.3f %.3f\n", d.base_ms, d.base_dev, d.over_share, d.planned_ms,
+        for (const uint32_t i : s_seen)
+            if (const Obj& o = s_objs[i]; !o.key && o.fade < 1.0f) fprintf(f, " %X:%.3f", o.object, o.fade);
+        fprintf(f, " budget %.3f %.3f %.3f %.3f %.3f", d.base_ms, d.base_dev, d.over_share, d.planned_ms,
                 d.frame_extra_ns / 1e6);
+        log_models(f);
+        fputc('\n', f);
         s_marked.clear();
         s_drawn.clear();
-        s_sizes.clear();
     }
     s_guest_frame = guest_frame;
     const double top = max_factor();
@@ -602,7 +848,8 @@ void adapt(uint32_t guest_frame) {
         d.late = false;
         d.over_since = 0;
         d.fps = 0;
-        forget_objects();
+        if (s_replaying) s_seen.clear();
+        else if (!s_objs.empty()) forget_objects();
         s_shown_held.store(0, std::memory_order_relaxed);
     } else {
         const double rate_ms = 1000.0 / fps;
@@ -615,23 +862,27 @@ void adapt(uint32_t guest_frame) {
         const double k = 1.0 - std::exp(-1.0 / (kCostTau * fps)), rise = 1.0 - std::exp(-1.0 / (kRiseTau * fps));
         d.actor_ms += (d.frame_actor_ns / 1e6 - d.actor_ms) * k;
         d.actor_kb += (d.frame_actor_bytes / 1024.0 - d.actor_kb) * k;
-        for (Obj& o : s_objs) {
+        for (const uint32_t i : s_seen) {
+            Obj& o = s_objs[i];
             if (!o.frame_ns || !o.visible()) continue;
             // A callback the PC interrupted takes much longer once: it counts as kCostMost times the usual.
-            double ms = o.frame_ns / 1e6;
-            // Twice in a row, or in its first frames in view, it is what the object costs now: one last
+            const float ms = o.frame_ns / 1e6f;
+            // Twice in a row, or in its first frames in view, it is what the model costs now: one last
             // seen far away costs many times more near by.
-            const double most = kCostMost * std::max(o.ms, kNewMs);
-            const bool more = o.ms >= 0.0 && ms > most;
-            if (o.ms < 0.0 || s_guest_frame - o.came <= 2 || (more && o.more)) o.ms = ms;
-            else o.ms += (std::min(ms, most) - o.ms) * (ms > o.ms ? rise : k);
+            const float most = (float)(kCostMost * std::max((double)o.ms, o.key ? kWorthMs : kNewMs));
+            const bool more = o.ms >= 0.0f && ms > most, first = o.ms < 0.0f;
+            if (o.ms < 0.0f || (!o.key && s_guest_frame - o.came <= 2) || (more && o.more)) o.ms = ms;
+            else o.ms += (std::min(ms, most) - o.ms) * (float)(ms > o.ms ? rise : k);
             o.more = more;
-            auto kind = std::find_if(s_kinds.begin(), s_kinds.end(), [&o](const Kind& q) { return q.callback == o.callback; });
-            if (kind != s_kinds.end()) kind->ms += (o.ms - kind->ms) * 0.01;
-            else if (s_kinds.size() < 256) s_kinds.push_back({o.callback, o.ms});
+            auto kind = std::find_if(s_kinds.begin(), s_kinds.end(), [&o](const Kind& q) {
+                return q.callback == o.callback && q.model == (o.key != 0);
+            });
+            if (!first) continue;
+            if (kind != s_kinds.end()) kind->ms += (o.ms - kind->ms) / (kind->count = std::min(kind->count + 1, kKindMost));
+            else if (s_kinds.size() < 256) s_kinds.push_back({o.callback, o.key != 0, o.ms});
         }
         measure_room(busy_ms, rate_ms);
-        for (Obj& o : s_objs) o.frame_ns = 0;
+        for (const uint32_t i : s_seen) s_objs[i].frame_ns = 0;
         const uint32_t n = frame - d.frame;
         const int64_t span = at - d.at;
         if (!n) {
@@ -652,22 +903,40 @@ void adapt(uint32_t guest_frame) {
             const double r = d.ema_ms / d.best_ms;
             if (r > kLate && !d.over_since) d.over_since = at;
             if (r <= kLate) d.over_since = 0;
-            if (r > kLate && at - d.over_since < (int64_t)(kLateFor * 1e9)) {
+            const bool behind = d.busy_ms > kThreadBusy * rate_ms;
+            const double late_for = behind ? kLateFor : kLateElse;
+            if (r > kLate && at - d.over_since < (int64_t)(late_for * 1e9)) {
                 // Over, but not for long yet: hold.
             } else if (r > kLate) {
                 const double scenery = d.planned_ms * (1.0 + d.over_share);
                 const bool actors_cost = d.actor_ms >= kActorCheapMs || d.actor_kb >= kActorCheapKb;
                 const bool stuck = at - d.over_since >= (int64_t)(kStuckFor * 1e9);
                 if (scenery >= kSceneryShare * rate_ms || (stuck && scenery >= 0.1)) {
-                    d.limit_ms = std::min(d.limit_ms, d.planned_ms) * kLimitCut;
-                    if (d.limit_grew && at - d.limit_grew < (int64_t)(kForget * 1e9))
-                        d.limit_hold = std::min(d.limit_hold * 2.0, kLimitHoldMax);
-                    else if (d.limit_grew && at - d.limit_grew > (int64_t)(kLimitHoldMax * 1e9))
-                        d.limit_hold = kLimitHold;
-                    d.limit_grew = 0;
-                    d.limit_until = at + (int64_t)(d.limit_hold * 1e9);
+                    // Has the cut before this one made the frames shorter? If not, the extra drawing is not
+                    // why they are late: what it took comes back, and no cut follows for a while.
+                    const bool helped = !d.cuts || d.cut_ema - d.ema_ms >= kHelped * (d.cut_ema - d.best_ms);
+                    if (!helped && !behind) {
+                        d.limit_ms = d.uncut_ms;
+                        d.limit_until = at;
+                        d.no_cut_until = at + (int64_t)(kNoCutFor * 1e9);
+                        d.cuts = 0;
+                    } else if (at >= d.no_cut_until && d.cuts < kCutsMost) {
+                        if (!d.cuts) d.uncut_ms = d.limit_ms;
+                        d.cuts++;
+                        d.cut_ema = d.ema_ms;
+                        d.limit_ms = std::min(d.limit_ms, d.planned_ms) * kLimitCut;
+                        if (d.limit_grew && at - d.limit_grew < (int64_t)(kForget * 1e9))
+                            d.limit_hold = std::min(d.limit_hold * 2.0, kLimitHoldMax);
+                        else if (d.limit_grew && at - d.limit_grew > (int64_t)(kLimitHoldMax * 1e9))
+                            d.limit_hold = kLimitHold;
+                        d.limit_grew = 0;
+                        d.limit_until = at + (int64_t)(d.limit_hold * 1e9);
+                        d.stepping = true;
+                    }
                     d.late = true;
-                    d.over_since = at - (int64_t)(((stuck ? kStuckFor : kLateFor) - kSettle) * 1e9);
+                    // Look again when what was just done shows in the frame time.
+                    const double again = (stuck ? kStuckFor : late_for) - (d.cuts ? kCutSettle : kSettle);
+                    d.over_since = at - (int64_t)(again * 1e9);
                 } else if (scenery < kSceneryShare * rate_ms && actors_cost && d.actors > 0.0) {
                     if (!d.late) d.ceiling = std::max(0.0, d.actors - kMargin);
                     d.late = true;
@@ -677,12 +946,13 @@ void adapt(uint32_t guest_frame) {
                 d.late_at = d.grow_from = at;
             } else {
                 d.late = false;
+                d.cuts = 0;
                 if (r < kOnTime && at - d.grow_from > (int64_t)(kHold * 1e9)) {
                     if (at - d.late_at > (int64_t)(kForget * 1e9)) d.ceiling = 1.0;
                     d.actors += (d.actors < d.ceiling ? kGrowFast : kGrowSlow) * (span / 1e9);
                     if (d.limit_ms < kNoLimit && at >= d.limit_until) {
                         if (!d.limit_grew) d.limit_grew = at;
-                        d.limit_ms += kLimitGrow * (span / 1e9);
+                        d.limit_ms += std::max(kLimitGrow, kLimitGrowBy * d.limit_ms) * (span / 1e9);
                         if (d.limit_ms > rate_ms) d.limit_ms = kNoLimit;
                     }
                 }
@@ -692,11 +962,8 @@ void adapt(uint32_t guest_frame) {
         }
         d.at = at;
         choose_objects(rate_ms / 1000.0);
-        s_objs.erase(std::remove_if(s_objs.begin(), s_objs.end(),
-                                    [guest_frame, fps](const Obj& o) {
-                                        return guest_frame - o.wanted > (uint32_t)(kObjForget * fps);
-                                    }),
-                     s_objs.end());
+        s_seen.clear();
+        if (guest_frame % 256 == 0) forget_old(guest_frame, fps);
     }
     d.frame = frame;
     d.at = at;
@@ -711,15 +978,9 @@ void adapt(uint32_t guest_frame) {
         d.on = true;
         d.factor = p.factor;
         d.actor_factor = p.actor_factor;
-        s_objs.clear();
-        for (const auto& h : p.held) {
-            Obj o{h.first, 0};
-            o.on = false;
-            o.fade = h.second;
-            o.wanted = guest_frame;  // decided: want() leaves it as it is
-            s_objs.push_back(o);
-        }
-        d.room_ms = kNoLimit;  // every other object is drawn
+        s_replaying = true;
+        replay_fades(p);
+        d.room_ms = kNoLimit;
         d.planned_ms = 0.0;
     }
     s_shown_scenery.store((float)d.factor, std::memory_order_relaxed);
@@ -739,7 +1000,7 @@ void perf_line(std::vector<std::string>& out) {
     else snprintf(text, sizeof text, "draw distance: %.2fx (ships %.2fx)", scenery, actors);
     out.push_back(text);
     if (held > 0) {
-        snprintf(text, sizeof text, "far objects drawn: %d of %d", wanted - held, wanted);
+        snprintf(text, sizeof text, "far models drawn: %d of %d", wanted - held, wanted);
         out.push_back(text);
     }
 }
@@ -759,13 +1020,7 @@ double factor() {
     if (is_actor(object)) return s_adapt.actor_factor;
     if (!s_adapt.on || !object) return s_adapt.factor;
     const Obj* o = find_obj(object);
-    return o && !o->visible() ? 1.0 : s_adapt.factor;
-}
-// The fade of the object the second pass draws now (above).
-double fade_now() {
-    if (!s_adapt.on) return 1.0;
-    const Obj* o = find_obj(second_pass::current_object());
-    return o ? o->fade : 1.0;
+    return o && !o->models && !o->visible() ? 1.0 : s_adapt.factor;
 }
 // In the game's own pass with the option at work: the scenery object whose callback is running.
 Obj* chosen_object() {
@@ -775,14 +1030,60 @@ Obj* chosen_object() {
     const uint32_t callback = mem_r32(object + 44);
     Obj* o = find_obj(object);
     if (o && o->callback != callback) {  // its memory holds another object now
-        if (o->callback) *o = Obj{object, callback};
-        else o->callback = callback;  // from a replayed log, which does not tell it
+        const uint32_t wanted = o->wanted;
+        *o = Obj{object, callback};
+        o->wanted = wanted == s_guest_frame ? wanted : 0;
     }
-    if (!o && s_objs.size() < 1024) {
-        s_objs.push_back(Obj{object, callback});
-        o = &s_objs.back();
+    return o ? o : add_obj(object, callback, 0);
+}
+
+// The model a share function is called for, in its object. The scenery's drawers ask for each model of
+// a list, and an object's callback can call them many times: one object holds most of the Corneria
+// city. A register or two lead to the same model in every frame, and in every run of a replay:
+//
+// - fn_8007017C, a run of models: r30 (the run's record) and r27 (the model's place in it).
+// - fn_8006F414, the places of one model: r31 (the place's position in its table).
+// - fn_8006E2A8, the same with another matrix: r26.
+// - fn_8006E57C and fn_8006E888, the same through fn_80070C78, which saves its caller above its frame:
+//   r30 and r27.
+// - fn_8006EB8C, the sea, a grid of cells around the camera: the cell's position (r3), which is always
+//   a whole number of cells.
+//
+// Returns the key, 0 for a call that is not of these, or kGroup for the test of a group of places
+// (fn_80068ABC), which only spares the game the look at each.
+constexpr uint32_t kGroup = ~0u;
+constexpr uint32_t kSeaShare = 0x8006ED98u;
+uint32_t model_key(const CPU* c) {
+    uint32_t record = 0, place = 0;
+    switch (c->lr) {
+    case 0x800702F0u: record = c->r[30], place = 0xFFFFu; break;  // the one that stands for the whole run far away
+    case 0x80070508u:
+    case 0x80070700u: record = c->r[30], place = c->r[27]; break;
+    case 0x8006F7DCu:
+    case 0x8006FE60u: record = c->r[31]; break;
+    case 0x8006E40Cu: record = c->r[26]; break;
+    case kSeaShare: record = mem_r32(c->r[3]), place = mem_r32(c->r[3] + 8); break;
+    case 0x80070CACu:
+        switch (mem_r32(c->r[1] + 20)) {
+        case 0x8006E7B8u: record = c->r[30]; break;
+        case 0x8006EA40u:
+        case 0x8006EAD0u: record = c->r[27]; break;
+        default: return 0u;
+        }
+        break;
+    case 0x80068B34u:
+    case 0x80068B50u:  // the caller of fn_80068ABC is saved above its frame
+        switch (mem_r32(c->r[1] + 68)) {
+        case 0x8006F714u:
+        case 0x8006E35Cu:
+        case 0x8006E6BCu:
+        case 0x8006E990u: return kGroup;
+        default: return 0u;
+        }
+    default: return 0u;
     }
-    return o;
+    const uint32_t key = (record ^ place * 0x9E3779B1u) & 0x7FFFFFFFu;
+    return key ? key : 1u;
 }
 
 // Free extra drawing. The game's own draw pass runs exactly as on the console: every read of
@@ -818,6 +1119,17 @@ double s_pending = -1.0;      // the shadow's share
 bool s_pending_on;
 double s_pending_size = 0.0;  // the model's size on the screen
 Obj* s_pending_obj;           // the object of the shadow's share, with the option at work
+uint32_t s_pending_key = 0;   // second pass: the model it is for (model_key), with the option at work
+Obj* s_timed;                 // second pass: the model that is drawn now, and since when
+uint64_t s_timed_at;
+uint64_t s_held_from, s_share_from;  // for SFASSAULT_PASS_TIMES
+void end_timed() {
+    if (s_held_from) second_pass::time_add(second_pass::kTimeHeld, second_pass::now_ns() - s_held_from);
+    s_held_from = 0;
+    if (!s_timed) return;
+    s_timed->frame_ns += (uint32_t)(second_pass::now_ns() - s_timed_at);
+    s_timed = nullptr;
+}
 double s_pending_strip = -1.0;  // the share at Original's distance in the wide view, for one held back
 double s_last_factor = 1.0;   // what the second pass's latest read was multiplied by
 
@@ -849,13 +1161,16 @@ double screen_size(const CPU* c) {
     const uint32_t cam = mem_r32(kCamera), pos = c->r[3];
     const auto in_ram = [](uint32_t a) { return a >= 0x80000000u && a < 0x81800000u - 256; };
     if (!in_ram(cam) || !in_ram(pos)) return 0.0;
-    double sq = 0.0;
+    double sq = 0.0, height = 0.0;
     for (uint32_t i = 0; i < 12; i += 4) {
         const double x = rf(pos + i) - rf(cam + kCameraPos + i);
         sq += x * x;
+        if (i == 4) height = std::fabs(x);
     }
     const double radius = std::fabs(c->f[1].d), across = rf(cam + kConeSin) / rf(cam + kConeCos);
-    const double size = radius / (std::sqrt(sq) * across);
+    double size = radius / (std::sqrt(sq) * across);
+    // The sea is flat: seen from low above it, its cells are wide but not high.
+    if (c->lr == kSeaShare) size *= std::sqrt(height / std::sqrt(sq));
     return size >= 0.0 && size < kSizeMax ? size : size >= kSizeMax ? kSizeMax : 0.0;
 }
 
@@ -863,6 +1178,15 @@ double screen_size(const CPU* c) {
 constexpr double kFadeFrom = 0.8;
 
 }  // namespace
+
+// With the option at work the second pass asks for the game's own share only where it matters: most
+// models are out of view, or farther than the game draws. So the registers as the call found them are
+// kept, for sfassault_share_done.
+static CPU s_entry;
+static bool s_entry_on;
+static void (*s_entry_fn)(CPU*);
+static int s_entry_range_arg;
+constexpr double kNotTheGames = kFadeFrom + 0.01;  // of the game's range: it does not draw one at full strength
 
 // The share `fn` gives at another distance: every read of the distance times `scale`, and the range
 // the caller passed (range_arg, below) times `ratio`. In the wide frame's view with `widen`.
@@ -901,6 +1225,20 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     const bool wide = range_arg && wide_cull::share_view_wide();
     if (!clock_is_virtual()) return;
     if (pass2) {
+        end_timed();
+        if (second_pass::timing()) s_share_from = second_pass::now_ns();
+        s_pending_key = kGroup;
+        s_entry_on = s_adapt.on && !is_actor(second_pass::current_object());
+        if (s_entry_on) {
+            memcpy(&s_entry, c, offsetof(CPU, spr));
+            s_entry.host = c->host;
+            s_entry_fn = fn;
+            s_entry_range_arg = range_arg;
+            s_pending = -1.0;
+            s_pending_on = true;
+            if (wide) wide_cull::widen_view(&s_wide_view);
+            return;
+        }
         // The game's own share: its distance, its view. The call itself sees the wide view.
         if (factor() == 1.0 && !wide) return;
         s_pending = shadow_share(c, fn, range_arg, 1.0, 1.0 / s_last_factor, false);
@@ -915,10 +1253,17 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     // The share at the setting's distance, in the wide frame's view. For an object held back also
     // whether the wide view alone, at the game's distance, draws the model: it is marked for that.
     s_pending_obj = chosen_object();
-    s_pending_size = s_pending_obj || adaptive_log() ? screen_size(c) : 0.0;
+    // An object whose models are chosen one by one, in the second pass, is marked as with the option
+    // off.
+    if (s_pending_obj && model_key(c)) {
+        s_pending_obj->models = true;
+        s_pending_obj = nullptr;
+        if (second_pass::marked(second_pass::kDrawDistance)) return;
+    }
+    s_pending_size = s_pending_obj ? screen_size(c) : 0.0;
     // One model is enough to mark the object, and one to know that it is wanted. Its largest model
     // is looked for when it comes into view and each kSizeEvery frames.
-    if (!adaptive_log() && !(s_pending_obj && s_pending_obj->sizing()) && second_pass::marked(second_pass::kDrawDistance) &&
+    if (!(s_pending_obj && s_pending_obj->sizing()) && second_pass::marked(second_pass::kDrawDistance) &&
         (!s_pending_obj || s_pending_obj->wanted == s_guest_frame))
         return;
     const double f = s_pending_obj ? s_adapt.factor : factor();
@@ -927,7 +1272,7 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     if (s_pending_obj && !s_pending_obj->visible()) {
         if (wide) s_pending_strip = shadow_share(c, fn, range_arg, 1.0, 1.0, true);
         // Known to be wanted this frame: its other models tell nothing more.
-        if (s_pending_obj->wanted == s_guest_frame && !s_pending_obj->sizing() && !adaptive_log()) {
+        if (s_pending_obj->wanted == s_guest_frame && !s_pending_obj->sizing()) {
             s_pending = -1.0;
             s_pending_on = true;
             return;
@@ -937,13 +1282,31 @@ extern "C" void sfassault_share_enter(CPU* c, void (*fn)(CPU*), int range_arg) {
     s_pending_on = true;
 }
 
+static void share_done(CPU* c);
 extern "C" void sfassault_share_done(CPU* c) {
     if (s_shadow) return;
+    share_done(c);
+    if (s_share_from) {
+        const uint64_t now = second_pass::now_ns();
+        second_pass::time_add(second_pass::kTimeShare, now - s_share_from);
+        s_share_from = 0;
+        if (c->f[1].d < 0.0) s_held_from = now;
+    }
+}
+static void share_done(CPU* c) {
     end_wide_view();
     if (FILE* t = second_pass::trace()) fprintf(t, "D %.4f\n", c->f[1].d);
     if (!s_pending_on) return;
     s_pending_on = false;
     if (second_pass::running()) {
+        if (s_entry_on) {
+            s_entry_on = false;
+            if (!drawn(c->f[1].d)) return;
+            s_pending_key = model_key(&s_entry);
+            if (s_pending_key != kGroup) s_pending_size = screen_size(&s_entry);
+            if (c->f[1].d * s_last_factor < kNotTheGames)
+                s_pending = shadow_share(&s_entry, s_entry_fn, s_entry_range_arg, 1.0, 1.0 / s_last_factor, false);
+        }
         // The game's own pass drew this one at full strength. An object wide culling marked
         // still draws it, for its joints in the strips widescreen adds (wide_cull.cpp).
         if (drawn(s_pending) && s_pending < kFadeFrom) {
@@ -952,12 +1315,31 @@ extern "C" void sfassault_share_done(CPU* c) {
                 c->f[1].d = -1.0;
                 c->ps1[1] = -1.0;
             }
-        } else if (const double fade = fade_now();
-                   fade < 1.0 && drawn(c->f[1].d) && c->f[1].d * s_last_factor >= kFadeFrom) {
-            // Coming or going (adaptive): the game's own fade, from full strength at 0.8 to nothing
-            // at 1. Not a model within the game's own distance, which is here for a strip.
-            const double share = c->f[1].d, strength = share < kFadeFrom ? 1.0 : (1.0 - share) * 5.0;
-            c->f[1].d = c->ps1[1] = 1.0 - strength * fade / 5.0;
+        } else if (s_pending_key != kGroup && drawn(c->f[1].d) && c->f[1].d * s_last_factor >= kFadeFrom) {
+            // Adaptive: whether this model is drawn. Not one within the game's own distance, which is
+            // here for a strip. A whole object was chosen in the game's own pass.
+            const uint32_t object = second_pass::current_object();
+            Obj* whole = find_obj(object);
+            Obj* o = whole;
+            if (s_pending_key) {
+                o = find_obj(object, s_pending_key);
+                if (!o) o = add_obj(object, mem_r32(object + 44), s_pending_key);
+                if (o) want(o, s_pending_size);
+            }
+            if (!o) return;
+            if (!o->visible()) {
+                c->f[1].d = c->ps1[1] = -1.0;
+                return;
+            }
+            if (o->fade < 1.0f) {
+                // Coming or going: the game's own fade, from full strength at 0.8 to nothing at 1.
+                const double share = c->f[1].d, strength = share < kFadeFrom ? 1.0 : (1.0 - share) * 5.0;
+                c->f[1].d = c->ps1[1] = 1.0 - strength * o->fade / 5.0;
+            }
+            if (s_pending_key || (whole && whole->models)) {
+                s_timed = o;
+                s_timed_at = second_pass::now_ns();
+            }
         }
         return;
     }
@@ -965,11 +1347,6 @@ extern "C" void sfassault_share_done(CPU* c) {
     if (drawn(own) && own < kFadeFrom) return;   // full strength either way
     const double below = drawn(own) ? kFadeFrom : 1.0;
     const auto more = [below](double share) { return drawn(share) && share < below; };
-    if (adaptive_log() && more(s_pending)) {
-        const uint32_t object = second_pass::current_object();
-        if (s_sizes.empty() || s_sizes.back().first != object) s_sizes.push_back({object, 0.0f});
-        s_sizes.back().second = std::max(s_sizes.back().second, (float)s_pending_size);
-    }
     if (more(s_pending) && (!s_pending_obj || want(s_pending_obj, s_pending_size))) {
         if (adaptive_log() && factor() > 1.0 && !second_pass::marked(second_pass::kDrawDistance))
             s_marked.push_back(second_pass::current_object());
@@ -1010,13 +1387,14 @@ namespace draw_distance {
 void pass_done(uint64_t ns) { s_adapt.frame_extra_ns += ns; }
 
 void drawn_in_pass(uint32_t object, uint32_t bytes, uint64_t ns) {
+    end_timed();
     if (adaptive_log()) s_drawn.push_back({object, (uint32_t)std::min<uint64_t>(ns, ~0u)});
     s_adapt.frame_calls_ns += ns;
     if (is_actor(object)) {
         s_adapt.frame_actor_ns += ns;
         s_adapt.frame_actor_bytes += bytes;
     } else if (s_adapt.on) {
-        if (Obj* o = find_obj(object)) o->frame_ns += ns;
+        if (Obj* o = find_obj(object); o && !o->models && o->wanted == s_guest_frame) o->frame_ns += (uint32_t)ns;
     }
 }
 
