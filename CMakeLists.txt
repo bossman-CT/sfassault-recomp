@@ -60,10 +60,18 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats/player.cpp
           ${CMAKE_SOURCE_DIR}/src/save_summary.cpp
           ${CMAKE_SOURCE_DIR}/src/speedrun.cpp
+          ${CMAKE_SOURCE_DIR}/src/mod_packs.cpp
   # Guest registers in C locals: less CPU time in the game's own code (issue #221).
   GUEST_REGISTERS_LOCAL
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
+
+# tests/mod_packs_test.cpp: mods that change entries of the packed files, on a disc made up there.
+# `ninja sfassault_packs_test`, then run it. It needs no disc image.
+add_executable(sfassault_packs_test EXCLUDE_FROM_ALL tests/mod_packs_test.cpp src/mod_packs.cpp
+  gcn-recomp/runtime/mods_pack.cpp gcn-recomp/runtime/mods_file.cpp)
+set_target_properties(sfassault_packs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_include_directories(sfassault_packs_test PRIVATE gcn-recomp/runtime)
 
 # Which source this is, for bug reports (src/bug_report.cpp): asked again at every build,
 # and written only when it changes.
