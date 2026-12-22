@@ -46,12 +46,12 @@ crash, and the game's error line is shown). The frame comparison needs Pillow
 
 A visual fix should show up as `CHANGED` in the places it was meant to, and nowhere else.
 
-Frames are numbered by the frames presented. A renderer held up for 2 s (a shader build in the
-first run of a new build, a busy PC) used to drop a frame, and every frame after it was then
-numbered one too low: a baseline made that way showed `CHANGED` from there on (the same pictures,
-a frame or two apart), though the game ran the same. While frames are dumped the game now waits
-for the renderer instead, and prints `[gx] the renderer took no frame for 2 s` when it does. A
-baseline made with an older build may still have the shift: record it again.
+Frames are numbered by the frames presented. The game waits for a renderer that is late (a shader
+build in the first run of a new build, a busy PC), and prints `[gx] the renderer took no frame for
+2 s: waiting for it` when that takes long. An older build dropped a frame after 2 s: every frame
+after it was numbered one too low. A baseline made that way shows `CHANGED` from there on (the
+same pictures, a frame or two apart). Record it again. Before #213, a run without frame dumps
+could also part from its recording there, because the game then read a depth of 0.
 
 ## Playthrough review: mark it now, look later
 
@@ -189,6 +189,10 @@ screenshot instead.
   rule. Use only what the player unlocked, because every stage also moves the cursor on Select
   Stage. The frame is after the save is loaded and before the menu that shows the content. In
   the run's log (`last-run.log`), `[unlock] card backed up` shows that a button was used.
+- **A picture shape that is not the recording's.** The game reads the depth of the picture (light
+  flares). The aspect ratio moves the points that it reads, so the state hashes of a replay at
+  4:3 and a recording at 16:9 can differ. For a strict comparison, replay with the aspect ratio
+  of the recording.
 - **A recording made during a replay by an old build.** Before #213, such a recording (a route
   that you played on from) lacked the replayed part's clock jumps, poses and settings, and
   started the console's clock at another time. It does not replay exactly. Record it again.

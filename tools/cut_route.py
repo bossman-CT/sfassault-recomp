@@ -32,8 +32,9 @@ def cut(src_dir, dst_dir, frame):
             if int(w[1]) <= frame:
                 keep.append(line)
         elif w[0] in ('pose', 'jump'):
-            # A log without clock ticks (before v6) has only its order to say what came later.
-            if after is None or ticks:
+            # The log's order says what came later: a jump's number is a count of back-edges and
+            # a pose's a count of reads, neither of them a clock tick.
+            if after is None:
                 keep.append(line)
         elif int(w[1]) <= frame:
             keep.append(line)
@@ -50,7 +51,6 @@ def cut(src_dir, dst_dir, frame):
     end = f'# end {int(after[0]) - 1} {frame}'
     if ticks:
         end_tick = int(after[-1]) - 1
-        keep = [l for l in keep if not (l.startswith('jump') and int(l.split()[1]) > end_tick)]
         end += f' {end_tick}'
     out = keep + [end]
     os.makedirs(dst_dir, exist_ok=True)

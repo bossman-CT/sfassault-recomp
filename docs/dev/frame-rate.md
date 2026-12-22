@@ -483,13 +483,9 @@ re-run cmake: ninja only learns of new table files at configure time.
 
 ## Follow-ups
 
-- gcn-recomp: recording during a replay sets the RTC to the current time, not the
-  replayed log's epoch (`main.cpp` starts the log after loading the replay, and
-  `input_log_start` calls `rtc_set_base(now)`). An extended route then sees another date
-  than its recording did.
-- gcn-recomp: a recording made during a replay leaves out the replayed part's clock jumps
-  (#211). A replay of that recording then goes another way after the first jump. A route
-  that extends a recording must keep the first recording's lines, with their jumps.
+- Done (#213): a recording made during a replay now has the replayed part's clock jumps,
+  poses and settings, and starts the console's clock at the replayed time. A route that you
+  play on from replays exactly. A recording made that way by an older build does not.
 - `--sample` on the `fortuna` route faulted (host null dereference) at about frame 23000,
   just after `m9.rel` was linked a second time. Plain replays don't fault.
 
