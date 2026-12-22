@@ -275,3 +275,18 @@
 # in its two places. The first one has the portraits, and the character's pack is below it.
 81833988 ~9A47 { extern uint32_t sfa_story_keep(uint32_t); c->r[3] = sfa_story_keep(1u); }
 81833A64 ~0F28 { extern uint32_t sfa_story_keep(uint32_t); c->r[3] = sfa_story_keep(1u); }
+# The places that read a pilot's character to know if it is the player (0, Fox). For player 1's
+# pilot as another character they get 0 too: a wingman's words when the player shoots him,
+# the team's record of health, and who destroyed a target.
+80057170 ~056E { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 0, 3); }
+80057190 ~5B8E { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 0, 3); }
+80057244 ~982C { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 0, 4); }
+80057264 ~3CCC { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 0, 4); }
+800773B8 ~77A6 { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 4, 31); }
+80087D14 ~9D17 { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 4, 5); }
+818C359C ~52E8 { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 3, 3); }
+818C35B4 ~FC60 { void sfa_story_role(CPU*, int, int); sfa_story_role(c, 3, 3); }
+# m10.rel, the parts on a wing (missions 4 and 7): it makes the pilot with the constant 0 (Fox),
+# at the start of the part and after a lost life.
+8180BB64 ~D783 { void sfa_story_wing(CPU*); sfa_story_wing(c); }
+8180BEA8 ~0D8A { void sfa_story_wing(CPU*); sfa_story_wing(c); }

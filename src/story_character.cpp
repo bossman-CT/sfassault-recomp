@@ -64,6 +64,7 @@ auto& s_story = settings::choice("game.story_character", "Game/Story", "On-foot 
                     .enabled_if([] { return !netplay::wanted(); }, "Not in online play.");
 
 constexpr uint32_t kCharacter = 0x802A2CA3;     // u8 [player]
+constexpr uint32_t kLevel = 0x802A2C9C;         // u8
 constexpr uint32_t kMode = 0x802A2C9D, kStory = 0;  // u8
 constexpr uint32_t kPilotPlayer = 0x1FA, kPilotCharacter = 0x1FB;  // u8, in a pilot
 constexpr uint32_t kLoose = 0x80386148;         // s8: 0 reads loose files, 1 the .fpc file
@@ -155,13 +156,18 @@ extern "C" uint32_t sfa_story_motion_area(uint32_t level) {
 }
 
 // The character of a pilot, for the places that take 0 to mean the player: 0 for player 1's
-// pilot in such a mission, the pilot's own number for every other.
-extern "C" uint32_t sfa_story_role(uint32_t pilot) {
+// pilot in such a mission, the pilot's own number for every other. to, from: the registers that
+// get the number and hold the pilot.
+extern "C" void sfa_story_role(CPU* c, int to, int from) {
+    const uint32_t pilot = c->r[from];
     const uint32_t character = mem_r8(pilot + kPilotCharacter);
     const bool player = g_mission && mem_r8(kMode) == kStory && (int)character == g_character &&
                         mem_r8(pilot + kPilotPlayer) == 0;
-    return player ? 0 : character;
+    c->r[to] = player ? 0 : character;
 }
+
+// m10.rel, a part on a wing, where it makes the pilot: the character it asks for.
+extern "C" void sfa_story_wing(CPU* c) { c->r[5] = sfa_story_character(mem_r8(kLevel)); }
 
 // The result screen of a mission (m3.rel): how many of the mission's model packs it keeps.
 extern "C" uint32_t sfa_story_keep(uint32_t packs) { return packs + (g_mission && g_pack ? 1 : 0); }
