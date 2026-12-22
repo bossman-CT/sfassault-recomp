@@ -165,7 +165,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       Textures, Original by default ([texture-packs.md](texture-packs.md), #14). A pack from
       Dolphin itself is not tried yet
 - [ ] Mod loader for audio and other asset replacements
-- [ ] Speedrun tools: in-game timer and mission splits
+- [x] Speedrun tools: in-game timer and mission splits: Interface > Overlays > Speedrun timer,
+      with splits in `saves/splits/` and the timing rule in [overlays.md](dev/overlays.md) (#228)
 - [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera. The overlay is
       done: Interface > Overlays > Performance overlay, with FPS and Full views
       ([overlays.md](dev/overlays.md), #228). The object viewer and the free camera are not.

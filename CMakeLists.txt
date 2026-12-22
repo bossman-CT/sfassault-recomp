@@ -58,6 +58,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/cpu_screens.cpp
           ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats/player.cpp
           ${CMAKE_SOURCE_DIR}/src/save_summary.cpp
+          ${CMAKE_SOURCE_DIR}/src/speedrun.cpp
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
 
