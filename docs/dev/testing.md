@@ -196,6 +196,11 @@ screenshot instead.
   flares). The aspect ratio moves the points that it reads, so the state hashes of a replay at
   4:3 and a recording at 16:9 can differ. For a strict comparison, replay with the aspect ratio
   of the recording.
+- **Adaptive draw distance in a late live run.** The extra scenery is in the depth that the game
+  reads. A late live run draws less of it, and a fast replay draws all of it. Some state hashes
+  then differ, while the clock and the polls stay equal, and the run joins again. For a strict
+  comparison, record with `graphics.adaptive_draw_distance` off. Or write the run's choices with
+  `SFASSAULT_ADAPTIVE_LOG=<file>` and replay with `SFASSAULT_ADAPTIVE_REPLAY=<file>`.
 - **A recording made during a replay by an old build.** Before #213, such a recording (a route
   that you played on from) lacked the replayed part's clock jumps, poses and settings, and
   started the console's clock at another time. It does not replay exactly. Record it again.
