@@ -42,7 +42,7 @@ BUILD_EXTENSIONS = {
     ".exe", ".dll", ".so", ".dylib", ".o", ".obj", ".a", ".lib", ".pdb", ".app", ".msi",
 }
 # Extensions too generic to ban outright: only the paths listed here may use them. Images,
-# audio and video would be screenshots, dumps or the game's own artwork and sound; archives
+# audio, video and 3D models would be screenshots, dumps or the game's own artwork and sound; archives
 # could hold anything; .s is disassembly.
 RESTRICTED_EXTENSIONS = {
     ".bin", ".dat", ".s",
@@ -50,6 +50,7 @@ RESTRICTED_EXTENSIONS = {
     ".ico", ".icns", ".svg", ".psd",
     ".wav", ".ogg", ".mp3", ".flac", ".opus", ".aif", ".aiff",
     ".mp4", ".webm", ".mkv", ".avi", ".mov",
+    ".glb", ".gltf", ".blend", ".fbx", ".dae",
     ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".zst", ".bz2",
 }
 # Original files a maintainer has checked, which may use a restricted extension.

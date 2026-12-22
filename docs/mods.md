@@ -135,6 +135,8 @@ python tools\pack_files.py extract nud_pack_31.pac/12
 
 It writes to `build\packs`. These files are the game's property: do not share them.
 
+To change a 3D model, for example a person in the talk box, see [Make a 3D model](models.md).
+
 ### The missions have copies
 
 A file in `fpc` holds copies of the models, textures, sounds and other data of its mission. A story

@@ -36,6 +36,10 @@ controls.txt
 /textures/
 # The player's mods (docs/mods.md).
 /mods/
+# Models from tools/model_files.py (docs/models.md) are made from the player's disc.
+*.glb
+*.blend
+*.blend1
 # The player's launcher choices (launcher.txt: check_updates = false), and Play.bat's update
 # download and backup while an update installs.
 launcher.txt

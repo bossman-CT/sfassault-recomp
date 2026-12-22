@@ -253,7 +253,8 @@ multiplier (`2.25` works too), `--scale=window` draws at the window's resolution
 it, `--aspect=16:9` turns on widescreen, and `--fullscreen` starts in fullscreen. The menu's
 Graphics page has the same settings.
 The game can use texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)),
-and mods that replace files or pictures of the game ([Mods](docs/mods.md)).
+and mods that replace files or pictures of the game ([Mods](docs/mods.md)). A tool for people who make
+mods changes the game's 3D models ([Models](docs/models.md)).
 While playing, **F11** or **Alt+Enter**
 toggles fullscreen and **Esc** quits.
 
