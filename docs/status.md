@@ -171,6 +171,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       entries of `.pac` and `.fpc` files are done too ([dev/mods.md](dev/mods.md)). Text is open
 - [x] Speedrun tools: in-game timer and mission splits: Interface > Overlays > Speedrun timer,
       with splits in `saves/splits/` and the timing rule in [overlays.md](dev/overlays.md) (#228)
+- [x] A tool for new 3D models: a model from your own disc to glTF and back, as a mod
+      ([models.md](models.md), #261). The project has no models. The places of the joints are open
 - [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera. The overlay is
       done: Interface > Overlays > Performance overlay, with FPS and Full views
       ([overlays.md](dev/overlays.md), #228). The object viewer and the free camera are not.
