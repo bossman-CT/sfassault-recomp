@@ -261,3 +261,17 @@
 8001CC3C ~4B58 { extern uint32_t sfa_default_controller(uint32_t); ST8((c->r[30] + (uint32_t)16), sfa_default_controller(c->r[3])); }  # new profile
 8001CCB4 ~230B { extern uint32_t sfa_default_controller(uint32_t); ST8((c->r[31] + (uint32_t)16), sfa_default_controller(c->r[3])); }  # the menu's working copy
 8001CD88 ~2FAE { extern uint32_t sfa_default_controller(uint32_t); ST8((c->r[4] + (uint32_t)452), sfa_default_controller(c->r[3])); }  # Guest, at boot
+
+# Another character in a story mission (issue #260, src/story_character.cpp,
+# docs/dev/story-character.md). With the setting on Original each one gives what the game has.
+# fn_8001D5B4, before each level of the story, stores 0 (Fox) as player 1's character.
+8001D6B4 ~74B9 { extern uint32_t sfa_story_character(uint32_t); ST8((c->r[3] + (uint32_t)323), sfa_story_character(LD8(c->r[31] + (uint32_t)316))); }
+# fn_8005F470 makes the areas for a level that loads everything. r3: the size for motions.
+8005F510 ~E326 { extern uint32_t sfa_story_motion_area(uint32_t); c->r[3] = sfa_story_motion_area(c->r[29]); }
+# fn_8005F040, the loading task's update, is about to ask for the level's packs. The extra
+# character's packs load before them, and the task waits (its normal way out) until they are in.
+8005F090 ~6FF7 { extern int sfa_story_wait(CPU*); if (sfa_story_wait(c)) goto L_8005F1C4; c->r[3] = (uint32_t)(int32_t)(int16_t)LD16(c->r[31] + (uint32_t)72); }
+# m3.rel, the result screen of a mission: the number of the mission's model packs that it keeps,
+# in its two places. The first one has the portraits, and the character's pack is below it.
+81833988 ~9A47 { extern uint32_t sfa_story_keep(uint32_t); c->r[3] = sfa_story_keep(1u); }
+81833A64 ~0F28 { extern uint32_t sfa_story_keep(uint32_t); c->r[3] = sfa_story_keep(1u); }
