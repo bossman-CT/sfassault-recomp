@@ -58,6 +58,8 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/cpu_screens.cpp
           ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats/player.cpp
           ${CMAKE_SOURCE_DIR}/src/save_summary.cpp
+  # Guest registers in C locals: less CPU time in the game's own code (issue #221).
+  GUEST_REGISTERS_LOCAL
   # The game's native rate; to be confirmed per mode (issue #7).
   FPS 60)
 
