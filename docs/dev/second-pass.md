@@ -65,7 +65,9 @@ draws themselves.
    flush: after the last of that flush's packets of the same list it does not come before
    (the game's flushes are recorded at 80176C74 and 80176D4C: where queue 1 ended before and
    after, and the lists as sorted). The links become segments, as above, and the journal
-   puts the rest back.
+   puts the rest back. The pass and the second flush use lists of their own, in host memory after
+   the pass's room, with 8,192 entries each. The game's have 2,048, and a model that finds its
+   list full is not drawn. The Corneria city at 8x has more than that (issue #195).
 5. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
    Nodes in the pass's room run in an uncounted region, with the pass's undone writes that they
    read swapped in and then out again ("The walk's swaps", below), and their GX commands diverted
@@ -95,13 +97,13 @@ refused: the commands then go into the FIFO as before, and the pipe is padded so
 own commands after them are still handed over at the same instructions. The log counts how
 often (below).
 
-A region is 2.75 MB, with a 0.5 MB gap after it: the two regions and their gaps take 6.5 MB of
-the 7 MB host block. Extra drawing stops once the pass's region has less than 0.75 MB free
+A region is 2.93 MB, with a 0.5 MB gap after it: the two regions, their gaps and the pass's sort
+lists fill the 7 MB host block. Extra drawing stops once the pass's region has less than 0.5 MB free
 (`second_pass::room_for_more()`, checked at the feature's reads and before each callback; in the
 game's own pass it reads the game's half, for the log only). A single callback can still draw
 far more than that (a model that reads the distance once and then draws everything within it:
 one in the final mission wrote 2.1 MB at Unlimited). So after each callback the pass checks the
-room again, and if less than 0.6 MB is left, or the lists ran into the nodes, the whole pass is
+room again, and if less than 0.375 MB is left, or the lists ran into the nodes, the whole pass is
 undone: its journal puts everything back, its entries, segments and writes are dropped, its
 region's room is left as it was before it, and that object is left out of later passes. The
 frame then draws only the game's own.
@@ -114,6 +116,23 @@ frames and undid 2 passes. A held-back frame skips every object after the point 
 ran short, and which objects those are changes from frame to frame, so whole far buildings and
 smoke columns dropped out and came back. With 2.75 MB the same replay holds back 1,350 frames
 and undoes none; the pass uses up to 2.1 MB in the heaviest frames of mission 8.
+
+Where the whole city of mission 7 is in view at 8x, 2 MB a frame was still short (issue #195): the
+guard held back 446 frames in a row, and the smoke columns, which the callback list draws last,
+were missing. So the region grew to 2.93 MB and the part kept free fell from 0.75 to 0.5 MB.
+
+Checked over recording `20261218-210948`, frames 0-575,000 (missions 7 to 10), unpaced at a fixed 8x
+with Adaptive off: no pass is undone. The least room left after a callback, of 3,076,096 bytes:
+
+| Missions | Least left | Most in one callback | Frames held back by the guard |
+|---|---|---|---|
+| 7 and 8 | 496,756 | 1,305,552 | 442 |
+| 9 | 1,903,788 | 416,988 | 0 |
+| 10 (the final one) | 2,604,784 | 183,180 | 0 |
+
+One callback now has 1 MB past the guard to run into, 1.25 MB before. The largest one takes more than
+that, but it is the scenery's (`fn_80072658`), which asks for the room at each model and so stops at the
+guard. The next largest callback in those frames takes 64 KB (`fn_800D6B24`).
 
 ## The walk's swaps
 
@@ -220,10 +239,13 @@ model callback (`fn_80072658`). The cost is very uneven: one object (0x80D42640,
 in one) takes 3.3 ms, the ten heaviest take three quarters of it, and about 80 objects each cost
 less than 0.1 ms. So adaptive draw distance measures the pass object by object: after each
 callback the pass reports the object, its host time and the display-list room it took
-(`draw_distance::drawn_in_pass`), and adaptive sheds the heaviest objects first
-(`docs/dev/draw-distance.md`, "Heaviest first"). A shed object is drawn as at Original, so the
-game's own pass does not mark it, and the second pass does not draw it again (except in the
-strips widescreen adds, as at Original).
+(`draw_distance::drawn_in_pass`), and Adaptive chooses with the costs what fits in the frame
+(`docs/dev/draw-distance.md`). In an object of the scenery it chooses each model, when the callback
+asks for the model's share in the pass. Another object that is held back is drawn as at Original, so
+the game's own pass does not mark it, and the second pass does not draw it again (except in the
+strips widescreen adds, as at Original). `SFASSAULT_PASS_TIMES=1` also gives the time of the share
+functions (`share`), of the callbacks' walk past models held back (`held`) and of the wait for the
+front end before the pass (`wait`).
 
 Mission 3 in the Arwing at 8x (issue #165), paced, with `SFASSAULT_PASS_TIMES=1`: the pass costs
 0.5-0.9 ms of host time a frame (journal begin about 0.18 ms, journal end 0.17 ms, the callbacks
@@ -265,8 +287,9 @@ A register that a patch or a hook reads or writes is still in the CPU struct at 
 - `SFASSAULT_SECOND_PASS_LOG=1` prints, every 600 frames, the least free room in the buffer and
   how much the pass did (objects, entries linked, back-edges uncounted, pages put back, bytes
   redone), the frames in which the guard held back extra drawing, the passes undone, the
-  segments kept, the splices that found their link changed (0 so far), and how often the pipe
-  was diverted and the divert refused (0 so far).
+  segments kept, the splices that found their link changed (0 so far), how often the pipe was
+  diverted and the divert refused (0 so far), the most sort-list entries of one frame, the least
+  room of the pass's region left after a callback, and the most room that one callback took.
 - `SFASSAULT_PASS_TIMES=1` prints, every 120 guest frames, the host time per frame between
   frames and in the pass's parts: the whole pass, making the journal and ending it, the
   callbacks, the second flush, the queue walk and the shadow evaluations of the share
