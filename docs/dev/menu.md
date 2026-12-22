@@ -665,7 +665,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Cosmetics | Arwing, Landmaster and character color editors; reset | here | M5 |
 | Mods | Texture packs, including Dolphin-format packs: list, enable, order | up | M5 #14 |
 | Mods | Asset replacements (audio and other disc files), from a folder that overlays the disc | up | M5 |
-| Speedrun | In-game timer, mission splits, a "modified run" marker when cheats are on, LiveSplit connection (candidate) | here | M5 |
+| Speedrun | In-game timer and mission splits, with a "modified run" marker when cheats are on. Done as Interface > Overlays > Speedrun timer (docs/dev/overlays.md). LiveSplit connection: candidate | here | M5 #228 |
 
 ### Cheats
 
