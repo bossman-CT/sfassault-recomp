@@ -12,8 +12,8 @@ measured numbers and a recommendation. No backend was written.
   draw-sync token, went away with #242. That gave 3.4 ms a frame.
 - **Pipeline cache: do the small version**, inside OpenGL. A program that the driver sees for the
   first time takes 12 ms to build. That is longer than a frame at 120.
-- **First steps:** keep the hash of each palette in the front end, and test a present path that
-  does not queue. At 120 frames a second on a 120 Hz display, the queue of the driver holds a
+- **First steps:** keep the hash of each palette in the front end (done in #251), and test a
+  present path that does not queue. At 120 frames a second on a 120 Hz display, the queue of the driver holds a
   frame for 20 to 30 ms.
 
 The guest thread sets the frame rate. It runs the game's own code and the extra drawing of the
@@ -200,7 +200,7 @@ kind: a renderer that was more than 2 s late changed what the game read.
 | Step | Gain | Cost | Risk | Recommendation |
 | --- | --- | --- | --- | --- |
 | 1. No wait at the token read | 3.4 ms a frame in scene A | Done in #242 | See section 3 | Done |
-| 2. Keep the palette hash | About 0.9 ms less wait a frame in scene A | About 20 lines | Low: same hash, same pictures | **Do** |
+| 2. Keep the palette hash | 1.4 ms a frame in scene A, none in versus | Done in #251 | See below | Done |
 | 3. Ship the shader keys and store program binaries | No 12 ms stop for each new program | Small: load 4 functions, make a key list | Low | **Do** |
 | 4. Present without a queue (flip model) | Up to 19 ms less lag at 120 on 120 Hz | Medium: one present path, Windows only | Medium: drivers, capture tools, fullscreen | **Do a test first** |
 | 5. A faster `draw_impl` and `gx::process` | Part of the 1.1 ms wait, only at a high draw distance | Medium | Low | Do later |
@@ -210,11 +210,27 @@ kind: a renderer that was more than 2 s late changed what the game read.
 | 9. Vulkan or D3D12 backend | 2 to 10 % at most | Very large | High | **Do not**, look again later |
 
 **Step 2.** For a CI4 or CI8 texture, `texture_lookup` makes the hash of the used palette entries
-again at each draw, one entry at a time, up to 256 entries. The prototype makes a hash of the
-palette once, when the game loads it, and keeps the result with the texture.
+again at each draw, one entry at a time, up to 256 entries. #251 makes a hash of the palette
+memory when the game loads it, and keeps the result with the texture.
 The pictures and the state hashes were the same in both scenes (200 pictures, 126 hashes).
 
-Scene A, runs with and without the prototype in turn. Other programs used 3 to 10 CPU threads during
+Time of a frame, unpaced, on a quiet PC. 4 runs of each build, in turn:
+
+| Scene | Before | With #251 | Gain |
+| --- | --- | --- | --- |
+| A (frames 14,641 to 15,001) | 17.2 ms (17.1 to 17.4) | 15.8 ms (15.7 to 15.9) | 1.4 ms, 58 to 63 frames a second |
+| Versus, 4 views (frames 20,401 to 21,481) | 15.9 ms (15.8 to 16.2) | 16.0 ms (15.8 to 16.5) | None |
+
+The front end needs 5.6 ms of CPU time a frame in scene A, and not 7.1 ms. In versus it needs 4.5 ms,
+and not 4.7 ms. These runs use a later build than section 1, and both scenes are slower than there.
+The cause is not known, so compare only the two columns of this table.
+
+The test of #251 found an old fault. In a palette of 256 colours, the old hash did not see a change
+in most of the entries, so a texture could keep its old colours. The new hash sees each change.
+
+The first measurement, with the prototype, was on a busy PC:
+
+Scene A, runs with and without it in turn. Other programs used 3 to 10 CPU threads during
 these runs, so all times are longer than in section 1 and vary more:
 
 | | Without | With |
@@ -223,8 +239,7 @@ these runs, so all times are longer than in section 1 and vary more:
 | The same, divided by the CPU time of the guest thread | 0.43, 0.44, 0.45 | 0.33, 0.36, 0.35 |
 | Wait of the guest for the front end, paced (ms) | 1.24, 1.15 | 0.33, 0.27 |
 
-The front end needs at least 20 % less CPU time. The times of whole frames varied too much to give a
-gain.
+The times of whole frames varied too much there to give a gain.
 
 **Step 3.** The renderer keeps the keys of all programs that it has built, and builds them again at
 the next start. So a player meets a new program once. The time to build the 167 programs of a long
@@ -273,7 +288,6 @@ it.
 - The Linux build and the headset builds.
 - The 3D (eye) renderer.
 - Other scenes.
-- The gain of step 2 in frames a second on a quiet PC.
 
 ## The prototypes
 
@@ -282,4 +296,4 @@ measurements. They are off by default, and the submodule pin of this repository 
 
 - `GCN_SHADER_SALT=<number>`: makes the source of each program new to the driver, so that its disk
   cache cannot answer.
-- `GCN_TEX_PALMEMO=1`: step 2.
+- `GCN_TEX_PALMEMO=1`: step 2, before #251.
