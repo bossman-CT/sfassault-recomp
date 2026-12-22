@@ -514,6 +514,8 @@ Movement for each count of the mouse, at Mouse speed 1 (2026-12-21):
   free camera turns 32.5. The pilot with the game's own camera turns 22, because the game smooths
   the C-stick and drops small pushes. Aiming = Modern's Gyro aiming allows for that.
 - Both mouse buttons press the game's buttons in each vehicle.
+- With the flip switches on, the same mouse movement and gyro turn move the Arwing on rails and the
+  turret the other way up and down.
 - With the options off, the mouse gives nothing, and `tools\regress.ps1` shows SAME for
   title-short, fortuna and katina.
 
