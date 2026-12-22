@@ -99,7 +99,12 @@ uint64_t s_full_swaps;     // stretches of the pass's nodes that swapped in all 
 uint64_t s_redone;         // bytes of RAM the walk swapped in for the second pass's nodes (below)
 uint64_t s_guard_frames;   // frames in which the guard held back extra drawing
 uint64_t s_undone_passes;  // passes undone because a callback took too much room
-int s_most_entries[2];     // the most sort-list entries of a frame's passes, since the last log line
+// Since the last log line: the most sort-list entries of a frame's passes, the least room of the pass's
+// region left after a callback (below 0: its lists ran into the nodes), and the most one callback took.
+int s_most_entries[2];
+constexpr int64_t kNoneLeft = INT64_MAX;
+int64_t s_least_left = kNoneLeft;
+uint32_t s_most_taken;
 
 // In the second pass the room is its own (above), else the game's half.
 bool room_for_more() {
@@ -132,15 +137,19 @@ struct Log {
                     "[second pass] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
                     "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone, %llu full swaps, "
                     "guard held back %llu frames, %llu passes undone, %llu segments, %llu splices missed, "
-                    "%llu stretches of the pipe diverted, %llu refused, at most %d and %d entries\n",
+                    "%llu stretches of the pipe diverted, %llu refused, at most %d and %d entries, "
+                    "least %lld bytes left after a callback, most %u in one\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
                     (unsigned long long)s_regions, (unsigned long long)s_linked,
                     (unsigned long long)clock_uncounted_edges(),
                     (unsigned long long)s_journal_pages, (unsigned long long)s_redone, (unsigned long long)s_full_swaps,
                     (unsigned long long)s_guard_frames, (unsigned long long)s_undone_passes,
                     (unsigned long long)s_segments, (unsigned long long)s_splice_misses, (unsigned long long)diverted,
-                    (unsigned long long)refused, s_most_entries[0], s_most_entries[1]);
+                    (unsigned long long)refused, s_most_entries[0], s_most_entries[1],
+                    (long long)(s_least_left == kNoneLeft ? (int64_t)s_arena_size : s_least_left), s_most_taken);
             s_most_entries[0] = s_most_entries[1] = 0;
+            s_least_left = kNoneLeft;
+            s_most_taken = 0;
             g_min_free = 0xFFFFFFFFu;
         });
     }
@@ -841,6 +850,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
             const uint32_t cur1 = mem_r32(state + 8), top1 = mem_r32(top_at);
             const uint32_t bytes = (cur1 >= cur0 ? cur1 - cur0 : 0) + (top0 >= top1 ? top0 - top1 : 0);
             draw_distance::drawn_in_pass(object, bytes, ns);
+            s_most_taken = std::max(s_most_taken, bytes);
             if (s_trace.on())
                 fprintf(s_trace.f, "Q %08X %08X %llu ns %u bytes%c", object, callback, (unsigned long long)ns, bytes,
                         '\n');
@@ -853,6 +863,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
             break;
         }
         const int64_t left = free_room();
+        s_least_left = std::min(s_least_left, left);
         if (left < 0 || left < (int64_t)kHardFreeBytes) {
             undo = too_much = true;
             add_too_big(object);

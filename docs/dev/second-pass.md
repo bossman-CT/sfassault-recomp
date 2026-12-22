@@ -275,7 +275,8 @@ A register that a patch or a hook reads or writes is still in the CPU struct at 
   how much the pass did (objects, entries linked, back-edges uncounted, pages put back, bytes
   redone), the frames in which the guard held back extra drawing, the passes undone, the
   segments kept, the splices that found their link changed (0 so far), how often the pipe was
-  diverted and the divert refused (0 so far), and the most sort-list entries of one frame.
+  diverted and the divert refused (0 so far), the most sort-list entries of one frame, the least
+  room of the pass's region left after a callback, and the most room that one callback took.
 - `SFASSAULT_PASS_TIMES=1` prints, every 120 guest frames, the host time per frame between
   frames and in the pass's parts: the whole pass, making the journal and ending it, the
   callbacks, the second flush, the queue walk and the shadow evaluations of the share

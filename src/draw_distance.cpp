@@ -1054,6 +1054,15 @@ double factor() {
     const Obj* o = find_obj(object);
     return o && !o->models && !o->visible() ? 1.0 : s_adapt.factor;
 }
+// The memory of an object can hold another one later: what was known of it, or of a model of it, is
+// then forgotten.
+void refresh(Obj& o, uint32_t callback) {
+    if (o.callback == callback) return;
+    const uint32_t wanted = o.wanted, key = o.key;
+    o = Obj{o.object, callback};
+    o.key = key;
+    o.wanted = wanted == s_guest_frame ? wanted : 0;
+}
 // In the game's own pass with the option at work: the scenery object whose callback is running.
 Obj* chosen_object() {
     if (!s_adapt.on || !s_adapt.started) return nullptr;
@@ -1061,11 +1070,7 @@ Obj* chosen_object() {
     if (!object || is_actor(object)) return nullptr;
     const uint32_t callback = mem_r32(object + 44);
     Obj* o = find_obj(object);
-    if (o && o->callback != callback) {  // its memory holds another object now
-        const uint32_t wanted = o->wanted;
-        *o = Obj{object, callback};
-        o->wanted = wanted == s_guest_frame ? wanted : 0;
-    }
+    if (o) refresh(*o, callback);
     return o ? o : add_obj(object, callback, 0);
 }
 
@@ -1354,8 +1359,10 @@ static void share_done(CPU* c) {
             Obj* whole = find_obj(object);
             Obj* o = whole;
             if (s_pending_key) {
+                const uint32_t callback = mem_r32(object + 44);
                 o = find_obj(object, s_pending_key);
-                if (!o) o = add_obj(object, mem_r32(object + 44), s_pending_key);
+                if (o) refresh(*o, callback);
+                else o = add_obj(object, callback, s_pending_key);
                 if (o) want(o, s_pending_size);
             }
             if (!o) return;
