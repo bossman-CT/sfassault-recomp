@@ -115,125 +115,103 @@ the input log, though a replay now stays in sync at any value.
 
 ## Adaptive draw distance
 
-Graphics > Rendering > Adaptive draw distance (`graphics.adaptive_draw_distance`, issue #142),
-on by default. Off draws to the slider's value at all times. It is a separate on/off option, not a step of the slider: the slider still sets
-how far the extra drawing goes, and with the option on that becomes the upper limit. Original
-and 2x to 8x stay exactly as they are when the option is off, and at Original it has no effect.
+Graphics > Rendering > Adaptive draw distance (`graphics.adaptive_draw_distance`, issue #142), on
+by default. Off draws to the slider's value at all times. It is a separate on/off option, not a
+step of the slider: the slider still sets how far the extra drawing goes, and with the option on
+that becomes the upper limit. Original and 2x to 8x stay exactly as they are when the option is
+off, and at Original it has no effect.
 
-The extra drawing is not free on the host. The second pass runs each extra object's draw
-callback again, and on mission 2 on foot at 120 and 2x that is about a third of the guest
-thread's time (`docs/dev/second-pass.md`, "What it costs"). A PC that cannot keep up then shows
-70-90 frames a second instead of 120. With the option on, the distance the second pass draws to
-shrinks while that happens:
+The extra drawing is not free on the host. The second pass runs each extra object's draw callback
+again, on the guest thread. In the Corneria city at 8x that is up to 18 ms a frame for about 100
+objects, where a frame at 120 has 8.3 ms and the game's own work needs 6 to 9 of them. With the
+option on, each frame draws only as many of the far objects as it has time for (issue #195). An
+object held back is drawn as at Original; the others keep the slider's whole distance. Widescreen
+culling, the other user of the second pass, is not touched.
 
-- **What changes.** A share of the extra distance is drawn: the factor is
-  `1 + (slider - 1) x share`, from the slider's value down to 1 (Original). It is worked out
-  once a guest frame, at the frame boundary, so the game's own pass (which marks objects for
-  the second pass) and the second pass (which draws them) use the same value. A smaller
-  factor drops the farthest models first, and the game fades a model out over the last fifth
-  of its range, so a model at the edge fades out rather than pops. Widescreen culling, the
-  other user of the second pass, is not touched.
-- **Ships last** (issue #176). Actors and scenery have a share each. The actors are the objects
-  whose draw callback is `fn_80055918`: the wingmen's and Star Wolf's fighters. One level,
-  from 2 down to 0, sets both: the scenery's share is the level minus 1, and the actors' share
-  is the level up to 1. So adaptive cuts the scenery (asteroids, the base, exhaust trails, the
-  far part of laser beams) back to Original first, and only then the ships. An object's class
-  comes from its callback in both passes, so it is marked and drawn with the same factor.
-  The ships' share falls only while their own extra drawing costs at least 0.5 ms of host time
-  or 96 KB of display lists a frame, smoothed over 0.5 s (issue #195). Below that the scenery is
-  already at Original and the ships are all the pass adds, so the lateness comes from elsewhere
-  and cutting them would not help: the level then stays at 1.
-- **Scenery only when it costs** (issue #195). The same goes for the scenery: it is cut only
-  while its own extra drawing (the second pass's host time, less the ships' callbacks,
-  smoothed over 0.5 s) is at least 10% of the frame's budget. Otherwise a late frame holds the
-  level.
-- **The measure.** The presented frame time (when each swap returned, gcn-recomp's
-  `latency::last_presented`), smoothed over about 0.12 s with each frame counted once and at
-  most 1.3 times the budget (twice before issue #195), so one slow frame (a shader build) moves
-  it little. The budget is
-  1/rate for the game's rate now (`frame_rate::target()`: 120 in a mission at the 120 setting,
-  30 on foot at 60), or the best frame time the run presents at, if that is slower: a display
-  or driver may hold presenting a little under the rate (this PC presents at most about 116 a
-  second at 120), and that is not lateness. The best starts at 1.1 times 1/rate and follows the
-  smoothed frame time down only, over about 2 s. Guest virtual time is no measure: it holds the
-  console's timing whatever the PC does.
-- **Shedding.** Lateness is a smoothed frame time more than 5% over the budget for 0.5 s. A
-  shorter time over holds the level. One late frame of about 15 ms or more lifts the smoothed
-  time over the 5% for a few frames only; such frames come about twice a second in the mission
-  3 space battle even at Original, and in clusters, a few a second, in the mission 9 low
-  flight. Before issue #195 each counted up to twice the budget and 0.15 s over was enough,
-  and the scenery swung between Original and 2.4-4x every 6-10 s there for no gain (the ground
-  pattern around the Arwing grew and shrank). A scene that the extra drawing makes slow is slow
-  in every frame: the fixed 8x Corneria run is still over for 104 of its 124 s.
-- **Heaviest first** (issue #195). On lateness the scenery's own objects are shed first, the
-  ones that cost most first, instead of a cut of every object's distance. A shed object is
-  drawn as at Original; the others keep the slider's distance. Each object's cost is the host
-  time of its callback in the second pass (`draw_distance::drawn_in_pass`), smoothed over 0.5 s
-  over the frames it is drawn in; its first frame counts in full, so a camera turn that brings
-  heavy objects into view can shed them at once. An object that costs 0.1 ms a frame or more is
-  a choice of its own. The cheaper ones go by type (their draw callback): all the cheap objects
-  of one callback together. Objects and types are ranked by the cost of one object, so a type of
-  many cheap objects goes after every object that costs more alone, and comes back first. One
-  lateness sheds the heaviest that add up to it (smoothed frame time minus the budget), at least
-  one, and the next waits 0.25 s, as a step does. The gate is the cost of the objects that can
-  be shed, at least 10% of the budget, not the whole pass: its journals and flush, and what only
-  widescreen culling asks for, stay at any factor.
-- **Holding them.** A shed object stays shed for at least 10 s. Back on time for a second, the
-  shed objects come back one at a time, the cheapest first, 3 s apart. One that is shed again
-  within 20 s of coming back is held twice as long each time, up to 160 s, and one shed again
-  within 2 s is held for 160 s at once. So an object that
-  the PC cannot afford does not appear and go again every few seconds. On lateness the object
-  that came back last, if it came back less than 20 s ago, is shed first, whatever its cost:
-  it is the likely cause. A gap of more than 1 s
-  between presented frames (a load) forgets all the objects.
-- **Steps.** Only when no object or type costs 0.1 ms or more, and the objects left together
-  cost a quarter of the budget or more, is the whole scenery cut in steps. A step is sized from
-  the cost: its extra share
-  falls by (smoothed frame time - budget) / the scenery's cost, at least 15% and at most 50% of
-  it, and 50% when the smoothed time is at its clamp. The next step waits for 0.25 s more of
-  lateness, so the cut shows in the measure first. The ceiling moves to the level after each
-  step. Before the steps the scenery fell continuously, and went on falling while the measure
-  lagged: one late burst at 6.4x took it to 1.85x. Other rules tried are under "Steps", below.
-- **Fallback.** Frames late for 2 s with nothing left to shed (no object or type of 0.1 ms or
-  more, and the rest under the steps' gate) cost what the measure does not see, such as GPU
-  time. Then the whole scenery is cut in steps again, sized as above, while its extra drawing
-  costs 0.1 ms or more. After a step the level does not grow for a hold, as a shed object is
-  held: 10 s at first, twice as long when cut again within 20 s of growing back, up to 160 s,
-  and 160 s at once within 2 s. When shedding is enough, the fallback does not act.
-- **Ships.** Once the scenery is cheap (above) and the ships cost, the scenery goes to Original
-  and the level falls at 0.6 a second, up to 3.5 times faster the later the frames are.
-- **Recovery.** A paced run on time presents at exactly the game's rate, so headroom does not
-  show; only lateness does. After a second on time the level grows back, at 0.2 a second up to
-  a ceiling 0.1 below the level where it was late before, and at 0.04 a second above it. A
-  heavy scene so settles a little below its limit instead of swinging across it. Twenty seconds
-  with no lateness clear the ceiling. It was five, and a heavy scene that stays heavy (the
-  Corneria city, issue #195) then climbed back to the top every few seconds, was late, and was
-  cut again, so far buildings faded in and out.
-- **Not measured.** Unpaced runs (`--fast`) have no budget and draw at the slider's value. A gap
-  of more than 100 ms between presented frames (a load, a pause, the menu) starts the measure
-  afresh.
+- **The room.** The guest thread's own CPU time in a frame, without its waits, is measured
+  (`thread_cpu_ms`: the thread's cycle count on Windows, its CPU clock elsewhere). Less the extra
+  drawing (the pass, the second flush and the walk), it is what the game needs. That is smoothed
+  over 0.25 s, plus half its mean deviation. What is left of 90% of a frame is the room. So the
+  option knows what it can afford before a frame is late, and how much more it could draw while the
+  frames are on time.
+- **The cost.** Each object's callback in the second pass, smoothed over 0.5 s (0.1 s while it
+  rises) over the frames it is drawn in, and kept while it is not. The rest of the extra drawing is
+  added as a share of it. An object not drawn yet is taken to cost what the others with its
+  callback do. One frame counts at most 3 times the usual cost, so a callback that the PC
+  interrupted does not look heavy. A second frame like it in a row, or one of the first two frames
+  in view, is taken as the cost.
+- **The size.** The share functions get a model's position and the radius of its sphere. The radius
+  over the distance from the camera, as a share of half the view across, is its size on the screen
+  (`screen_size`). An object has the size of its largest model that the setting adds. It is looked
+  for when the object comes into view and each 8 frames.
+- **Large and cheap.** An object of 0.3 or more on the screen that costs 0.12 ms or less is always
+  drawn, up to 1 ms for all of them, also when the game alone fills the frame or frames are late.
+  In the Corneria city most large buildings are of this kind.
+- **Objects that come into view** are decided before their first frame. The game's own pass tells
+  which objects the setting's distance would draw (`want`), also the ones held back. One that fits
+  in the room is drawn at once; one that does not is held back at once, and so is one smaller than
+  0.3 that would take more than 35% of the room alone. So a camera turn changes nothing on the
+  screen but what the turn itself brings.
+- **Too much for the room** (by 20% for 0.5 s, or more than twice the room plus 0.5 ms for 3
+  frames, or 5 frames in a row in which the guest thread worked longer than 1/rate): of the objects
+  that cost enough to cover the excess, the one that is smallest on the screen is held back. If
+  none does, it is the one that costs the most for the area it covers.
+- **Room again** for 2 s: of the held back objects in view that fit in 90% of the room, the one
+  that costs the least for its area comes back, one each 0.2 s, and not within 4 s of going.
+- **Fades.** An object that goes or comes while it is in view fades, over 0.35 s and 1 s. While the
+  guest thread works longer than 1/rate it goes in 0.1 s, as a fading object still costs its time. One in
+  view for less than 0.25 s goes at once: after a camera cut the costs are known only after a frame
+  or two. The fade is the one the game gives a model at the end of its range: the second pass
+  changes the share it gets (0.8 is full strength, 1 is nothing). A model within the game's own
+  distance, which the pass draws for a strip that widescreen adds, does not fade.
+- **Lateness.** The guest thread is not all that can be slow: the front end, the renderer, the GPU
+  and other programs take time too. The measure for that is the presented frame time (when each
+  swap returned, gcn-recomp's `latency::last_presented`), smoothed over about 0.12 s with each
+  frame counted once and at most 1.3 times the budget. The budget is 1/rate for the game's rate now
+  (`frame_rate::target()`), or the best frame time the run presents at, if that is slower: a
+  display or driver may hold presenting a little under the rate (this PC presents at most about 117
+  a second at 120), and that is not lateness. More than 5% over the budget for 0.5 s is late. Then
+  the extra drawing is limited to 70% of what it costs now, again each 0.25 s, if it costs 10% of
+  the frame or the frames have been late for 2 s (GPU time does not show in the cost). A limit
+  holds for 5 s, twice as long each time it is needed again within 20 s of growing, up to 40 s, and
+  then grows by 0.5 ms a second.
+- **Ships** (issue #176). The objects whose draw callback is `fn_80055918`, the wingmen's and Star
+  Wolf's fighters, are never held back for the room. Their distance shrinks only while frames are
+  late, the scenery's extra drawing costs less than 10% of the frame, and theirs costs at least 0.5
+  ms or 96 KB of display lists.
+- **Not measured.** Unpaced runs (`--fast`) have no budget and draw to the slider's value. A gap of
+  more than 100 ms between presented frames (a load, a pause, the menu) starts the frame time
+  afresh, and one of more than 1 s forgets the objects.
 
-The option changes only what the second pass adds, never the game's own pass or its memory, so
-it is not `AffectsGuest`: replays and netplay stay exact, and each player of a netplay session
-adapts on their own PC. **Frame dumps of a paced replay can differ with it on**, from run to
-run and from PC to PC, since what is drawn follows the PC's speed. `tools/regress.ps1` holds the
-draw distance at Original, where the option does nothing.
+The performance overlay's Full view shows how many of the far objects in view are drawn.
+
+Before (PRs #142 to #218) the option cut the distance itself, then the heaviest objects first and
+whole types of cheap ones, by lateness alone. The measurements further down that speak of steps, a
+level, a scenery factor and shed types are of those versions. The scenery factor said 8.00x while
+most of the far objects were shed ("The budget", below).
+
+The option changes only what the second pass adds, never the game's own pass or its memory, so it
+is not `AffectsGuest`: replays and netplay stay exact, and each player of a netplay session adapts
+on their own PC. **Frame dumps of a paced replay can differ with it on**, from run to run and from
+PC to PC, since what is drawn follows the PC's speed. `tools/regress.ps1` holds the draw distance
+at Original, where the option does nothing.
 
 For testing:
 
-- `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame: the guest frame, the latest
-  presented frame and its swap time (ns), the smoothed frame time (ms), the level (0 to 2), the
-  ceiling, the scenery's factor, the actors' factor, the objects marked for the extra
-  distance (count, then `object:callback` pairs), after `cost` the smoothed host time of
-  the scenery's and the actors' extra drawing (ms a frame), after `shed` the objects shed
-  (count, then addresses) and after `types` the types shed (count, then callbacks).
-- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's two factors and its shed objects and
-  types for each guest frame, whatever the option or the pace. A log written by hand can so
-  draw one class far and the other at Original. A type in such a replay sheds every object of
-  its callback, also the costly ones that the paced run decided on alone.
+- `SFASSAULT_ADAPTIVE_LOG=<file>` writes a line each guest frame, about the frame just done: the
+  guest frame, the latest presented frame and its swap time (ns), the smoothed frame time (ms), the
+  room (ms), the limit (ms, -1 for none), the scenery's factor, the ships' factor, the objects drawn
+  further (count, then `object:callback` pairs). Then by name: `busy` the guest thread's CPU time
+  (ms), `drawn` each callback of the second pass (count, then `object:ns`), `held` the objects
+  not drawn in full (count, then `object:fade`), `sizes` the size on the screen of each object the
+  setting adds (count, then `object:size`), and `budget` the game's own time, its deviation,
+  the share the extra drawing costs over its callbacks, what the objects drawn are taken to cost
+  and the extra drawing's time.
+- `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's factors and its held back objects with their
+  fades for each guest frame, whatever the option or the pace. An unpaced run of the same replay
+  then dumps a paced run's frames, without the dumps' cost changing what was chosen.
 - `SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated>` replaces the list of actor
-  callbacks, to see what a callback draws. An unpaced run of the same replay then dumps a paced run's frames
-  exactly, without the dumps' cost changing what was chosen.
+  callbacks, to see what a callback draws.
 - gcn-recomp's `GCN_FAST_UNTIL=<seconds>` runs unpaced up to that virtual time and paced
   after it, to test a stretch late in a recording at the real pace.
 - A replay makes its recording's catch-up jumps and sleeps whenever the build is faster than
@@ -245,6 +223,43 @@ For testing:
 - `SFASSAULT_DRAW_DISTANCE_FROM=<guest frame>`, with `SFASSAULT_DRAW_DISTANCE`, holds the
   distance at Original before that frame. A test of a stretch late in a recording then gets
   there sooner; the replay stays in step, since the extra drawing changes no guest state.
+
+### The budget (issue #195)
+
+What the user saw on Corneria at 8x, 120, internal scale 4 with the option on was pop-in: whole
+buildings missing, or there and then gone. The old rule was the cause. It held back objects by
+their draw callback, and all buildings of the city have the same one (`80072658`). So all of them
+went at once and stayed away for minutes, though they cost 0.6 to 0.9 ms a frame together. At the
+start of a versus match ten large ones went, one of them larger than the view. Of the area not
+drawn, 80% was whole types and 20% the heaviest objects (63% and 37% in a second run). None was
+due to the distance itself, the far plane or an object that was not marked.
+
+Paced replays at 3840 x 2160 on the PC described below, before (5184c7c) and after (the second
+pass's changes of the same issue and this rule, on 108e13c). "With #221" is the rule on bafbebe,
+with that issue's faster recompiled code. "Area" is the share of the far objects
+that is drawn, weighed by their area on the screen. "Large" objects have a size of 0.3 or more.
+"Slow" counts the stretches of 20 guest frames under 105 frames a second.
+
+| Stretch | Build | Runs | Frames/s | p99 (ms) | Area | Large gone a minute |
+|---|---|---|---|---|---|---|
+| Versus match, flight before it | before | 3 | 111.9-114.5 | 12.7-16.1 | 25-92% | 20-64 |
+| | after | 1 | 116.9 | 10.3 | 95% | 4 |
+| | with #221 | 1 | 116.7 | 11.6 | 98% | 4 |
+| Versus match | before | 3 | 115.5-117.0 | 9.1-12.6 | 8-87% | 0-51 |
+| | after | 1 | 117.0 | 9.4 | 88% | 0 |
+| | with #221 | 1 | 117.0 | 9.2 | 100% | 0 |
+| Mission 7, start in the city | before | 3 | 116.4-116.7 | 10.2-11.6 | 36-47% | 0-73 |
+| | after | 2 | 116.8 | 9.8-10.1 | 89% | 15-21 |
+| | with #221 | 1 | 116.9 | 10.3 | 93% | 12 |
+| Mission 7, the city on foot | before | 3 | 116.1-117.0 | 9.4-12.6 | 2-23% | 0-42 |
+| | after | 2 | 116.7-116.8 | 9.7-10.3 | 83-84% | 23-25 |
+| | with #221 | 1 | 116.6 | 10.7 | 91% | 10 |
+
+Slow stretches: 13 to 15 before and none after in the versus recording; 3 to 6 before and 3 after
+in mission 7, the slowest at 85-95 before and 96-99 after. With #221 it is 1 and 4, the slowest at 104 and 86. Before, the runs differ much from each
+other; where none went, most were never drawn. In mission 7 all of the far objects took 16 ms a
+frame, so some must still be held back: where the camera turns to buildings that cost up to 2.8 ms
+each, some large ones still go.
 
 ### Measured
 

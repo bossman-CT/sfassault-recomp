@@ -1102,6 +1102,10 @@ void second_pass::mark(Feature feature) {
         s_far[s_far_count++] = {s_depth, s_object, (unsigned)feature};
     }
 }
+bool second_pass::marked(Feature feature) {
+    return !s_pass2 && s_far_count && s_far[s_far_count - 1].object == s_object &&
+           s_far[s_far_count - 1].depth == s_depth && (s_far[s_far_count - 1].features & feature);
+}
 unsigned second_pass::marks() { return s_pass2 ? s_marks : 0u; }
 uint32_t second_pass::current_object() { return s_object; }
 bool second_pass::running() { return s_pass2; }

@@ -23,6 +23,8 @@ enum Feature : unsigned { kDrawDistance = 1, kWideCull = 2 };
 // the second pass, for `feature`. Marking it twice draws it once, for every feature that marked
 // it. Does nothing outside a callback.
 void mark(Feature feature);
+// In the game's own pass: `feature` marked the object being drawn already, in this list.
+bool marked(Feature feature);
 // In the second pass, the features that marked the object being drawn; 0 outside the pass.
 unsigned marks();
 // The object whose draw callback is running, in either pass; 0 outside one.
