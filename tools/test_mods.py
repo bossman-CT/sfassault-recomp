@@ -12,8 +12,9 @@ never be committed or attached to anything.
 
 A replay uses the mods of its log, and the route has none, so most runs name theirs on the command
 line, which wins. The case `music` replays the start of fortuna, which plays music. The case
-`textures` makes its pictures from a texture dump of the route, and needs Pillow. The case `live` is
-a run as a player makes it: no replay, mods from settings.txt.
+`textures` makes its pictures from a texture dump of the route, and needs Pillow. The case `packs`
+changes entries of packed files, and replays fortuna into the first mission. The case `live` is a run
+as a player makes it: no replay, mods from settings.txt.
 """
 import argparse, glob, os, pathlib, re, shutil, struct, subprocess, sys
 
@@ -198,15 +199,86 @@ def changed_frames(a, b):
     return sum(a.frames[k] != b.frames.get(k) for k in a.frames)
 
 
+def test_packs(args, disc):
+    import pack_files as packs
+    if not args.music_route.exists():
+        sys.exit(f"the case packs needs a route into the first mission: there is no {args.music_route}")
+    w = OUT / "packs"
+    mission = "fpc/s_01_01.fpc"
+    entries = packs.fpc(disc.file(mission))
+    # A texture file and a model pack that the mission has a copy of, and that no other file is the same as.
+    loose = {}
+    for p in sorted(disc.files):
+        if p.startswith(("tex_pack", "nud_pack")) and disc.files[p][1] > 100000:
+            loose[disc.file(p)] = p
+    copies = [(i, loose[e]) for i, e in enumerate(entries) if e in loose]
+    tex_at, tex = max((c for c in copies if c[1].startswith("tex")), key=lambda c: len(entries[c[0]]))
+    nud_at, nud = max((c for c in copies if c[1].startswith("nud")), key=lambda c: len(entries[c[0]]))
+    models = packs.blocks(entries[nud_at])[0]
+    one, two = [i for i, m in enumerate(models) if m][:2]
+    print(f"  the mission's entry {tex_at} is {tex}, and {nud_at} is {nud}")
+
+    def go(name, on=None, end=5400, route=None, extra=()):
+        if not (w / name).parent.exists():
+            (w / name).parent.mkdir(parents=True)
+        if not (w / "route2").exists():
+            shutil.copytree(args.music_route, w / "route2")
+        return Run(w, name, args, set_on=on, route=route or w / "route2", end=end, extra=extra)
+
+    base = go("none")
+    check("packs", f"a run without mods, {len(base.frames)} frames", base.finished and not base.lines)
+    make_mod(w, "Same", {f"{nud}/{one}.bin": models[one], f"{mission}/{tex_at}.nut": entries[tex_at]})
+    r = go("same", "Same", extra=["--log=dvd"])
+    check("packs", "entries replaced by themselves: the frames are the disc's", r.finished and r.frames == base.frames)
+    reads = [int(x, 16) for x in re.findall(r"read off=([0-9A-F]+)", r.text)]
+    old = any(disc.files[mission][0] <= x < sum(disc.files[mission]) for x in reads)
+    check("packs", f"the game reads the mission's pack from the loader ({sum(x >= 0x57058000 for x in reads)} reads)",
+          not old and any(x >= 0x57058000 for x in reads))
+
+    make_mod(w, "Tint", {tex: tinted(entries[tex_at], 0x5A)})
+    tint = go("tint", "Tint")
+    n = changed_frames(base, tint)
+    check("packs", f"a whole {tex} shows in the mission: {n} of {len(base.frames)} frames differ", tint.finished and n > 5)
+
+    make_mod(w, "Larger", {f"{nud}/{one}.bin": models[one] + bytes(65536)})
+    make_mod(w, "Other", {f"{nud}/{two}.bin": models[two] + bytes(32)})
+    larger = go("larger", "Larger")
+    check("packs", "a model 64 KB larger: the run gets to its end", larger.finished and larger.says("files of the disc replaced: "))
+    both, back = go("both", "Larger | Other"), go("back", "Other | Larger", end=60)
+    check("packs", "two mods with different entries of one pack: no conflict, and the order does not matter",
+          both.finished and not both.says("replace it") and both.digest() == back.digest() != larger.digest()
+          and len(both.log) == 3)
+    make_mod(w, "Again", {f"{nud}/{one}.bin": models[one]})
+    r = go("again", "Larger | Again", end=60)
+    check("packs", "the same entry: the later mod wins", r.says(f"{nud}/{one}: both Larger and Again replace it; Again wins"))
+
+    route = w / "route with mods"
+    shutil.copytree(args.music_route, route)
+    text = (route / "inputs.txt").read_text(encoding="utf-8").split("\n")
+    (route / "inputs.txt").write_text("\n".join(text[:3] + both.log + text[3:]), encoding="utf-8", newline="\n")
+    r = go("replay", route=route)
+    check("packs", "a replay uses the mods of its log", same(both, r) and r.digest() == both.digest()
+          and not r.says("recorded with other mods"))
+
+    n = len(models)
+    make_mod(w, "Bad", {f"{nud}/{n}.bin": models[one], f"{nud}/one.bin": models[one], f"{tex}/0.bin": b"x",
+                        f"{nud}/{two}.bin": b"not a model", f"{mission}/{nud_at}/{one}.bin": models[one] + bytes(5 << 20)})
+    r = go("bad", "Bad")
+    for part in (f"the pack has no entry {n}", "its name is not the number of an entry", "is not a file with entries",
+                 "it is not a model of this game", f"{mission} keeps the disc's data: with the mods, the models are"):
+        check("packs", part, r.says(part))
+    check("packs", "refused entries, and one that is too large: the game is as without mods", same(base, r) and not r.log)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cases", nargs="*", help="off, live, replace, music, order, refused, textures (default: all)")
+    ap.add_argument("cases", nargs="*", help="off, live, replace, music, order, refused, textures, packs (default: all)")
     ap.add_argument("--exe", type=pathlib.Path, default=ROOT / "build" / "sfassault.exe")
     ap.add_argument("--iso", type=pathlib.Path)
     ap.add_argument("--route", type=pathlib.Path, default=ROOT / "saves" / "routes" / "title-short")
     ap.add_argument("--music-route", type=pathlib.Path, default=ROOT / "saves" / "routes" / "fortuna")
     args = ap.parse_args()
-    every = ["off", "live", "replace", "music", "order", "refused", "textures"]
+    every = ["off", "live", "replace", "music", "order", "refused", "textures", "packs"]
     cases = args.cases or every
     if set(cases) - set(every):
         sys.exit(f"the cases are: {', '.join(every)}")
@@ -396,6 +468,9 @@ def main():
         check("textures", "a textures folder that is a link is not used", r.says("Linked textures: not used: textures"))
         check("textures", "a name that is not a texture's is left out", "(my picture.png)" in r.text)
         check("textures", "nothing from outside the mod is drawn", not r.pictures)
+
+    if "packs" in cases:
+        test_packs(args, disc)
 
     print("all passed" if not bad else f"{bad} FAILED")
     return bad != 0

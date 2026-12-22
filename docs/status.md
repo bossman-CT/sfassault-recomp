@@ -168,7 +168,7 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       Dolphin itself is not tried yet
 - [ ] Mod loader for audio and other asset replacements (#224). Whole files of the disc are done:
       the Mods menu, off by default ([mods.md](mods.md)). Textures in a mod are done too. Single
-      files in `.pac` and `.fpc` are studied ([dev/mods.md](dev/mods.md)), not built. Text is open
+      entries of `.pac` and `.fpc` files are done too ([dev/mods.md](dev/mods.md)). Text is open
 - [x] Speedrun tools: in-game timer and mission splits: Interface > Overlays > Speedrun timer,
       with splits in `saves/splits/` and the timing rule in [overlays.md](dev/overlays.md) (#228)
 - [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera. The overlay is

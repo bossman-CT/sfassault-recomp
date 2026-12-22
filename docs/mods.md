@@ -20,6 +20,8 @@ A [texture pack](texture-packs.md) also changes the pictures, and you can use it
   `sfassault.exe`.
 - **Up** and **Down** set the order. If two mods replace the same file, the lower one wins. The
   page and the log say which one.
+- Two mods can change different entries of one packed file. Then the game uses both. If both change the
+  same entry, the lower one wins.
 - The same order applies to pictures. **A mod's picture always wins over the texture pack's.** So a
   pack can change most of the game, and a small mod can change a few pictures on top of it.
 - `Play.bat -Update` does not change the `mods` folder.
@@ -31,6 +33,14 @@ card. The game makes a backup of the card each time it starts (**Game > Save dat
 **Is a mod safe?** A mod holds data only. The game does not run programs, scripts or DLLs from a mod,
 and it refuses links to files outside the mod's folder. A mod with a bad file can still make the game
 stop. Use mods from people that you trust.
+
+**Size.** The game keeps a fixed amount of memory for models, sounds and other data. The game checks the
+known limits when it starts, before it uses a mod:
+
+- If an entry does not fit, the game uses its own entry. If a mission's data does not fit together, that
+  mission keeps all its own data. The page and the log say which file, which limit, and how much too large.
+- For some data, the game cannot check the limit. Then the page shows "The game can stop with this mod"
+  and the files. You can use the mod, but save your progress often.
 
 ## If a mod does not work
 
@@ -45,6 +55,10 @@ for lines that start with `[mods]`.
 | the disc has no file with this path | The file has a wrong name or is in a wrong folder. |
 | it is the game's code | A mod cannot replace `.rel` or `.dol` files. |
 | it is a link | Put the file itself in the folder. |
+| the pack has no entry 90 | A mod can only replace an entry. It cannot add one. |
+| its name is not the number of an entry | Give the file the number of the entry as its name, for example `12.bin`. |
+| fpc/s_09_01.fpc keeps the disc's data | The mods that are on are too large together for this mission. Turn one off. |
+| it must have the size of the disc's | The game has a fixed place for this file. Make it the same size. |
 | its name is not a texture's | The picture needs the name that the game gives to the texture. |
 
 If a picture is damaged, a line that starts with `[textures]` gives the reason. The game then draws
@@ -85,15 +99,54 @@ game = GF7E01
 - `game` is the disc's ID. With it, the game refuses the mod on another version.
 - A line that starts with `#` is a comment.
 
-A file can have another size than the disc's. But the game keeps a fixed amount of memory for some
-files, and a file that is too large can stop the game. Test each larger file.
+A file can have another size than the disc's. The game refuses a file that is too large for a limit that
+it knows, but it does not know all of them. Test each larger file.
 
-A replaced file is replaced as a whole. The files with many models or pictures in them (`.pac`,
-`.fpc`, `.nut`) are one file each, so two mods that change the same one do not work together.
+### Change one entry of a packed file
 
-**The missions have their own copies.** A file in `fpc` holds copies of the models, textures and other
-data of its mission, and the game reads those copies. If you replace only a `nud_pack`, `tex_pack`,
-`hit_pack` or `mot_pack` file, a mission can stay as it was. Replace the mission's `.fpc` file too.
+A `.pac` or `.fpc` file holds many entries, for example the models of a mission. To change some of them,
+make a **folder** with the name of the packed file, and put only those entries in it:
+
+```
+files\
+  nud_pack_31.pac\
+    12.bin                 entry 12 of the pack
+  fpc\s_01_01.fpc\
+    41\
+      3.bin                entry 3 of entry 41, which is a pack too
+```
+
+- The name of the file is the number of the entry, from 0. The ending can be anything.
+- The file has only the entry's data. The game makes the rest of the packed file.
+- An entry can have another size, but it must fit (**Size**, above). It cannot be empty.
+- You cannot add an entry, remove one or change its place. The game knows an entry by its place.
+- The pictures in a `.nut` file are not entries. Use `textures` for them, or replace the whole file.
+
+To see the entries of a pack and their numbers, use the tool of the project with your own disc image. It
+needs Python:
+
+```powershell
+python tools\pack_files.py list nud_pack_31.pac
+```
+
+```powershell
+python tools\pack_files.py extract nud_pack_31.pac/12
+```
+
+It writes to `build\packs`. These files are the game's property: do not share them.
+
+### The missions have copies
+
+A file in `fpc` holds copies of the models, textures, sounds and other data of its mission. A story
+mission reads those copies, and a versus match reads the files themselves. You do not have to change the
+copies: **the game makes your change in each copy too.**
+
+- This applies to an entry, and also to a whole file. So a mod with a whole `nud_pack`, `tex_pack` or `se`
+  file works in the story missions too. In version 0.3.0 a mission used its own copy.
+- To change only one mission, name the entry in that mission's `.fpc`. In one mod, this counts more than
+  the change of the other file.
+- A few small files on the disc are the same as another file. The game cannot know which one a copy is
+  of, so it does not change the copy. The page tells you, and you can name the entry in the `.fpc`.
 
 `textures` has PNG or DDS pictures with the names that a texture pack uses, and it can have folders
 in it. [Texture packs](texture-packs.md) tells you how to get the names and which files work. Use
@@ -108,6 +161,9 @@ this includes files that you changed. Share only work that is fully your own.
 A recording of a run (`saves\inputs`) has the names of the mods and a checksum of their files. A
 replay uses the same mods, not the ones in your settings. If a mod is missing or different, the
 log says so, and the replay can go wrong.
+
+This also applies to a run that you recorded in version 0.3.0 with a mod for a file that has copies. The
+mod now changes the copies too, so the checksum is different.
 
 For online play, both players need the same mods with the same files. If they differ, the connection
 stops with a message.
