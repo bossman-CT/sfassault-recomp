@@ -29,6 +29,10 @@ unsigned marks();
 uint32_t current_object();
 // The second pass is drawing: the feature's hooks decide what more is drawn.
 bool running();
+// 4 KB of host memory past the console's RAM for other code (the versus bots' rays), 0 if there is
+// none. gcn-recomp's mem_host_block gives the same block to every caller, and the pass's room is at
+// its start: the renderer may still read that room while the game runs its next frame.
+uint32_t host_page();
 // Whether this frame's display-list buffer still has room for more: extra drawing must stop
 // short of what the game's own may need.
 bool room_for_more();
