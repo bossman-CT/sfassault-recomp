@@ -11,7 +11,9 @@ mods. The runs go one after the other. The test mods are game data: they stay in
 never be committed or attached to anything.
 
 A replay uses the mods of its log, and the route has none, so most runs name theirs on the command
-line, which wins. The case `music` replays the start of fortuna, which plays music. The case `live` is a run as a player makes it: no replay, mods from settings.txt.
+line, which wins. The case `music` replays the start of fortuna, which plays music. The case
+`textures` makes its pictures from a texture dump of the route, and needs Pillow. The case `live` is
+a run as a player makes it: no replay, mods from settings.txt.
 """
 import argparse, glob, os, pathlib, re, shutil, struct, subprocess, sys
 
@@ -95,17 +97,41 @@ def make_mod(work, folder, files, about=None):
     return d
 
 
+def stem(path):
+    return pathlib.PurePosixPath(path).stem
+
+
+def make_pictures(folder, dumped, tint):
+    """Each picture of a dump, twice as large and in one colour's shades."""
+    from PIL import Image
+    folder.mkdir(parents=True)
+    for p in dumped:
+        im = Image.open(p).convert("RGBA")
+        grey = im.convert("L")
+        im = Image.merge("RGBA", [grey.point(lambda v, t=t: int((v * .6 + 90) * t)) for t in tint] + [im.getchannel("A")])
+        im.resize((im.width * 2, im.height * 2), Image.NEAREST).save(folder / p.name)
+
+
+def link_folder(link, to):
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(to)], check=True, stdout=subprocess.DEVNULL)
+    else:
+        os.symlink(to, link)
+
+
 class Run:
-    def __init__(self, work, name, args, on=None, set_on=None, route=None, live=False, end=1500, extra=()):
+    def __init__(self, work, name, args, on=None, set_on=None, route=None, live=False, end=1500, extra=(), pack=None):
         self.dir = work / name
         self.dir.mkdir(parents=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GCN_", "SFASSAULT_"))}
-        env.update(SDL_AUDIODRIVER="dummy", GCN_STATE_HASH=f"60:{name}/hash.txt", GCN_DUMP_RANGE=f"0-{end}")
+        env.update(SDL_AUDIODRIVER="dummy", GCN_STATE_HASH=f"60:{name}/hash.txt", GCN_DUMP_RANGE=f"0-{end}",
+                   GCN_TEXPACK_LOG="1")
         if route is None:
             route = work / "route"
             if not route.exists():
                 shutil.copytree(args.route, route)
         settings = "# a test\n" + (f"mods.enabled = {on}\n" if on else "")
+        settings += f"graphics.texture_pack = {pack}\n" if pack else ""
         (self.dir / "settings.txt").write_text(settings, encoding="utf-8")
         cmd = [str(args.exe), str(args.iso), "--hidden", "--fast", "--scale=1",
                f"--settings={name}/settings.txt", "--set=graphics.system_font=rounded_substitute",
@@ -133,6 +159,11 @@ class Run:
         self.finished = last.exists()
         self.text = (self.dir / "stderr.txt").read_text(encoding="utf-8", errors="replace")
         self.lines = [l for l in self.text.splitlines() if l.startswith("[mods]")]
+        # The pictures drawn, by the texture's name: the folder each is from.
+        self.pictures = {}
+        for path in re.findall(r"^\[textures\] f\d+ (.+?): \d+x\d+ ", self.text, re.M):
+            path = path.replace("\\", "/")
+            self.pictures[stem(path)] = path.split("/textures/")[0] if "/textures/" in path else "the pack"
         log = self.dir / "log" / "inputs.txt"
         self.log = [l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("# mod")] if log.exists() else []
         h = self.dir / "hash.txt"
@@ -169,13 +200,13 @@ def changed_frames(a, b):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cases", nargs="*", help="off, live, replace, music, order, refused (default: all)")
+    ap.add_argument("cases", nargs="*", help="off, live, replace, music, order, refused, textures (default: all)")
     ap.add_argument("--exe", type=pathlib.Path, default=ROOT / "build" / "sfassault.exe")
     ap.add_argument("--iso", type=pathlib.Path)
     ap.add_argument("--route", type=pathlib.Path, default=ROOT / "saves" / "routes" / "title-short")
     ap.add_argument("--music-route", type=pathlib.Path, default=ROOT / "saves" / "routes" / "fortuna")
     args = ap.parse_args()
-    every = ["off", "live", "replace", "music", "order", "refused"]
+    every = ["off", "live", "replace", "music", "order", "refused", "textures"]
     cases = args.cases or every
     if set(cases) - set(every):
         sys.exit(f"the cases are: {', '.join(every)}")
@@ -280,10 +311,7 @@ def main():
             link = False
             print("  note: this PC does not let the script make a symbolic link; that case is left out")
         folder = make_mod(w, "Linked folder", {})
-        if os.name == "nt":
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "files"), str(outside)], check=True, stdout=subprocess.DEVNULL)
-        else:
-            os.symlink(outside, folder / "files")
+        link_folder(folder / "files", outside)
         make_mod(w, "No description", {LOGOS: red}, about="")
         make_mod(w, "Damaged", {LOGOS: red}, about=b"name = x\n\xff\xfe\x00")
         make_mod(w, "Other game", {LOGOS: red}, about="name = Other\ngame = GF7P01\n")
@@ -297,6 +325,77 @@ def main():
         if link:
             check("refused", "a link to a file", r.says(f"{LOGOS}: it is a link"))
         check("refused", "the game is as without mods", same(base, r) and not r.log)
+
+    if "textures" in cases:
+        w = OUT / "textures"
+        d = Run(w, "dump", args, extra=["--set=dev.dump_textures=on"])
+        check("textures", "a texture dump changes nothing", same(base, d))
+        dumped = sorted(p for p in (w / "saves" / "texture-dump" / "GF7E01").glob("tex1_*.png") if "_mip" not in p.name)
+        half = dumped[::2]
+        red, green = (1, .2, .2), (.2, 1, .2)
+        a = make_mod(w, "A", {})
+        make_pictures(a / "textures" / "a folder", dumped, red)
+        b = make_mod(w, "B", {})
+        make_pictures(b / "textures", half, green)
+        make_pictures(w / "textures" / "Base", dumped, (.2, .2, 1))
+        halves = {p.stem for p in half}
+
+        def unchanged(what, r):
+            check("textures", f"{what}: the game's memory and the input log are as without mods",
+                  r.finished and r.hash == base.hash and not r.log)
+
+        off = Run(w, "off", args)
+        check("textures", "mods that are off change nothing", same(base, off) and not off.pictures)
+        r = Run(w, "one", args, set_on="A")
+        check("textures", f"one mod: {len(r.pictures)} pictures drawn, all its own, {changed_frames(base, r)} frames differ",
+              len(r.pictures) > 5 and set(r.pictures.values()) == {"A"} and changed_frames(base, r) > 0)
+        unchanged("one mod", r)
+        r = Run(w, "replay", args, on="A")
+        check("textures", "a replay draws the ones that settings.txt has on", set(r.pictures.values()) == {"A"})
+        for name, on, pack, under in (("order", "A | B", None, "A"), ("pack", "B", "base", "the pack")):
+            r = Run(w, name, args, set_on=on, pack=pack)
+            wrong = {k: v for k, v in r.pictures.items() if v != ("B" if k in halves else under)}
+            check("textures", f"{'the later mod' if name == 'order' else 'a mod'} wins over {under}: "
+                  f"{sum(v == 'B' for v in r.pictures.values())} of {len(r.pictures)} pictures are B's",
+                  len(set(r.pictures.values())) == 2 and not wrong)
+            unchanged(name, r)
+        r = Run(w, "order2", args, set_on="B | A")
+        check("textures", "with B then A, all are A's", set(r.pictures.values()) == {"A"}
+              and "mod B: a later mod has" in r.text)
+        indexed = [p for p in half if len([x for x in p.stem.split("_") if len(x) == 16]) == 2]
+        if indexed:
+            c = make_mod(w, "Any palette", {}) / "textures"
+            c.mkdir()
+            for p in indexed:
+                part = p.stem.split("_")
+                part[-2] = "$"
+                shutil.copy(b / "textures" / p.name, c / ("_".join(part) + ".png"))
+            r = Run(w, "any", args, set_on="Any palette", pack="base")
+            check("textures", 'a "$" in a mod wins over an exact name in the pack',
+                  "Any palette" in r.pictures.values() and "the pack" in r.pictures.values())
+        both = make_mod(w, "Both", {LOGOS: tinted(logos, 0x55)})
+        only = Run(w, "files", args, set_on="Both", end=240)
+        shutil.copytree(a / "textures", both / "textures")
+        r = Run(w, "both", args, set_on="Both | A", end=240)
+        check("textures", "textures are not in the digest or the log of a mod with files",
+              only.digest() and r.digest() == only.digest() and r.log == only.log)
+
+        e = make_mod(w, "Damaged", {}) / "textures"
+        shutil.copytree(a / "textures" / "a folder", e)
+        for i, p in enumerate(sorted(e.iterdir())):
+            data = p.read_bytes()
+            p.write_bytes([data[:len(data) // 2], b"", b"not a picture", data[:16] + b"\0\0\xff\xff" + data[20:]][i % 4])
+        (e / "my picture.png").write_bytes(b"x")
+        make_pictures(w / "outside", dumped, green)
+        link_folder(e / "linked", w / "outside")
+        link_folder(make_mod(w, "Linked textures", {}) / "textures", w / "outside")
+        r = Run(w, "damaged", args, set_on="Damaged | Linked textures")
+        why = re.findall(r"^\[textures\] Damaged/textures/.+: (.+)\. The game's own texture is drawn\.", r.text, re.M)
+        check("textures", f"damaged pictures: {len(why)} lines, and every frame is the game's own", same(base, r) and len(why) > 5)
+        check("textures", "a link in the textures folder is not used", "Damaged: not used: linked: it is a link" in r.text)
+        check("textures", "a textures folder that is a link is not used", r.says("Linked textures: not used: textures"))
+        check("textures", "a name that is not a texture's is left out", "(my picture.png)" in r.text)
+        check("textures", "nothing from outside the mod is drawn", not r.pictures)
 
     print("all passed" if not bad else f"{bad} FAILED")
     return bad != 0
