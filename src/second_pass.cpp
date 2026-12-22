@@ -4,15 +4,18 @@
 
 #include "cpu_screens.h"
 #include "draw_distance.h"
+#include "gx/gx.h"
 
 #include "runtime.h"
 #include "settings.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 uint32_t& pi_fifo_wptr();  // gcn-recomp's write-gather pipe (diagnostics)
@@ -44,6 +47,9 @@ constexpr double kKeepFree = 0.5;
 // back extra drawing in about half the frames, and whole far buildings dropped out on some
 // frames and came back on others (issue #190).
 constexpr uint32_t kArenaSize = 0x2C0000u, kArenaGap = 0x80000u;
+// The host block is one, the same for every caller, so what else needs memory there gets a page
+// after the regions (second_pass::host_page).
+constexpr uint32_t kRegionsSize = 2 * (kArenaSize + kArenaGap), kHostSize = kRegionsSize + 0x1000u;
 // Extra models are drawn only while the region still has this much room free (checked at the
 // feature's reads and before each callback).
 constexpr uint32_t kKeepFreeBytes = 0xC0000u;
@@ -61,7 +67,7 @@ uint32_t arena_region(int half) { return s_arena_base + (uint32_t)half * (s_aren
 bool arena_ready(int half) {
     if (!s_arena_base && !s_arena_failed) {
         s_arena_size = kArenaSize;
-        s_arena_base = mem_host_block(2 * (s_arena_size + kArenaGap));
+        s_arena_base = mem_host_block(kHostSize);
         if (!s_arena_base) {
             s_arena_failed = true;
             fprintf(stderr, "[second pass] no host memory for its room: the second pass is off\n");
@@ -82,7 +88,8 @@ uint64_t s_regions;        // models drawn in the second pass (below)
 uint64_t s_segments, s_splice_misses;  // segments kept and splices that found their link changed (below)
 uint64_t s_journal_pages;  // pages its write journals put back
 uint64_t s_linked;         // sort-list entries the second flush linked (below)
-uint64_t s_redone;         // bytes the walk swapped in for the second pass's nodes (below)
+uint64_t s_full_swaps;     // stretches of the pass's nodes that swapped in all it wrote (below)
+uint64_t s_redone;         // bytes of RAM the walk swapped in for the second pass's nodes (below)
 uint64_t s_guard_frames;   // frames in which the guard held back extra drawing
 uint64_t s_undone_passes;  // passes undone because a callback took too much room
 
@@ -115,13 +122,13 @@ struct Log {
             gp_divert_counts(&diverted, &refused);
             fprintf(stderr,
                     "[second pass] frame %u: least free %u of %u bytes (%.0f%%), %llu objects drawn again, "
-                    "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone, "
+                    "%llu entries linked again, %llu back-edges uncounted, %llu pages put back, %llu bytes redone, %llu full swaps, "
                     "guard held back %llu frames, %llu passes undone, %llu segments, %llu splices missed, "
                     "%llu stretches of the pipe diverted, %llu refused\n",
                     frame, g_min_free, g_half, g_half ? 100.0 * g_min_free / g_half : 0.0,
                     (unsigned long long)s_regions, (unsigned long long)s_linked,
                     (unsigned long long)clock_uncounted_edges(),
-                    (unsigned long long)s_journal_pages, (unsigned long long)s_redone,
+                    (unsigned long long)s_journal_pages, (unsigned long long)s_redone, (unsigned long long)s_full_swaps,
                     (unsigned long long)s_guard_frames, (unsigned long long)s_undone_passes,
                     (unsigned long long)s_segments, (unsigned long long)s_splice_misses, (unsigned long long)diverted,
                     (unsigned long long)refused);
@@ -352,12 +359,105 @@ uint32_t sorted_anchor(int f, int l, uint32_t key_bits) {
 // interrupt or other thread can see them), and they are swapped out again.
 std::vector<uint8_t> s_redo[2];
 constexpr size_t kRedoMax = 8u << 20;
-struct Saved {
-    uint32_t addr, len;
-    size_t at;
+// The walk switches between the game's nodes and the pass's about 80 to 100 times a frame in the
+// Corneria city at 8x, and all of them are about 110 KB there, in short runs: swapped in full each
+// time, that was up to 4.5 ms a frame (issue #195). A node only calls a display list (fn_8015BBF0,
+// GXCallDisplayList), which reads the GX library's record of its state and hands the list to the
+// front end, which copies it. So a stretch of the pass's nodes swaps in that record, and each node
+// the part of its own list that lies outside the room. If the record says that state is still to be
+// written, the library's code for that runs too, and all of the runs are swapped in.
+// The runs are laid out once a frame as whole host cache lines, with a mask of the bytes the pass
+// wrote, and a swap is a masked copy of those lines.
+struct alignas(64) SwapLine {
+    uint64_t written[8];  // the pass's bytes, 0 where it wrote none
+    uint64_t mask[8];     // 0xFF for each byte it wrote
+    uint64_t saved[8];    // the game's line while the pass's bytes are swapped in
+    uint64_t* host;
+    bool in;              // they are swapped in
 };
-std::vector<Saved> s_saved;
-std::vector<uint8_t> s_saved_bytes;
+struct SwapLines {
+    std::vector<SwapLine> lines;
+    std::vector<uint32_t> index;  // by 64 bytes of RAM: the line's place in `lines` plus 1; 0: none
+    size_t built = 0;             // the size of s_redo they were laid out from; 0: not laid out
+    void clear() {
+        for (const SwapLine& l : lines) index[place(l)] = 0;
+        lines.clear();
+        built = 0;
+    }
+    static size_t place(const SwapLine& l) { return (reinterpret_cast<uint8_t*>(l.host) - mem_ptr(0x80000000u)) / 64; }
+};
+SwapLines s_lines[2];
+std::vector<uint32_t> s_swapped;  // the lines swapped in now
+void lay_out_lines(int half) {
+    const std::vector<uint8_t>& r = s_redo[half];
+    SwapLines& w = s_lines[half];
+    if (w.built == r.size()) return;
+    w.clear();
+    w.built = r.size();
+    if (w.index.empty()) w.index.resize((RAM_SIZE + 63) / 64);
+    for (size_t i = 0; i + 8 <= r.size();) {
+        const uint32_t addr = uint32_t(r[i]) << 24 | r[i + 1] << 16 | r[i + 2] << 8 | r[i + 3];
+        const uint32_t len = uint32_t(r[i + 4]) << 24 | r[i + 5] << 16 | r[i + 6] << 8 | r[i + 7];
+        for (uint32_t done = 0; done < len;) {
+            const uint32_t at = addr + done, in_line = at & 63;
+            const uint32_t n = std::min(64 - in_line, len - done);
+            uint32_t& slot = w.index[(at & 0x3FFFFFFF) / 64];
+            if (!slot) {
+                w.lines.emplace_back();
+                w.lines.back() = SwapLine{};
+                w.lines.back().host = reinterpret_cast<uint64_t*>(mem_ptr(at - in_line));
+                slot = (uint32_t)w.lines.size();
+            }
+            SwapLine& l = w.lines[slot - 1];  // a later run of the same bytes wins, as when redone in order
+            memcpy(reinterpret_cast<uint8_t*>(l.written) + in_line, &r[i + 8 + done], n);
+            memset(reinterpret_cast<uint8_t*>(l.mask) + in_line, 0xFF, n);
+            done += n;
+        }
+        i += 8 + len;
+    }
+}
+void swap_line_in(int half, uint32_t slot) {
+    SwapLine& l = s_lines[half].lines[slot];
+    if (l.in) return;
+    l.in = true;
+    for (int i = 0; i < 8; i++) {
+        const uint64_t game = l.host[i];
+        l.saved[i] = game;
+        l.host[i] = (game & ~l.mask[i]) | l.written[i];
+    }
+    s_swapped.push_back(slot);
+    s_redone += 64;
+}
+void swap_range_in(int half, uint32_t addr, uint32_t size) {
+    if (!size || !in_ram(addr) || size > 0x81800000u - addr) return;
+    const std::vector<uint32_t>& index = s_lines[half].index;
+    if (index.empty()) return;
+    for (uint32_t at = (addr & 0x3FFFFFFF) / 64, end = ((addr & 0x3FFFFFFF) + size - 1) / 64; at <= end; at++)
+        if (index[at]) swap_line_in(half, index[at] - 1);
+}
+// The GX library's record of its state: its address, its size (rounded up), and in it the word that
+// must not be 0 and the state still to be written, as fn_8015BBF0 reads them.
+constexpr uint32_t kGxRecord = 0x8038AA48u, kGxRecordSize = 0x600, kGxReady = 0, kGxDirty = 1452;
+void swap_in(int half) {  // for a stretch of the pass's nodes
+    lay_out_lines(half);
+    const uint32_t record = mem_r32(kGxRecord);
+    if (in_ram(record)) {
+        swap_range_in(half, record, kGxRecordSize);
+        if (mem_r32(record + kGxReady) && !mem_r32(record + kGxDirty)) return;
+    }
+    s_full_swaps++;
+    for (uint32_t i = 0; i < s_lines[half].lines.size(); i++) swap_line_in(half, i);
+}
+void swap_in_list(int half, uint32_t node) { swap_range_in(half, mem_r32(node), mem_r32(node + 8)); }
+void swap_out(int half) {
+    for (const uint32_t slot : s_swapped) {
+        SwapLine& l = s_lines[half].lines[slot];
+        l.in = false;
+        for (int i = 0; i < 8; i++) l.host[i] = (l.host[i] & ~l.mask[i]) | (l.saved[i] & l.mask[i]);
+    }
+    s_swapped.clear();
+}
+int s_walk_half;
 bool s_walk_extra;
 uint32_t s_walk_fill;  // what the gather pipe held when the walk came to them
 
@@ -418,21 +518,12 @@ uint64_t s_walk_t0;
 void walk_enter(int half) {
     if (s_walk_extra) return;
     s_walk_extra = true;
-    s_walk_t0 = second_pass::timing() ? second_pass::now_ns() : 0;
+    s_walk_t0 = second_pass::now_ns();
     s_walk_fill = g_gp_len;
     clock_uncounted_begin();
     s_walk_diverted = gp_divert_begin();  // before the swap: the game's partial line is handed over first
-    const std::vector<uint8_t>& r = s_redo[half];
-    for (size_t i = 0; i + 8 <= r.size();) {
-        const uint32_t addr = uint32_t(r[i]) << 24 | r[i + 1] << 16 | r[i + 2] << 8 | r[i + 3];
-        const uint32_t len = uint32_t(r[i + 4]) << 24 | r[i + 5] << 16 | r[i + 6] << 8 | r[i + 7];
-        uint8_t* host = mem_ptr(addr);
-        s_saved.push_back({addr, len, s_saved_bytes.size()});
-        s_saved_bytes.insert(s_saved_bytes.end(), host, host + len);
-        memcpy(host, &r[i + 8], len);
-        s_redone += len;
-        i += 8 + len;
-    }
+    s_walk_half = half;
+    swap_in(half);
 }
 
 // The nodes' last commands are handed over while their memory is swapped in.
@@ -440,13 +531,12 @@ void walk_leave() {
     if (!s_walk_extra) return;
     if (s_walk_diverted) gp_divert_end();
     else pipe_restore(s_walk_fill);
-    for (size_t i = s_saved.size(); i-- > 0;)
-        memcpy(mem_ptr(s_saved[i].addr), &s_saved_bytes[s_saved[i].at], s_saved[i].len);
-    s_saved.clear();
-    s_saved_bytes.clear();
+    swap_out(s_walk_half);
     clock_uncounted_end();
     s_walk_extra = false;
-    if (s_walk_t0) second_pass::time_add(second_pass::kTimeWalk, second_pass::now_ns() - s_walk_t0);
+    const uint64_t ns = second_pass::now_ns() - s_walk_t0;
+    draw_distance::pass_done(ns);
+    if (second_pass::timing()) second_pass::time_add(second_pass::kTimeWalk, ns);
 }
 bool s_flush2;
 
@@ -644,6 +734,12 @@ void add_too_big(uint32_t object) {
     if (s_too_big_count < 64) s_too_big_count++;
 }
 uint64_t s_bad_segments;  // passes undone because their nodes didn't make segments
+
+// A part of the extra drawing, by its host time, for adaptive draw distance.
+struct PassCost {
+    uint64_t t0 = second_pass::now_ns();
+    ~PassCost() { draw_distance::pass_done(second_pass::now_ns() - t0); }
+};
 }  // namespace
 
 extern "C" void sfassault_draw_list_done(CPU* c) {
@@ -661,10 +757,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
         return;
     }
     second_pass::Timed timed_pass(second_pass::kTimePass);
-    struct PassCost {  // the whole pass's host time, for adaptive draw distance
-        uint64_t t0 = second_pass::now_ns();
-        ~PassCost() { draw_distance::pass_done(second_pass::now_ns() - t0); }
-    } pass_cost;
+    PassCost pass_cost;
     // The second pass, on a copy of the CPU as fn_8003CA20 leaves it, its frame still there.
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;
@@ -682,6 +775,9 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     std::vector<Segment> segs;  // the pass's runs of nodes, kept if it is not undone
     const uint32_t fill = g_gp_len;
     const uint32_t wptr_before = pi_fifo_wptr();
+    // The pass writes the game's memory for a while. The front end has read the last frame's by
+    // now, nearly always (src/draw_sync.cpp).
+    gx::wait_draw_sync();
     {
         second_pass::Timed t(second_pass::kTimeJournalBegin);
         mem_journal_begin(nullptr, 0);
@@ -824,8 +920,12 @@ extern "C" void sfassault_walk_node(uint32_t node) {
     if (s_trace.on())
         fprintf(s_trace.f, "N %08X %d %d %llu %u%c", node, mem_r32(kHalfIndex) & 1, extra_node(node) ? 1 : 0,
                 (unsigned long long)g_vcount, g_gp_len, '\n');
-    if (extra_node(node)) walk_enter(mem_r32(kHalfIndex) & 1);
-    else walk_leave();
+    if (extra_node(node)) {
+        walk_enter(mem_r32(kHalfIndex) & 1);
+        swap_in_list(s_walk_half, node);
+    } else {
+        walk_leave();
+    }
 }
 extern "C" int sfassault_walk_next(uint32_t node) {
     if (extra_node(node)) return 1;
@@ -883,6 +983,7 @@ extern "C" void sfassault_flush_done(CPU* c) {
     }
     if (s_extra_frame != s_trace_frame || (s_extra_count[0] == 0 && s_extra_count[1] == 0)) return;
     second_pass::Timed timed_flush(second_pass::kTimeFlush2);
+    PassCost pass_cost;
     const int half = mem_r32(kHalfIndex) & 1;
     Queues before;
     before.take();
@@ -918,14 +1019,17 @@ extern "C" void sfassault_flush_done(CPU* c) {
     const uint32_t fallback = before.head[kSortedQueue] ? before.tail[kSortedQueue] : 0u;  // where the flush linked them
     for (int l = 0; l < 2 && ok; l++) {
         const uint32_t base = mem_r32(kSortList[l] + 28), count = mem_r32(kSortList[l]);
+        // The entries by packet, the first of equal ones first: the Corneria city at 8x has about
+        // 2,300 a frame, and a search through them all for each took 1 ms (issue #195).
+        static std::vector<std::pair<uint32_t, int>> by_packet;  // the packet, its index in s_extra
+        by_packet.clear();
+        for (int k = 0; k < s_extra_count[l]; k++) by_packet.push_back({s_extra[l][k].packet, k});
+        std::sort(by_packet.begin(), by_packet.end());
         for (uint32_t j = 0; j < count && ok; j++) {
             const uint32_t key = mem_r32(base + j * 8), packet = mem_r32(base + j * 8 + 4);
             int f = -1;
-            for (int k = 0; k < s_extra_count[l]; k++)
-                if (s_extra[l][k].packet == packet) {
-                    f = s_extra[l][k].flush;
-                    break;
-                }
+            const auto found = std::lower_bound(by_packet.begin(), by_packet.end(), std::make_pair(packet, 0));
+            if (found != by_packet.end() && found->first == packet) f = s_extra[l][found->second].flush;
             uint32_t anchor = ~0u;
             if (f >= 0 && (size_t)f < s_flush_count && s_flushes[f].queues == before.at) anchor = sorted_anchor(f, l, key);
             if (anchor == ~0u) anchor = fallback;
@@ -957,6 +1061,7 @@ namespace {
 void forget_half(int half) {
     s_segs[half].clear();
     s_redo[half].clear();
+    s_lines[half].clear();
     s_arena_cur[half] = s_arena_top[half] = 0;
 }
 }  // namespace
@@ -1000,6 +1105,10 @@ void second_pass::mark(Feature feature) {
 unsigned second_pass::marks() { return s_pass2 ? s_marks : 0u; }
 uint32_t second_pass::current_object() { return s_object; }
 bool second_pass::running() { return s_pass2; }
+uint32_t second_pass::host_page() {
+    const uint32_t block = mem_host_block(kHostSize);
+    return block ? block + kRegionsSize : 0u;
+}
 bool second_pass::room_for_more() {
     const bool room = ::room_for_more();
     static uint32_t held_frame = ~0u;
