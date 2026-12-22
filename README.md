@@ -243,6 +243,7 @@ it was built from, so it needs no arguments. `--scale=N` sets the internal resol
 multiplier (`2.25` works too), `--scale=window` draws at the window's resolution and follows
 it, `--aspect=16:9` turns on widescreen, and `--fullscreen` starts in fullscreen. The menu's
 Graphics page has the same settings.
+The game can use texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)).
 While playing, **F11** or **Alt+Enter**
 toggles fullscreen and **Esc** quits.
 

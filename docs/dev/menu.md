@@ -630,6 +630,7 @@ defaults to 2x: it changes only what is drawn far away, never how the game plays
 | Aspect ratio | Widescreen projection; HUD placement (centered 4:3, stretched, at the edges); culling margin | here | M4 #11 |
 | Frame rate | Target rate (native, 60, 120, 144, unlimited) through `recomp/steps.txt` and `step_set_scale`. Done: 60 / 120 (`graphics.frame_rate`, docs/dev/frame-rate.md) | up (mechanism), here (which modes allow what) | M4 #12 |
 | Upscaling | Off or FSR 1 (`graphics.upscaling`), FSR sharpness (`graphics.fsr_sharpness`), render resolution below the window with Match window (`graphics.fsr_render`). Done: FSR 1 (gcn-recomp `docs/graphics.md`, "Upscaling"). DLSS and temporal upscaling where motion vectors allow: not yet | up | M4 #13 |
+| Textures | Texture pack: Original or a folder in `textures` (`graphics.texture_pack`); texture memory limit (`graphics.texture_memory`). Dump: Developer > Textures (`dev.dump_textures`). Done (docs/texture-packs.md) | up | #14 |
 | Statistics overlay | FPS, frame time, 1% lows, GPU time. Done as Interface > Overlays > Performance overlay (docs/dev/overlays.md) | up | M5 #228 |
 
 ### Controls

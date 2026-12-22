@@ -159,7 +159,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] Import a save from Dolphin or a console (.gci, .gcs, .sav, a GCI folder or a raw card of
       any size; only this game's saves) and export it to .gci: Game > Save data, or
       `--import-save=<file>` and `--export-save=<folder>` (#171)
-- [ ] Texture packs: load HD replacement textures, including existing Dolphin packs
+- [x] Texture packs in Dolphin's format, PNG or DDS, from the `textures` folder: Graphics >
+      Textures, Original by default ([texture-packs.md](texture-packs.md), #14). A pack from
+      Dolphin itself is not tried yet
 - [ ] Mod loader for audio and other asset replacements
 - [ ] Speedrun tools: in-game timer and mission splits
 - [ ] Developer tools: FPS and frame-time overlay, object viewer, free camera. The overlay is
