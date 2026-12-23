@@ -843,6 +843,24 @@ The test's cases are: a match to its end, the other player leaves, a desync, a s
 on the same port, settings that differ, a wrong code, a typo, no router, a provider's NAT, and a PC with
 a public address. All pass. A build without `GCN_NETPLAY_ONLINE` has no Online menu.
 
+### The connection check (2026-12-23)
+
+The host's screen checks the connection before the host sends the invite. It asks only the home
+router, and no outside service.
+
+| What the router says | What the screen says |
+|---|---|
+| It forwards the port, and its address is public | OK twice, and the code |
+| It does not forward the port | Turn on UPnP, forward the port by hand (the port and the PC's address are there), or let the friend host |
+| Its own address is private (another router, or the provider's NAT) | The friend cannot reach this PC. Let the friend host, or ask the provider for a public IPv4 address |
+| No address | The host reads it from the router's status page and types it. Then the code appears |
+| No router: the PC has a public address of its own | OK. No port needs to be opened |
+
+**What the check cannot prove:** that packets from the internet arrive. The PC's firewall, the
+provider, or a router that reports a mapping but does not make it can still stop them. The screen
+says this. Only the friend's try shows that it works. When both players are behind a provider's NAT,
+no direct connection is possible.
+
 ### Results of the secret (2026-12-23)
 
 | Test | Result |
