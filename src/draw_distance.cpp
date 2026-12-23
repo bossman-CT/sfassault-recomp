@@ -166,14 +166,24 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 //   One that comes into view is drawn from its first frame if it is worth more than that, else it is
 //   held back from its first frame. So a camera turn changes nothing on the screen but what the turn
 //   itself brings.
-// - Too much for the room (kOver, for kOverFor; sooner if it is far too much, or if the thread works
-//   longer than a frame): the models worth the least go, kStep of what is drawn at a time, one step
-//   each kStepFor, until the rest fits. Never a whole group at once: that showed the most (#195).
+// - Too much for the room (kOver, for kOverFor while the thread works kThreadBusy of a frame or a limit
+//   is set; sooner if it is far too much, or if the thread works longer than a frame): the models worth
+//   the least go, kStep of what is drawn at a time, one step each kStepFor, until the rest fits. Never a
+//   whole group at once: that showed the most (#195).
 // - Back. One held back for kOffFor that is worth clearly more than the bar comes back, kBackShare of
 //   the room each kNextFor. If there is no room, those below the bar make place for it.
 // - A model that goes or comes while it is in view fades (kFadeOut, kFadeIn), with the fade the game
 //   itself gives a model at the end of its range. One in view for less than kNewFor goes at once:
 //   after a camera cut the costs are only known after a frame or two.
+// - A new scene (most of the view, by its cost, came at once: a mission's start, a camera cut) is
+//   learned afresh. While a load shows black the game needs 1 ms a frame, and 5 ms when Corneria then
+//   starts. Smoothed over kBaseTau, the room shrank for half a second, and the city was drawn and then
+//   faded while the player looked at it. So the times and costs come from only the new scene's own
+//   frames at first, and after kSceneSamples of them (kSceneFor at most) the whole view is chosen
+//   once, without a fade, by the middle value of each time (settle_scene). It fills kSceneUse of the
+//   room, and the large models may use up to kSceneLarge of it. For kSceneHold after that all but the
+//   smallest stay, unless the thread or the frames take longer than kSceneSlow of a frame. Less than
+//   that is not lateness until then.
 // - Large models (kLarge) that cost next to nothing (kCheapMs) always have kCheapMost, also when the
 //   game alone fills the frame or frames are late.
 //
@@ -260,6 +270,14 @@ constexpr double kFadeIn = 1.0;      // s
 constexpr double kNewFor = 0.25;     // s in view: it goes without a fade
 constexpr uint32_t kCutFrames = 3;   // after a camera cut the choice is made anew for so many frames
 constexpr double kCutShare = 0.3;    // of the room: what comes into view at once in a cut
+constexpr double kSceneShare = 0.5;  // of the view's cost, in one frame: a new scene
+constexpr int kSceneSamples = 12;    // frames measured before the view is chosen
+constexpr double kSceneFor = 0.25;   // s, at most
+constexpr double kSceneUse = 0.75;   // of the room: the choice. The game's own work still grows after it
+constexpr double kSceneLarge = 2.0;  // of the room: with the large models. Beside other programs the first frames are slow
+constexpr double kSceneHold = 5.0;   // s after that choice: the models of it stay
+constexpr double kSceneSeen = 0.1;   // of half the view across: those from this size on
+constexpr double kSceneSlow = 1.25;  // of a frame: but not if the guest thread, or the frame, takes longer than this
 constexpr double kNewMs = 0.05;      // ms: an object of a callback not seen yet
 constexpr double kWorthMs = 0.010;   // ms: what most models cost, or less
 constexpr double kOwnWorth = 8.0;    // times: an object that is not the scenery's
@@ -325,6 +343,11 @@ struct Adaptive {
     bool stepping = false;                    // too much is drawn, and goes step by step
     int over_frames = 0, far_over_frames = 0, slow_frames = 0;
     int64_t last_back = 0;
+    bool scene_new = false;                   // a new scene, whose view is not chosen yet
+    uint32_t scene_from = 0;                  // the guest frame it began in
+    int samples = 1 << 20;                    // frames measured in this scene
+    int64_t scene_hold = 0;                   // until then the models of its choice stay
+    struct { double base, over, calls; } scene[kSceneSamples];  // what those frames took
 } s_adapt;
 
 // What the option draws or leaves out: a model of an object, or a whole object (key 0) whose callback
@@ -616,33 +639,73 @@ double thread_cpu_ms() {
 #endif
 }
 
-// The room for the scenery's callbacks in the next frame, from what the last one took.
-void measure_room(double busy_ms, double rate_ms) {
+// How much the frame just done counts in a smoothed time: k, or more while the scene has few frames. Its
+// nth frame then weighs n times its first, as the first ones are the slowest.
+double weight(double k) { return std::max(k, 2.0 / (std::max(s_adapt.samples, 1) + 1.0)); }
+
+void set_room(double rate_ms) {
+    Adaptive& d = s_adapt;
+    const double left = kUse * rate_ms - d.base_ms - 0.5 * d.base_dev - kPassFixedMs;
+    const double room = left / (1.0 + d.over_share) - d.actor_ms - d.strips_ms;
+    d.room_ms = std::max(std::min(room, d.limit_ms), std::min(d.cheap_ms, kCheapMost));
+}
+
+// The room for the scenery's callbacks in the next frame, from what the last one took. The extra
+// drawing is timed by the clock, the thread by its cycles: a frame whose extra drawing had to wait (the
+// first ones of a scene do) can say that it took more than the whole frame. That one tells nothing.
+void measure_room(double busy_ms, double rate_ms, bool measured) {
     Adaptive& d = s_adapt;
     const double frame_s = rate_ms / 1000.0;
     const double extra_ms = d.frame_extra_ns / 1e6, calls_ms = d.frame_calls_ns / 1e6;
-    const double k = 1.0 - std::exp(-frame_s / kBaseTau);
-    if (calls_ms > 0.5) {
-        const double over = std::clamp((extra_ms - kPassFixedMs) / calls_ms - 1.0, 0.0, 1.5);
-        d.over_share += (over - d.over_share) * k;
-    }
-    if (busy_ms > 0.0) {
+    const double k = measured ? weight(1.0 - std::exp(-frame_s / kBaseTau)) : 0.0;
+    const double over = calls_ms > 0.5 ? std::clamp((extra_ms - kPassFixedMs) / calls_ms - 1.0, 0.0, 1.5) : d.over_share;
+    d.over_share += (over - d.over_share) * k;
+    if (measured && busy_ms > 0.0) {
         const double base = std::clamp(busy_ms - extra_ms, 0.0, 4.0 * rate_ms);
-        if (d.base_ms <= 0.0) d.base_ms = base;
+        if (d.base_ms <= 0.0 || d.samples == 1) d.base_ms = base;
         d.base_dev += (std::fabs(base - d.base_ms) - d.base_dev) * k;
         d.base_ms += (base - d.base_ms) * k;
         d.busy_ms += (busy_ms - d.busy_ms) * k;
     }
     // What the callbacks take in any case, next to the ships': the walk through an object's models,
     // drawn or not, and the strips widescreen adds.
-    double strips = calls_ms - d.frame_actor_ns / 1e6;
+    double models = 0.0;
     for (const uint32_t i : s_seen)
-        if (s_objs[i].visible()) strips -= s_objs[i].frame_ns / 1e6;
+        if (s_objs[i].visible()) models += s_objs[i].frame_ns / 1e6;
+    const double strips = calls_ms - d.frame_actor_ns / 1e6 - models;
     d.strips_ms += (std::max(strips, 0.0) - d.strips_ms) * k;
-    const double left = kUse * rate_ms - d.base_ms - 0.5 * d.base_dev - kPassFixedMs;
-    const double room = left / (1.0 + d.over_share) - d.actor_ms - d.strips_ms;
+    if (d.scene_new && measured && busy_ms > 0.0 && d.samples >= 1 && d.samples <= kSceneSamples)
+        d.scene[d.samples - 1] = {std::clamp(busy_ms - extra_ms, 0.0, 4.0 * rate_ms), over, models};
     d.slow_frames = busy_ms > rate_ms ? d.slow_frames + 1 : 0;
-    d.room_ms = std::max(std::min(room, d.limit_ms), std::min(d.cheap_ms, kCheapMost));
+    set_room(rate_ms);
+}
+
+// The view of a new scene is chosen now, once. With other programs at work some of its frames take twice
+// the time of the others, and a mean over so few follows them. So the choice goes by the middle one of
+// each time, without the first third of the frames, which are the slowest.
+void settle_scene(double rate_ms) {
+    Adaptive& d = s_adapt;
+    const int n = std::min(d.samples, kSceneSamples), from = n / 3;
+    if (n < 3) return;
+    const auto middle = [&](auto value) {
+        double v[kSceneSamples];
+        for (int i = from; i < n; i++) v[i - from] = value(d.scene[i]);
+        std::nth_element(v, v + (n - from) / 2, v + (n - from));
+        return v[(n - from) / 2];
+    };
+    const double base = middle([](const auto& f) { return f.base; });
+    if (base <= 0.0) return;  // no thread clock
+    d.base_ms = base;
+    d.base_dev = middle([base](const auto& f) { return std::fabs(f.base - base); });
+    d.over_share = middle([](const auto& f) { return f.over; });
+    double drawn_ms = 0.0;
+    for (const uint32_t i : s_seen)
+        if (s_objs[i].on) drawn_ms += cost_of(s_objs[i]);
+    const double models = middle([](const auto& f) { return f.calls; });
+    if (drawn_ms > models && models > 0.0)
+        for (const uint32_t i : s_seen)
+            if (Obj& o = s_objs[i]; o.on && o.ms > 0.0f) o.ms *= (float)(models / drawn_ms);
+    set_room(rate_ms);
 }
 
 // Each guest frame: which of the models in view are held back, and which come back.
@@ -670,11 +733,15 @@ void hold_back(Obj& o, double frame_s) {
 }
 void choose_objects(double frame_s) {
     Adaptive& d = s_adapt;
-    double planned = 0.0, cheap_ms = 0.0, fading = 0.0, new_ms = 0.0;
+    double planned = 0.0, cheap_ms = 0.0, fading = 0.0, new_ms = 0.0, came_ms = 0.0, view_ms = 0.0;
     int held = 0;
     const double fade_out = d.slow_frames >= kSlowFrames ? kFadeOutSlow : kFadeOut;
-    static double cost[kBars];
+    static double cost[kBars], large[kBars];
     std::fill(cost, cost + kBars, 0.0);
+    std::fill(large, large + kBars, 0.0);
+    // The scene is known well enough: its whole view is chosen now.
+    bool settled = d.scene_new && (d.samples >= kSceneSamples || (s_guest_frame - d.scene_from) * frame_s >= kSceneFor);
+    if (settled) settle_scene(frame_s * 1000.0);
     for (const uint32_t i : s_seen) {
         Obj& o = s_objs[i];
         const double ms = cost_of(o);
@@ -682,50 +749,90 @@ void choose_objects(double frame_s) {
                       : std::max(0.0f, o.fade - (float)(frame_s / fade_out));
         o.worth = (float)worth_of(o);
         cost[bar_of(o.worth)] += ms;
+        if (o.size >= kLarge) large[bar_of(o.worth)] += ms;
         held += !o.on;
         if (o.on) planned += ms;
         else if (o.fade > 0.0f) fading += ms;
         if (cheap(o)) cheap_ms += ms;
         if (s_guest_frame - o.came < kCutFrames) new_ms += ms;
+        if (s_guest_frame - o.came <= 1) came_ms += ms;
+        view_ms += ms;
+    }
+    if (came_ms > kSceneShare * view_ms && came_ms > kCutShare * d.room_ms) {
+        d.scene_new = true;
+        d.scene_from = s_guest_frame;
+        d.samples = 0;
+        d.scene_hold = 0;
+        settled = false;
     }
     d.cheap_ms = cheap_ms;
     d.fading_ms = fading;
     s_shown_wanted.store((int)s_seen.size(), std::memory_order_relaxed);
     s_shown_held.store(held, std::memory_order_relaxed);
-    int b = kBars;
-    for (double sum = 0.0; b > 0 && sum + cost[b - 1] <= kFill * d.room_ms; b--) sum += cost[b - 1];
-    d.bar = b > 0 ? std::exp2(kBarLowest + (double)b / kBarsPerOctave) : 0.0;
+    // The least worth of what fits in it, and of the large models that fit in `most` with those.
+    const auto bar_for = [](double ms, double most = 0.0, double* large_bar = nullptr) {
+        const auto worth_at = [](int b) { return b > 0 ? std::exp2(kBarLowest + (double)b / kBarsPerOctave) : 0.0; };
+        int b = kBars;
+        double sum = 0.0;
+        for (; b > 0 && sum + cost[b - 1] <= ms; b--) sum += cost[b - 1];
+        if (large_bar) {
+            int l = b;
+            for (; l > 0 && sum + large[l - 1] <= most; l--) sum += large[l - 1];
+            *large_bar = worth_at(l);
+        }
+        return worth_at(b);
+    };
+    d.bar = bar_for(kFill * d.room_ms);
     // A camera cut brings a whole new view, and its first frame was chosen by the last view's bar. By
     // this frame the view and most costs are known: the choice is made anew, at once.
-    if (new_ms > kCutShare * d.room_ms) {
+    if (new_ms > kCutShare * d.room_ms || settled) {
+        double bar = d.bar, bar_large = d.bar;
+        if (settled) bar = bar_for(kSceneUse * d.room_ms, kSceneLarge * d.room_ms, &bar_large);
         for (const uint32_t i : s_seen) {
             Obj& o = s_objs[i];
-            if (s_guest_frame - o.came >= kCutFrames || (o.on && cheap(o)) || o.on == (o.worth >= d.bar)) continue;
+            if ((s_guest_frame - o.came >= kCutFrames && !settled) || (o.on && cheap(o) && !settled) ||
+                o.on == (o.worth >= (o.size >= kLarge ? bar_large : bar)))
+                continue;
             planned += o.on ? -cost_of(o) : cost_of(o);
             o.on = !o.on;
             o.fade = o.on ? 1.0f : 0.0f;
             o.changed_at = o.on ? d.at : d.at - (int64_t)((kOffFor - kEnterWait) * 1e9);
         }
     }
+    if (d.scene_new) {
+        d.over_frames = d.far_over_frames = d.slow_frames = 0;
+        d.stepping = false;
+        d.ema_ms = d.best_ms;
+        d.over_since = 0;
+        d.busy_ms = std::min(d.busy_ms, kThreadBusy * frame_s * 1000.0);  // its first frames were slow
+        d.scene_new = !settled;
+        if (settled) d.scene_hold = d.at + (int64_t)(kSceneHold * 1e9);
+    }
     // Smoothed as a logarithm. With room for all it falls to the lowest and is then 0.
     const double lowest = std::exp2((double)kBarLowest);
     const double k = 1.0 - std::exp(-frame_s / kBarTau);
     d.slow_bar = std::max(d.slow_bar, lowest) * std::pow(std::max(d.bar, lowest) / std::max(d.slow_bar, lowest), k);
 
+    const bool keep = d.at < d.scene_hold && d.busy_ms <= kSceneSlow * frame_s * 1000.0;
+    const auto may_go = [keep](const Obj& o) { return o.on && !(keep && o.size >= kSceneSeen); };
     static std::vector<Ranked> ranked;
     // For a heap with the least on top.
     const auto least_first = [](const Ranked& a, const Ranked& b) { return b < a; };
     if (planned <= d.room_ms) d.stepping = false;
-    if (planned > kOver * d.room_ms || d.stepping) {
+    if (d.scene_new) {
+        // Not chosen yet: nothing goes or comes.
+    } else if (planned > kOver * d.room_ms || d.stepping) {
         const bool far_over = planned > kFarOver * d.room_ms + kFarOverMs, slow = d.slow_frames >= kSlowFrames;
         d.far_over_frames = far_over ? d.far_over_frames + 1 : 0;
-        if (++d.over_frames >= (int)(kOverFor / frame_s) || d.far_over_frames >= kOverFrames || slow) d.stepping = true;
+        // The room is an estimate: what is drawn is too much only if the thread's own time says so too.
+        d.over_frames = d.busy_ms > kThreadBusy * frame_s * 1000.0 || d.limit_ms < planned ? d.over_frames + 1 : 0;
+        if (d.over_frames >= (int)(kOverFor / frame_s) || d.far_over_frames >= kOverFrames || slow) d.stepping = true;
         if (d.stepping && d.at - d.last_step >= (int64_t)(kStepFor * 1e9)) {
             d.last_step = d.at;
             double step = std::min(planned - d.room_ms, planned * (far_over || slow ? kStepFar : kStep));
             ranked.clear();
             for (const uint32_t i : s_seen)
-                if (s_objs[i].on) ranked.push_back({s_objs[i].worth, i});
+                if (may_go(s_objs[i])) ranked.push_back({s_objs[i].worth, i});
             std::make_heap(ranked.begin(), ranked.end(), least_first);
             while (step > 0.0 && !ranked.empty()) {
                 Obj& o = s_objs[ranked.front().place];
@@ -764,7 +871,7 @@ void choose_objects(double frame_s) {
                     if (planned + ms > kFill * d.room_ms) {  // the ones below the bar make place
                         if (ranked.empty()) {
                             for (const uint32_t i : s_seen)
-                                if (s_objs[i].on && s_objs[i].worth < d.bar) ranked.push_back({s_objs[i].worth, i});
+                                if (may_go(s_objs[i]) && s_objs[i].worth < d.bar) ranked.push_back({s_objs[i].worth, i});
                             std::make_heap(ranked.begin(), ranked.end(), least_first);
                         }
                         double place = 0.0;
@@ -892,6 +999,8 @@ void adapt(uint32_t guest_frame) {
         }
         // What the frame just done took, object by object, smoothed over about kCostTau.
         const double k = 1.0 - std::exp(-1.0 / (kCostTau * fps)), rise = 1.0 - std::exp(-1.0 / (kRiseTau * fps));
+        const bool measured = busy_ms <= 0.0 || d.frame_extra_ns / 1e6 < busy_ms;  // no thread clock: 0
+        if (measured && d.samples < 1 << 20) d.samples++;
         d.actor_ms += (d.frame_actor_ns / 1e6 - d.actor_ms) * k;
         d.actor_kb += (d.frame_actor_bytes / 1024.0 - d.actor_kb) * k;
         for (const uint32_t i : s_seen) {
@@ -904,7 +1013,7 @@ void adapt(uint32_t guest_frame) {
             const float most = (float)(kCostMost * std::max((double)o.ms, o.key ? kWorthMs : kNewMs));
             const bool more = o.ms >= 0.0f && ms > most, first = o.ms < 0.0f;
             if (o.ms < 0.0f || (!o.key && s_guest_frame - o.came <= 2) || (more && o.more)) o.ms = ms;
-            else o.ms += (std::min(ms, most) - o.ms) * (float)(ms > o.ms ? rise : k);
+            else o.ms += (std::min(ms, most) - o.ms) * (float)(measured ? weight(ms > o.ms ? rise : k) : ms > o.ms ? rise : k);
             o.more = more;
             auto kind = std::find_if(s_kinds.begin(), s_kinds.end(), [&o](const Kind& q) {
                 return q.callback == o.callback && q.model == (o.key != 0);
@@ -913,7 +1022,7 @@ void adapt(uint32_t guest_frame) {
             if (kind != s_kinds.end()) kind->ms += (o.ms - kind->ms) / (kind->count = std::min(kind->count + 1, kKindMost));
             else if (s_kinds.size() < 256) s_kinds.push_back({o.callback, o.key != 0, o.ms});
         }
-        measure_room(busy_ms, rate_ms);
+        measure_room(busy_ms, rate_ms, measured);
         for (const uint32_t i : s_seen) s_objs[i].frame_ns = 0;
         const uint32_t n = frame - d.frame;
         const int64_t span = at - d.at;
@@ -933,7 +1042,8 @@ void adapt(uint32_t guest_frame) {
             if (d.ema_ms < d.best_ms)
                 d.best_ms = std::max(rate_ms, d.best_ms + (d.ema_ms - d.best_ms) * (1.0 - std::exp(-frames_s / kBestTau)));
             const double r = d.ema_ms / d.best_ms;
-            if (r > kLate && !d.over_since) d.over_since = at;
+            // A new scene's frames are only late if they are far too late.
+            if (r > kLate && (!d.over_since || (at < d.scene_hold && r <= kSceneSlow))) d.over_since = at;
             if (r <= kLate) d.over_since = 0;
             const bool behind = d.busy_ms > kThreadBusy * rate_ms;
             const double late_for = behind ? kLateFor : kLateElse;
@@ -964,6 +1074,7 @@ void adapt(uint32_t guest_frame) {
                         d.limit_grew = 0;
                         d.limit_until = at + (int64_t)(d.limit_hold * 1e9);
                         d.stepping = true;
+                        d.scene_hold = 0;
                     }
                     d.late = true;
                     // Look again when what was just done shows in the frame time.
