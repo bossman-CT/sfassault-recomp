@@ -1,12 +1,39 @@
 # Online versus: guide for testers
 
-Online versus is not in a release yet. This guide is for the test version (#276). You play with one
-friend whom you invite. There is no server and no matchmaking.
+Online versus is not in a normal release yet. This guide is for the **online test version** (#276).
+You play with one friend whom you invite. There is no server and no matchmaking. This is an early test:
+a match can stop or go wrong.
+
+## Get the test version
+
+You and your friend need **the same test version**, for example `online-test-1`. Each of you also needs
+your own disc image of Star Fox Assault (GameCube, USA). Do not send yours to anybody.
+
+1. Open the [releases page](https://github.com/bossman-CT/sfassault-recomp/releases).
+2. Open the release whose name has `online-test`. Download its file `sfassault-recomp-online-test-<n>.zip`.
+   Do not take "Source code": it is not complete.
+3. Extract the ZIP to a **new folder**. Do not extract it over your normal version. Then your normal
+   version stays as it is.
+4. Double-click **Play.bat**. It says that this is an online test version.
+5. Select your disc image. Play.bat then gets the build tools and builds the game, as for a normal
+   version. The first build takes a while.
+6. Open the menu (F1). The page **Online > Play with a friend** shows your version. Compare it with your
+   friend's.
+
+To use your unlocked stages and characters, copy the folder `saves` of your normal version into the new
+folder before you start the game. Copy it, do not move it.
+
+### Updates
+
+- A normal version never offers you a test version.
+- A test version never becomes a normal version. Play.bat only says when a newer normal version exists.
+- When a newer test version exists, Play.bat asks if it must install it. Install it when your friend does
+  so too. If you press Enter, your version stays.
+- When the test is over, delete the folder of the test version. Copy its `saves` folder first if you
+  played missions in it.
 
 ## Before you start
 
-- You and your friend need **exactly the same version** of the program. The invite names it.
-- Each of you needs your own disc image of Star Fox Assault (GameCube, USA). Do not send yours.
 - Use a cable, not Wi-Fi, if you can.
 - **The code contains your internet address.** Invite only a person you trust with it. Send the code in a
   private message. Do not post it, and do not show it in a stream.
@@ -26,7 +53,7 @@ friend whom you invite. There is no server and no matchmaking.
 
 ## Join a match
 
-1. Get the version that the invite names. Start it with your own disc image.
+1. Get the test version that the invite names ("Get the test version", above). Start it with your own disc image.
 2. Open the menu (F1). Select **Online > Play with a friend**.
 3. Copy the invite. Press **Paste**, then **Join**. The game starts again.
 4. If Windows asks about the firewall, allow the program.
@@ -57,7 +84,8 @@ friend whom you invite. There is no server and no matchmaking.
 | Your router has no public address of its own | Let your friend host. If both of you see this, you cannot play directly |
 | The joiner gets no answer from the host | Check the firewall on the host's PC. Check that the host still waits. Then change roles |
 | The code is not the one this host gives now | Ask for the current code. Each match has a new one |
-| The versions or the discs differ | Get the version that the invite names |
+| The versions or the discs differ | Compare the version on the Online page. Get the test version that the invite names |
+| There is no **Online** in the menu | This is a normal version. Get the test version |
 | The game feels slow to react | Look at the ping on the Online page. Use a cable, and stop downloads |
 
 ## Report the result
@@ -65,10 +93,11 @@ friend whom you invite. There is no server and no matchmaking.
 Please report good matches too. After the match:
 
 1. Press **Copy a report** on the end screen, or play offline and open **Help > Report a problem**.
-2. Send it with the issue form. Both players send their own.
+2. Open the [bug report form](https://github.com/bossman-CT/sfassault-recomp/issues/new?template=bug_report.yml).
+   Paste the report into it. Write "Online test" in the title. Both players send their own.
 3. Add this: how far apart you are (same city, same country, another continent), the stage, and how the
    controls felt.
 
-The report has your system, your settings, the ping, the lost packets, the frame rate and how the match
+The report has the name of your test version, your system, your settings, the ping, the lost packets, the frame rate and how the match
 ended. It has no internet address, no code and no game data. **Never attach files from `saves/` or
 `build/`.** They hold game data.

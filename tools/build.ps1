@@ -25,6 +25,9 @@ Play.bat (tools\play.ps1) uses -Iso, -DiscOnly and -Portable. It puts its own to
 Without -Portable, all projects share one SDL2 build in %LOCALAPPDATA%\gcn-recomp.
 
 Running it again after an update rebuilds only what changed.
+
+Online play is on only in an online test version: a folder whose VERSION.txt says online-test-<n>
+(tools\make_release_zip.py --online-test). In every other folder this script turns it off again.
 #>
 # PowerShell names ignore case: $Iso is the parameter, $image the disc image found.
 param([switch]$CheckOnly, [switch]$DiscOnly, [string]$Iso, [switch]$Portable)
@@ -223,9 +226,16 @@ if ($Portable) {
     $moveSdl = $cachedSdl -ne $sdl -or -not (Test-Path "$sdl/built")
     $sdlArgs = @('-USDL2_DIR', "-DGCN_SDL2_PREFIX=$sdl")  # SDL2_DIR remembers the old one
 }
-if (-not $configured -or $cachedIso -ne $isoCmake -or $moveSdl) {
+# The marker of an online test version is its name in VERSION.txt. A cached value stays, so
+# compare it at each build: a normal version in a folder that had a test version turns it off.
+$versionLine = if (Test-Path VERSION.txt) { Get-Content VERSION.txt -TotalCount 1 }
+$online = if ($versionLine -match '^sfassault-recomp online-test-\d+ ') { 'ON' } else { 'OFF' }
+$cachedOnline = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GCN_NETPLAY_ONLINE:BOOL=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
+if ($online -eq 'ON') { Say 'This is an online test version: online play is on in this build.' 'Yellow' }
+elseif ($cachedOnline -eq 'ON') { Say 'This is not an online test version: online play goes off.' 'Yellow' }
+if (-not $configured -or $cachedIso -ne $isoCmake -or $moveSdl -or $cachedOnline -ne $online) {
     Say 'Configuring (the first time, this also unpacks the game code from your disc)...' 'Cyan'
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DPython3_EXECUTABLE=$py" @sdlArgs
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DGCN_NETPLAY_ONLINE=$online" "-DPython3_EXECUTABLE=$py" @sdlArgs
     if ($LASTEXITCODE -ne 0) { Fail 'Configuring failed (the messages above say why).' }
 }
 Say 'Building (the first build recompiles the whole game and takes a while; later ones are quick)...' 'Cyan'

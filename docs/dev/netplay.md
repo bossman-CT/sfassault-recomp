@@ -671,9 +671,51 @@ Titania and Corneria at 120 fps with 10% loss and 30 + 20 ms lag (350 and 340 st
 60 fps with 20% loss (108) and Katina at 60 fps (123) are in sync. A replay of the Titania log is SAME, hidden and
 headless.
 
-**A release build starts from a clean build folder.** `GCN_NETPLAY_ONLINE` is a CMake cache value. The
-default OFF counts only for a new folder: one that was configured with ON keeps ON. CMake prints a line
-when it is ON.
+**Online play in a build.** `GCN_NETPLAY_ONLINE` is a CMake cache value, so a build folder keeps it. In the
+folder of a release ZIP, `VERSION.txt` decides at each build ("The online test version", below). In a
+clone, `tools\build.ps1` turns it off again. CMake prints a line when it is ON.
+
+### The online test version (2026-12-23)
+
+The public can test online versus before it is in a normal release (#276). Players build from a ZIP, so
+the ZIP decides.
+
+**The marker** is the version's name, `online-test-<n>`, on the first line of `VERSION.txt`.
+
+| Who | With the marker | Without it |
+|---|---|---|
+| `tools\build.ps1` (Play.bat uses it) | configures with `GCN_NETPLAY_ONLINE=ON` | configures with OFF, also when the build folder had ON |
+| `CMakeLists.txt`, in a folder with `VERSION.txt` and no `.git` | sets ON | sets OFF, also against `-D` |
+| `tools\play.ps1` | says that this is a test version | |
+| Bug report, match report, invite, Online page | name `online-test-<n> (commit ..., online test ZIP)` | name the release |
+
+Every ZIP has its own `VERSION.txt`. Thus a normal ZIP over the folder of a test version takes the
+marker away, by an update or by hand.
+
+**Why no player gets it by surprise.** Launchers and games since v0.2.0 (v0.3.0 and v0.3.1 too) read the
+list of releases, and take only tags of the form `vX.Y.Z`. They do not look at the pre-release mark: all
+releases have it. So the tag's name must keep the test version out. `online-test-1` does.
+
+| This folder | Newer normal version | Newer test version |
+|---|---|---|
+| Normal version | offers it, as before | says nothing |
+| Test version | says that it exists, and that the way to it is a new folder; installs nothing | offers it; Enter alone means no; reminds the player that the friend needs it too |
+
+The game in a test version looks for nothing. Help > Update says why. The launcher also refuses a
+download whose `VERSION.txt` does not name the version that the player accepted.
+
+**To make one:**
+
+1. `python tools/make_release_zip.py --online-test 1 --ref <commit>` writes
+   `dist/sfassault-recomp-online-test-1.zip`. Then run the checks of the "Release ZIP" workflow on it.
+2. Give the GitHub release the tag `online-test-1` on that commit. **Never use a tag of the form
+   `vX.Y.Z` for it:** every player would get the offer.
+3. Mark it as a pre-release, and not as the latest release.
+4. Attach the ZIP with its name unchanged. The update needs the name and GitHub's SHA-256 digest.
+
+Do not leave 20 test versions newer than the newest normal version: the launchers read only the newest
+20 releases. The tag does not change the name of a later normal ZIP: `make_release_zip.py` and
+`build_stamp.cmake` read only `v*` tags.
 
 ### Clock jumps (risk 1)
 
@@ -944,6 +986,7 @@ no direct connection is possible.
 
 ```
 Last online match:
+  Version: online-test-1 (commit 0123456, online test ZIP)
   Player 2 (joined)
   Ping: 74 ms at the start, 71 ms at the end
   Input delay: 6 ticks (50 ms), chosen by the host

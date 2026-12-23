@@ -20,8 +20,9 @@ an online session does; a number sets it (--netplay-delay).
 
 -Stage plays a 2-player match on any versus stage, with every stage unlocked: the menus, then
 random presses and stick moves for both players (the same ones for the same -Seed). The first
-such run makes the unlocked memory card in build\netplay\unlocked, on a fresh card of its own. It
-is the host's own card: the session reads its unlocks and plays on an empty card. The PC's own card
+such run makes the unlocked memory card in build\netplay\unlocked, on a fresh card of its own. Each
+run gives its host a copy: the session reads its unlocks and plays on an empty card. The run fails
+when the host's log does not say that all versus unlocks are there. The PC's own card
 in saves\ plays no part. -PlayFrames sets the length of play at 60 fps.
 
 -Script names a pair of scripts in tools\netplay-scripts\<name>.txt: a "host:" line and a
@@ -123,7 +124,10 @@ if ($Lag -or $Jitter) { $env:GCN_NETPLAY_LAG = "${Lag}:$Jitter" } else { Remove-
 if ($Stage) {
     $card = 'build\netplay\unlocked'
     if (-not (Test-Path "$card\memcard_a.raw")) {
-        New-Item -ItemType Directory -Force "$card.new" | Out-Null
+        # In a folder of this run's own, then moved in one step: two runs can start together.
+        $new = "$outAbs\card-new"
+        if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+        New-Item -ItemType Directory -Force $new | Out-Null
         Write-Host "making $card"
         Set-Content -Encoding ascii "$out\card-settings.txt" '# empty'
         $make = (Get-Content 'tools\netplay-scripts\vs-katina.txt' | Where-Object { $_ -match '^host:' }) -replace '^host:\s*', ''
@@ -131,16 +135,20 @@ if ($Stage) {
         $env:SFASSAULT_UNLOCK = '600:all'
         $env:GCN_EXIT_AT_FRAME = '3300'
         $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden -RedirectStandardError "$out\card-stderr.txt" `
-            -ArgumentList '--hidden', '--fast', '--no-input-log', "--settings=$out\card-settings.txt", "--save-dir=$card.new"
+            -ArgumentList '--hidden', '--fast', '--no-input-log', "`"--settings=$out\card-settings.txt`"", "`"--save-dir=$new`""
         $null = $p.Handle
         try { $p.PriorityClass = 'BelowNormal' } catch {}
-        if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force }
+        if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
         Remove-Item Env:SFASSAULT_UNLOCK
         $env:GCN_EXIT_AT_FRAME = "$ExitAt"
-        if ($p.ExitCode -ne 0) { throw "could not make $card (see $out\card-stderr.txt)" }
-        Move-Item "$card.new" $card
+        if ($p.ExitCode -ne 0 -or -not (Test-Path "$new\memcard_a.raw")) { throw "could not make $card (see $out\card-stderr.txt)" }
+        # Move fails when the folder exists: then another run was first, and its card is as good.
+        try { [IO.Directory]::Move($new, (Join-Path (Get-Location) $card)) }
+        catch { if (-not (Test-Path "$card\memcard_a.raw")) { throw } }
     }
-    $HostArgs = "--save-dir=$card $HostArgs"
+    New-Item -ItemType Directory -Force "$out\host-card" | Out-Null
+    Copy-Item "$card\memcard_a.raw" "$out\host-card\memcard_a.raw" -Force
+    $HostArgs = "--save-dir=$out\host-card $HostArgs"
 }
 $procs = @()
 foreach ($side in 'host', 'join') {
@@ -206,6 +214,14 @@ foreach ($i in 0, 1) {
         Select-Object -First 1 | ForEach-Object { Write-Host "  $($_.Line)" }
     Select-String -Path "$out\$side-stderr.txt" -Pattern '^\[netplay\]|fatal|desync' -ErrorAction SilentlyContinue |
         Select-Object -Last 6 | ForEach-Object { Write-Host "  $($_.Line)" }
+}
+if ($Stage) {
+    $said = Select-String -Path "$out\host-stderr.txt" -Pattern 'memory card has (\d+) of the (\d+) versus unlocks' | Select-Object -First 1
+    if (-not $said -or $said.Matches[0].Groups[1].Value -ne $said.Matches[0].Groups[2].Value) {
+        Write-Host "the host does not have every versus unlock, so the stage can be a wrong one: $(if ($said) { $said.Line } else { 'its log does not say' })"
+        Write-Host "  delete $card, and the next run makes it again"
+        $ok = $false
+    }
 }
 
 # The two input logs: identical but for the comment lines (the start stamp).

@@ -56,6 +56,12 @@ If anything fails, the old version still starts. No internet: the check stops af
 seconds without a message. A Git checkout, or a folder without VERSION.txt, never updates
 itself: the script only says that a newer release exists.
 
+An online test version (its VERSION.txt says online-test-<n>) never becomes a normal version by
+itself, and a normal version never becomes an online test version. A test version offers only a
+newer test version, and says when a newer normal version exists. Test versions have tags such as
+online-test-1. Every launcher and every game since v0.2.0 takes only tags such as v0.3.1 as
+releases, so it passes over them.
+
 To turn the check off, run with -NoUpdateCheck, or put this line in launcher.txt:
 
   check_updates = false
@@ -177,6 +183,12 @@ function ConvertTo-ReleaseVersion([string]$name, [bool]$exact) {
     return $null
 }
 
+# 'online-test-2' gives 2: an online test version. Any other name gives $null.
+function ConvertTo-TestNumber([string]$name) {
+    if ($name -match '^online-test-(\d{1,6})$') { return [int]$Matches[1] }
+    return $null
+}
+
 # The version of this folder: VERSION.txt from the release ZIP, or for a Git checkout the
 # newest tag that the checkout has.
 function Get-LocalVersionName([bool]$checkout) {
@@ -190,7 +202,7 @@ function Get-LocalVersionName([bool]$checkout) {
     }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $null }
     try {
-        $tag = (& git -C $root describe --tags --abbrev=0 2>$null | Select-Object -First 1)
+        $tag = (& git -C $root describe --tags --match 'v[0-9]*' --abbrev=0 2>$null | Select-Object -First 1)
         if ($LASTEXITCODE -eq 0) { return $tag }
     } catch { }
     return $null
@@ -215,9 +227,10 @@ function Get-WebFile([string]$url, [string]$file, [bool]$quick) {
     }
 }
 
-# The newest release, as the API returns it, or $null. All releases can be pre-releases, so
-# this reads the list: /releases/latest never returns a pre-release.
-function Find-NewestRelease {
+# The newest normal release and the newest online test version, as the API returns them ($null
+# for one that the list does not have), or $null without an answer. All releases can be
+# pre-releases, so this reads the list: /releases/latest never returns a pre-release.
+function Find-NewestReleases {
     [void](New-Item -ItemType Directory -Force $updDir)
     $file = Join-Path $updDir 'releases.json'
     if (-not (Get-WebFile $repoApi $file $true)) { return $null }
@@ -225,13 +238,15 @@ function Find-NewestRelease {
         # Windows PowerShell 5.1 returns a JSON array as one object: foreach reads its items.
         $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8))
     } catch { return $null } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
-    $best = $null; $bestVersion = $null
+    $best = $null; $bestVersion = $null; $test = $null; $testNumber = 0
     foreach ($r in $list) {
         if ($r.draft) { continue }
         $v = ConvertTo-ReleaseVersion ([string]$r.tag_name) $true
         if ($v -and (-not $bestVersion -or $v -gt $bestVersion)) { $best = $r; $bestVersion = $v }
+        $n = ConvertTo-TestNumber ([string]$r.tag_name)
+        if ($n -and $n -gt $testNumber) { $test = $r; $testNumber = $n }
     }
-    return $best
+    return @{ Normal = $best; Test = $test }
 }
 
 # The first lines of the release notes, without the markdown.
@@ -298,6 +313,11 @@ function Get-ReleasePackage($rel) {
     $launcher = Join-Path $tree 'tools\play.ps1'
     if (-not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath (Join-Path $tree 'VERSION.txt'))) {
         Stop-Update 'the file does not look like a release of this game.'; return $null
+    }
+    # The version that the player said yes to, and no other: a normal release never installs an
+    # online test version.
+    if ((Get-Content -LiteralPath (Join-Path $tree 'VERSION.txt') -TotalCount 1) -notmatch "^sfassault-recomp $([regex]::Escape($tag)) ") {
+        Stop-Update "the file is not $tag."; return $null
     }
     if (-not (Select-String -LiteralPath $launcher -Pattern 'InstallUpdate' -SimpleMatch -Quiet)) {
         Stop-Update 'the new launcher cannot install updates.'; return $null
@@ -416,6 +436,13 @@ if (-not $InstallUpdate -and (Test-Path -LiteralPath $updState)) {
     Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue  # a download that stopped
 }
 
+$thisVersion = Get-LocalVersionName $false
+if (-not $InstallUpdate -and (ConvertTo-TestNumber $thisVersion)) {
+    Say "This is $thisVersion, an early test of online versus. It is not a normal release." 'Yellow'
+    Say 'You and your friend need the same test version. The guide is docs\online-test.md.'
+    Say ''
+}
+
 $config = Read-LauncherConfig
 $checkUpdates = -not $NoUpdateCheck -and ($Update -or @('false', 'no', 'off', '0') -notcontains $config['check_updates'])
 if ($InstallUpdate -or $resumeUpdate) { $checkUpdates = $false }
@@ -423,35 +450,51 @@ if ($checkUpdates) {
     $checkout = (Test-Path -LiteralPath (Join-Path $root '.git')) -or -not (Test-Path -LiteralPath (Join-Path $root 'VERSION.txt'))
     $localName = Get-LocalVersionName $checkout
     $local = if ($localName) { ConvertTo-ReleaseVersion $localName $false }
+    $localTest = ConvertTo-TestNumber $localName
     if ($testMode) { Say "Update test mode: $repoApi" 'DarkYellow' }
-    $rel = Find-NewestRelease
+    $newest = Find-NewestReleases
+    $rel = if ($newest) { if ($localTest) { $newest.Test } else { $newest.Normal } }
+    if ($localTest -and $newest -and $newest.Normal) {
+        # Only a message: this folder stays the test version.
+        $base = if ((Get-Content -LiteralPath (Join-Path $root 'VERSION.txt') -Raw) -match 'made after release (v[\d.]+)') { ConvertTo-ReleaseVersion $Matches[1] $true }
+        $normalTag = [string]$newest.Normal.tag_name
+        if ($base -and (ConvertTo-ReleaseVersion $normalTag $true) -gt $base) {
+            Say "A newer normal version exists: $normalTag. This folder stays an online test version." 'Yellow'
+            Say "To play ${normalTag}, download its ZIP into a new folder: https://github.com/bossman-CT/sfassault-recomp/releases"
+            Say ''
+        }
+    }
     if (-not (Test-Path -LiteralPath $updState) -and (Test-Path -LiteralPath $updDir)) { Remove-Item -LiteralPath $updDir -Recurse -Force -ErrorAction SilentlyContinue }
-    if (-not $rel) {
+    if ($newest -and -not $rel -and $localTest) {
+        if ($Update) { Say "There is no newer online test version. You have $localName." 'Green'; Say '' }
+    } elseif (-not $rel) {
         if ($Update) { Say 'Could not check for a newer release (no connection to GitHub). The game starts as it is.' 'Yellow'; Say '' }
-    } elseif (-not $local) {
+    } elseif (-not $local -and -not $localTest) {
         if ($Update) { Say 'Could not tell which version this folder is, so it cannot check for a newer release.' 'Yellow'; Say '' }
     } else {
-        $remote = ConvertTo-ReleaseVersion ([string]$rel.tag_name) $true
         $tag = [string]$rel.tag_name
-        if ($remote -le $local) {
-            if ($Update) { Say "You have the newest release ($localName)." 'Green'; Say '' }
+        $isNewer = if ($localTest) { (ConvertTo-TestNumber $tag) -gt $localTest } else { (ConvertTo-ReleaseVersion $tag $true) -gt $local }
+        if (-not $isNewer) {
+            if ($Update) { Say "You have the newest $(if ($localTest) { 'online test version' } else { 'release' }) ($localName)." 'Green'; Say '' }
         } elseif ($checkout) {
             Say "A newer release exists: $tag. This folder is a Git checkout, so Play.bat does not update it." 'Yellow'
             Say 'Run "git pull" and update the submodules, or download the release ZIP.' 'Yellow'
             Say ''
         } else {
-            Say "A new release is available." 'Yellow'
+            Say "A new $(if ($localTest) { 'online test version' } else { 'release' }) is available." 'Yellow'
             Say "  You have:  $localName"
             Say "  New:       $tag"
             if ($rel.body) { Say '  What is new:'; Show-ReleaseNotes ([string]$rel.body) }
+            if ($localTest) { Say '  You and your friend need the same version. Install it when your friend does so too.' 'White' }
             Say ''
             $yes = $Update
             if ($Update) {
                 Say "Installing $tag (-Update)."
             } else {
-                Write-Host "Install $tag now? [Y/n] " -NoNewline -ForegroundColor White
+                # Enter alone keeps a test version: the friend may still have the same one.
+                Write-Host "Install $tag now? $(if ($localTest) { '[y/N]' } else { '[Y/n]' }) " -NoNewline -ForegroundColor White
                 $answer = [Console]::In.ReadLine()  # $null at the end of the input: that is no
-                $yes = ($null -ne $answer) -and ($answer.Trim() -match '^(y|yes)?$')
+                $yes = ($null -ne $answer) -and ($answer.Trim() -match $(if ($localTest) { '^(y|yes)$' } else { '^(y|yes)?$' }))
                 if (-not $yes) {
                     Say 'Not now. The game starts as it is.'
                     Say 'To stop this question, run Play.bat -NoUpdateCheck, or put "check_updates = false" in launcher.txt.' 'DarkGray'
