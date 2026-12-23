@@ -167,11 +167,14 @@ auto& s_adaptive = settings::toggle("graphics.adaptive_draw_distance", "Graphics
 //   held back from its first frame. So a camera turn changes nothing on the screen but what the turn
 //   itself brings.
 // - Too much for the room (kOver, for kOverFor while the thread works kThreadBusy of a frame or a limit
-//   is set; sooner if it is far too much, or if the thread works longer than a frame): the models worth
+//   is set; sooner if it is far too much, or if the thread is a whole frame behind, kLagMost): the models worth
 //   the least go, kStep of what is drawn at a time, one step each kStepFor, until the rest fits. Never a
 //   whole group at once: that showed the most (#195).
+//   And a large model goes only once the thread works longer than a frame, or a limit is set: up to
+//   there no frame is late, and a building that goes is what the player sees.
 // - Back. One held back for kOffFor that is worth clearly more than the bar comes back, kBackShare of
-//   the room each kNextFor. If there is no room, those below the bar make place for it.
+//   the room each kNextFor. If there is no room, those below the bar make place for it, but no large
+//   one does: one building for another is only flicker.
 // - A model that goes or comes while it is in view fades (kFadeOut, kFadeIn), with the fade the game
 //   itself gives a model at the end of its range. One in view for less than kNewFor goes at once:
 //   after a camera cut the costs are only known after a frame or two.
@@ -245,13 +248,14 @@ constexpr double kCheapMs = 0.12;    // of an object that is large on the screen
 constexpr double kCheapMost = 0.4;   // ms, all of them together: a versus match fills the frame alone
 constexpr double kUse = 0.95;        // of a frame, for the game's work and the extra drawing
 constexpr double kBaseTau = 0.25;    // s
-constexpr double kPassFixedMs = 0.55;  // ms: the pass with nothing in it (its journals, the flush)
+constexpr double kPassFixedMs = 0.35;  // ms: the pass with nothing in it (its journal, the flush)
 constexpr double kOver = 1.20;       // of the room
 constexpr double kOverFor = 0.5;     // s
 constexpr double kFarOver = 2.0;     // of the room, plus kFarOverMs: too much at once
 constexpr double kFarOverMs = 0.5;
 constexpr int kOverFrames = 3;       // for that
-constexpr int kSlowFrames = 5;       // or that many frames in a row that take the thread longer than 1/rate
+constexpr double kLagMost = 1.0;      // of a frame: or the thread is so far behind, over the frames before
+constexpr double kLagFrame = 0.5;     // of a frame: the most that one frame counts for that
 constexpr double kEnterWait = 0.5;   // s: held back when it came into view, it may come this soon
 constexpr double kFill = 0.90;       // of the room, for one that comes back
 constexpr double kNextFor = 0.20;    // s
@@ -341,7 +345,8 @@ struct Adaptive {
     double fading_ms = 0.0;                   // what those that go still cost
     int64_t last_step = 0;
     bool stepping = false;                    // too much is drawn, and goes step by step
-    int over_frames = 0, far_over_frames = 0, slow_frames = 0;
+    int over_frames = 0, far_over_frames = 0;
+    double lag = 0.0;                         // frames: how far the guest thread is behind (measure_room)
     int64_t last_back = 0;
     bool scene_new = false;                   // a new scene, whose view is not chosen yet
     uint32_t scene_from = 0;                  // the guest frame it began in
@@ -440,7 +445,8 @@ void forget_objects() {
     s_seen.clear();
     std::fill(s_index.begin(), s_index.end(), (uint16_t)0);
     s_adapt.planned_ms = s_adapt.bar = s_adapt.slow_bar = 0.0;
-    s_adapt.over_frames = s_adapt.far_over_frames = s_adapt.slow_frames = 0;
+    s_adapt.over_frames = s_adapt.far_over_frames = 0;
+    s_adapt.lag = 0.0;
     s_adapt.stepping = false;
 }
 // Those not wanted for kObjForget go.
@@ -676,7 +682,7 @@ void measure_room(double busy_ms, double rate_ms, bool measured) {
     d.strips_ms += (std::max(strips, 0.0) - d.strips_ms) * k;
     if (d.scene_new && measured && busy_ms > 0.0 && d.samples >= 1 && d.samples <= kSceneSamples)
         d.scene[d.samples - 1] = {std::clamp(busy_ms - extra_ms, 0.0, 4.0 * rate_ms), over, models};
-    d.slow_frames = busy_ms > rate_ms ? d.slow_frames + 1 : 0;
+    d.lag = std::max(0.0, d.lag + std::min(busy_ms / rate_ms - 1.0, kLagFrame));
     set_room(rate_ms);
 }
 
@@ -735,7 +741,7 @@ void choose_objects(double frame_s) {
     Adaptive& d = s_adapt;
     double planned = 0.0, cheap_ms = 0.0, fading = 0.0, new_ms = 0.0, came_ms = 0.0, view_ms = 0.0;
     int held = 0;
-    const double fade_out = d.slow_frames >= kSlowFrames ? kFadeOutSlow : kFadeOut;
+    const double fade_out = d.lag >= kLagMost ? kFadeOutSlow : kFadeOut;
     static double cost[kBars], large[kBars];
     std::fill(cost, cost + kBars, 0.0);
     std::fill(large, large + kBars, 0.0);
@@ -800,7 +806,8 @@ void choose_objects(double frame_s) {
         }
     }
     if (d.scene_new) {
-        d.over_frames = d.far_over_frames = d.slow_frames = 0;
+        d.over_frames = d.far_over_frames = 0;
+        d.lag = 0.0;
         d.stepping = false;
         d.ema_ms = d.best_ms;
         d.over_since = 0;
@@ -822,7 +829,7 @@ void choose_objects(double frame_s) {
     if (d.scene_new) {
         // Not chosen yet: nothing goes or comes.
     } else if (planned > kOver * d.room_ms || d.stepping) {
-        const bool far_over = planned > kFarOver * d.room_ms + kFarOverMs, slow = d.slow_frames >= kSlowFrames;
+        const bool far_over = planned > kFarOver * d.room_ms + kFarOverMs, slow = d.lag >= kLagMost;
         d.far_over_frames = far_over ? d.far_over_frames + 1 : 0;
         // The room is an estimate: what is drawn is too much only if the thread's own time says so too.
         d.over_frames = d.busy_ms > kThreadBusy * frame_s * 1000.0 || d.limit_ms < planned ? d.over_frames + 1 : 0;
@@ -830,9 +837,10 @@ void choose_objects(double frame_s) {
         if (d.stepping && d.at - d.last_step >= (int64_t)(kStepFor * 1e9)) {
             d.last_step = d.at;
             double step = std::min(planned - d.room_ms, planned * (far_over || slow ? kStepFar : kStep));
+            const bool large_too = far_over || slow || d.busy_ms > frame_s * 1000.0 || d.limit_ms < planned;
             ranked.clear();
             for (const uint32_t i : s_seen)
-                if (may_go(s_objs[i])) ranked.push_back({s_objs[i].worth, i});
+                if (may_go(s_objs[i]) && (large_too || s_objs[i].size < kLarge)) ranked.push_back({s_objs[i].worth, i});
             std::make_heap(ranked.begin(), ranked.end(), least_first);
             while (step > 0.0 && !ranked.empty()) {
                 Obj& o = s_objs[ranked.front().place];
@@ -871,7 +879,7 @@ void choose_objects(double frame_s) {
                     if (planned + ms > kFill * d.room_ms) {  // the ones below the bar make place
                         if (ranked.empty()) {
                             for (const uint32_t i : s_seen)
-                                if (may_go(s_objs[i]) && s_objs[i].worth < d.bar) ranked.push_back({s_objs[i].worth, i});
+                                if (may_go(s_objs[i]) && s_objs[i].size < kLarge && s_objs[i].worth < d.bar) ranked.push_back({s_objs[i].worth, i});
                             std::make_heap(ranked.begin(), ranked.end(), least_first);
                         }
                         double place = 0.0;

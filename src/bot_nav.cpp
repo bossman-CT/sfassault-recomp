@@ -9,11 +9,12 @@
 // and is open when a level ray between the two cell centres hits nothing.
 //
 // The rays are the game's own (fn_80061F84, the function the gun's lock-on uses). It is called
-// from the patch at 80078734, at the start of the bot's pilot's update (fn_8007871C), on the
-// guest thread. The calls run on a copy of the CPU, in an uncounted region (no virtual time
-// passes) and under a write journal that puts back every byte of RAM they wrote, so the game
-// sees nothing of them. The ray's origin, direction and result live in a block of host memory
-// past the end of RAM (second_pass::host_page), which the journal does not cover.
+// from the patch at 80078734, at the start of the first bot's pilot's update in a frame
+// (fn_8007871C), on the guest thread, for all bots (update_all). The calls run on a copy of the
+// CPU, in an uncounted region (no virtual time passes) and under a write journal that puts back
+// every byte of RAM they wrote, so the game sees nothing of them. The ray's origin, direction and
+// result live in a block of host memory past the end of RAM (second_pass::host_page), which the
+// journal does not cover.
 //
 // fn_80061F84: r3 the origin (3 floats), r4 the direction (3 floats, unit), r5 a result block or
 // 0, r6 an object to leave out or 0, r7 a mask of what to hit (the gun uses 0x10), f1 a radius
@@ -23,7 +24,7 @@
 // Nothing is known at the start of a match: the map fills as the bots need it. A* plans over
 // what is known and treats an unscanned column as a floor at the same height with open steps
 // (it costs a little more, so that known ways win). Then the bot checks the first steps of the
-// path with rays, within a budget of rays per update, and plans again when a check fails. A
+// path with rays, within a budget of rays per plan, and plans again when a check fails. A
 // step that the bot then fails to make (it gets no closer for a while) is closed after two
 // tries. Spare rays scan the columns around the bot.
 #include "bot_nav.h"
@@ -38,11 +39,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <queue>
-#include <unordered_map>
 #include <vector>
 
 namespace bot_nav {
@@ -70,9 +72,12 @@ constexpr int kExplore = 4;       // rings of cells around the bot that spare ra
 constexpr int kSpiral = 160;      // then rings about the first bot's start: 320 units each way
 constexpr float kWarmUp = 20.0f;  // s at the start of a match (the countdown) with more rays
 constexpr int kWarmUpRays = 5;    // times as many
-// Host time per guest frame for the spare rays (the scan around a bot and the spiral), shared by
-// all the bots (issue #204): ms, in the warm-up and after it.
+// Host time for the spare rays (the scan around a bot and the spiral), shared by all the bots
+// (issue #204): ms for each 1/60 s, in the warm-up and after it.
 constexpr double kSpareWarmMs = 0.5, kSpareMs = 0.25;
+// At 120 the bots look (the line of sight) in every second update and plan their way in every fourth
+// (issue #195), at 60 in every one.
+constexpr int kLooksPerSecond = 60, kPlansPerSecond = 30;
 
 const int kDx[8] = {1, 1, 0, -1, -1, -1, 0, 1};
 const int kDz[8] = {0, 1, 1, 1, 0, -1, -1, -1};
@@ -107,8 +112,70 @@ uint64_t key(int ix, int iz) { return ((uint64_t)(uint32_t)ix << 32) | (uint32_t
 int cell(float v) { return (int)std::floor(v / kCell); }
 float centre(int i) { return ((float)i + 0.5f) * kCell; }
 
-// Guest thread only.
-std::unordered_map<uint64_t, Column> g_map;
+// A hash table from a key to a number, 0 for none, with open addressing: the paths look up a few
+// columns and nodes for each step they try, up to 100,000 times a plan (issue #195).
+class Index {
+public:
+    uint32_t* find(uint64_t k) {
+        if (slots_.empty()) return nullptr;
+        for (size_t i = at(k);; i = (i + 1) & (slots_.size() - 1)) {
+            Slot& s = slots_[i];
+            if (s.stamp != stamp_) return nullptr;
+            if (s.key == k) return &s.value;
+        }
+    }
+    void add(uint64_t k, uint32_t value) {  // a key that is not there yet
+        if ((count_ + 1) * 2 > slots_.size()) grow();
+        put(k, value);
+        count_++;
+    }
+    void clear() {
+        count_ = 0;
+        if (!++stamp_) std::fill(slots_.begin(), slots_.end(), Slot()), stamp_ = 1;
+    }
+
+private:
+    struct Slot {
+        uint64_t key = 0;
+        uint32_t value = 0, stamp = 0;  // in use when the stamp is the table's
+    };
+    size_t at(uint64_t k) const { return (size_t)((k * 0x9E3779B97F4A7C15ull) >> 40) & (slots_.size() - 1); }
+    void put(uint64_t k, uint32_t value) {
+        size_t i = at(k);
+        while (slots_[i].stamp == stamp_) i = (i + 1) & (slots_.size() - 1);
+        slots_[i] = {k, value, stamp_};
+    }
+    void grow() {
+        std::vector<Slot> old(slots_.empty() ? 1024 : slots_.size() * 2);
+        old.swap(slots_);
+        for (const Slot& s : old)
+            if (s.stamp == stamp_) put(s.key, s.value);
+    }
+    std::vector<Slot> slots_;
+    size_t count_ = 0;
+    uint32_t stamp_ = 1;
+};
+
+// The columns scanned so far. A column stays where it is. Guest thread only.
+class Map {
+public:
+    Column* find(uint64_t k) {
+        const uint32_t* at = index_.find(k);
+        return at ? &columns_[*at] : nullptr;
+    }
+    Column& operator[](uint64_t k) {
+        if (Column* c = find(k)) return *c;
+        index_.add(k, (uint32_t)columns_.size());
+        columns_.emplace_back();
+        return columns_.back();
+    }
+    size_t size() const { return columns_.size(); }
+    void clear() { index_.clear(), columns_.clear(); }
+
+private:
+    Index index_;
+    std::deque<Column> columns_;
+} g_map;
 
 // Between the threads.
 std::mutex g_lock;
@@ -125,6 +192,7 @@ struct Last {
     uint32_t serial = 0;
     std::vector<uint64_t> path;  // the columns of the last path, sorted
     std::vector<uint64_t> ahead;  // its next columns, in order
+    Route route;                  // the last answer
 };
 Last g_last[4];
 struct Spiral {
@@ -145,16 +213,18 @@ float peekf(uint32_t a) {
     return std::isfinite(f) ? f : 0.0f;
 }
 
-// The rays of one pilot update.
+// The rays of the bots' updates in one frame, under one journal.
+constexpr int kJournalUser = 1;  // mem_journal_begin's; the second pass has others
 class Caster {
 public:
-    Caster(CPU* c, int budget) : c_(c), left_(budget) {}
+    explicit Caster(CPU* c) : c_(c) {}
     ~Caster() {
         if (open_) {
             mem_journal_end();
             clock_uncounted_end();
         }
     }
+    void budget(int rays) { left_ = rays, used_ = 0; }  // for the next bot
     bool can(int n = 1) const { return left_ >= n; }
     int used() const { return used_; }
     // The distance to the first hit along `d` (a unit vector) within `len`, or -1.
@@ -165,13 +235,15 @@ public:
             if (!block_) block_ = second_pass::host_page();
             if (!block_) return -1.0f;
             clock_uncounted_begin();
-            mem_journal_begin(nullptr, 0);
+            mem_journal_begin(nullptr, 0, kJournalUser);
             open_ = true;
+            cpu_ = *c_;
         }
         const float in[6] = {o.x, o.y, o.z, d.x, d.y, d.z};
         for (int i = 0; i < 6; i++) put(block_ + (i < 3 ? 4 * i : 16 + 4 * (i - 3)), in[i]);
         for (uint32_t a = 32; a < 96; a += 4) mem_w32(block_ + a, 0);
-        cpu_ = *c_;
+        // The registers are all that a ray can leave different.
+        memcpy((void*)&cpu_, c_, offsetof(CPU, spr));
         cpu_.r[1] = (c_->r[1] - 0x400) & ~15u;  // below the update's frame: journaled
         cpu_.r[3] = block_;
         cpu_.r[4] = block_ + 16;
@@ -202,7 +274,7 @@ private:
     }
     CPU* c_;
     CPU cpu_;
-    int left_, used_ = 0;
+    int left_ = 0, used_ = 0;
     bool open_ = false;
     static uint32_t block_;
 };
@@ -219,7 +291,11 @@ class Spare {
 public:
     explicit Spare(bool warm) {
         const uint32_t frame = gx::g_frames_submitted.load(std::memory_order_relaxed);
-        if (frame != g_spare_frame) g_spare_frame = frame, g_spare_ms = warm ? kSpareWarmMs : kSpareMs;
+        const double fps = frame_rate::target() ? (double)frame_rate::target() : 60.0;
+        if (frame == g_spare_frame) return;
+        const uint32_t frames = std::min(frame - g_spare_frame, 4u);  // one bot at 120 plans in every fourth
+        g_spare_frame = frame;
+        g_spare_ms = (warm ? kSpareWarmMs : kSpareMs) * 60.0 / fps * frames;
     }
     bool left() const { return g_spare_ms > 0.0; }
     // Scans a column out of the allowance.
@@ -256,10 +332,7 @@ bool scan(Caster& k, int ix, int iz, float ref) {
     return true;
 }
 
-const Column* find(int ix, int iz) {
-    auto it = g_map.find(key(ix, iz));
-    return it == g_map.end() ? nullptr : &it->second;
-}
+const Column* find(int ix, int iz) { return g_map.find(key(ix, iz)); }
 
 // The floor that a pilot whose feet are at `y` stands on (or is above): the highest one at most
 // a little above the feet. With `any`, also one too steep to stand on (where the bot slides).
@@ -348,7 +421,8 @@ struct Visit {
     int dir;
     bool closed;
 };
-std::unordered_map<uint64_t, Visit> g_visit;
+std::vector<Visit> g_visits;  // of one plan
+Index g_visit;                // by id: the place in g_visits
 
 // Plans from `start` to the goal column (gx, gz), floor `gf` (or any floor if -1), at height gy.
 // Returns the path from the start (the start included); `found` says whether it ends at the
@@ -356,6 +430,8 @@ std::unordered_map<uint64_t, Visit> g_visit;
 // the way there: not on a floor under the goal that is a long way round.
 std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, const std::vector<uint64_t>& keep, bool* found) {
     g_visit.clear();
+    g_visits.clear();
+    const auto visited = [](uint64_t node) -> Visit& { return g_visits[*g_visit.find(node)]; };
     struct Open {
         float f;
         uint64_t id;
@@ -363,7 +439,8 @@ std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, cons
     };
     std::priority_queue<Open> open;
     auto h = [&](int ix, int iz) { return std::hypot((float)(ix - gx), (float)(iz - gz)) * kCell; };
-    g_visit[id(start)] = {0.0f, id(start), start, Walk, 0, false};
+    g_visit.add(id(start), 0);
+    g_visits.push_back({0.0f, id(start), start, Walk, 0, false});
     open.push({h(start.ix, start.iz), id(start)});
     auto score = [&](const Node& n, float g) { return std::hypot(h(n.ix, n.iz), n.y - gy) + kPartialCost * g; };
     uint64_t best = id(start), end = 0;
@@ -372,7 +449,7 @@ std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, cons
     for (int expanded = 0; !open.empty() && expanded < kExpandMax;) {
         const Open o = open.top();
         open.pop();
-        Visit& v = g_visit[o.id];
+        Visit& v = visited(o.id);
         if (v.closed) continue;
         v.closed = true;
         expanded++;
@@ -398,27 +475,34 @@ std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, cons
                 how = (Kind)fa->kind[d];
                 m.fi = fa->to[d];
                 known = true;
-            } else if (const Column* b = find(m.ix, m.iz)) {
+            }
+            const Column* b = find(m.ix, m.iz);
+            if (!known && b) {
                 m.fi = reach(*b, n.y, &how);
                 if (m.fi < 0) continue;
             }
-            if (m.fi != kAssumed) m.y = find(m.ix, m.iz)->f[m.fi].y;
+            if (m.fi != kAssumed) m.y = b->f[m.fi].y;
             float cost = (d & 1 ? 1.41421f : 1.0f) * kCell;
             if (!known) cost *= kUnknownCost;
             if (std::binary_search(keep.begin(), keep.end(), key(m.ix, m.iz))) cost *= kKeepCost;
-            if (m.fi != kAssumed) cost += find(m.ix, m.iz)->penalty;
+            if (m.fi != kAssumed) cost += b->penalty;
             if (how == Jump) cost += 1.5f * kCell;
             if (how == Drop) cost += 0.5f * kCell;
             const uint64_t mid = id(m);
-            auto it = g_visit.find(mid);
-            if (it != g_visit.end() && (it->second.closed || it->second.g <= g + cost)) continue;
-            g_visit[mid] = {g + cost, o.id, m, how, d, false};
+            const Visit visit{g + cost, o.id, m, how, d, false};
+            if (const uint32_t* at = g_visit.find(mid)) {
+                if (g_visits[*at].closed || g_visits[*at].g <= g + cost) continue;
+                g_visits[*at] = visit;
+            } else {
+                g_visit.add(mid, (uint32_t)g_visits.size());
+                g_visits.push_back(visit);
+            }
             open.push({g + cost + h(m.ix, m.iz), mid});
         }
     }
     std::vector<Step> path;
     for (uint64_t at = *found ? end : best;;) {
-        const Visit& v = g_visit[at];
+        const Visit& v = visited(at);
         path.push_back({v.n, v.how, v.dir});
         if (v.from == at) break;
         at = v.from;
@@ -427,38 +511,18 @@ std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, cons
     return path;
 }
 
-// One pilot update of a bot.
-void update(int port, CPU* c, const Request& req) {
-    const int fps = frame_rate::target() ? (int)frame_rate::target() : 60;
-    const bool warm = g_last[port].serial < (uint32_t)(kWarmUp * (float)fps);
-    Caster k(c, std::max(8, kRaysPerSecond / std::max(fps, 1)) * (warm ? kWarmUpRays : 1));
-    Spare spare(warm);
-    Route r;
-    r.serial = ++g_last[port].serial;
+// One look of a bot, and its plan if `plans` (or if it has none yet). There are `looks` of them a second.
+void update(int port, Caster& k, const Request& req, int looks, int every, bool plans) {
     Last& last = g_last[port];
+    const bool warm = last.serial < (uint32_t)(kWarmUp * (float)looks);
+    plans |= !last.serial;
+    k.budget(std::max(8, kRaysPerSecond / looks) * every * (warm ? kWarmUpRays : 1));
+    Route r;
+    if (!plans) r = last.route;
+    r.serial = ++last.serial;
 
     const Vec3 pos{peekf(req.pilot + kPilotPos), peekf(req.pilot + kPilotPos + 4), peekf(req.pilot + kPilotPos + 8)};
     const float feet = pos.y - kFeet;
-
-    // A step the bot failed to make: closed after the second time.
-    bool failed;
-    {
-        std::lock_guard<std::mutex> l(g_lock);
-        failed = g_failed[port];
-        g_failed[port] = false;
-    }
-    if (failed && last.valid) {
-        auto it = g_map.find(key(last.ix, last.iz));
-        if (it != g_map.end() && last.fi < it->second.n) {
-            Floor& f = it->second.f[last.fi];
-            if (++f.fails[last.dir] >= 2) f.kind[last.dir] = None;
-        }
-        for (uint64_t a : last.ahead) {
-            auto to = g_map.find(a);
-            if (to != g_map.end()) to->second.penalty += kFailCost;
-        }
-        last.path.clear();
-    }
 
     if (req.has_look) {
         const float dx = req.look.x - pos.x, dy = req.look.y - (pos.y + 1.6f), dz = req.look.z - pos.z;
@@ -469,6 +533,35 @@ void update(int port, CPU* c, const Request& req) {
         } else {
             r.sight = true;
         }
+    } else {
+        r.sight = false;
+    }
+    if (!plans) {
+        // The way of the last plan. Next to the goal it goes to where the goal is now.
+        if (r.near && req.has_goal) r.next = req.goal;
+        r.rays = k.used();
+        std::lock_guard<std::mutex> l(g_lock);
+        g_route[port] = last.route = r;
+        return;
+    }
+    Spare spare(warm);
+
+    // A step the bot failed to make: closed after the second time.
+    bool failed;
+    {
+        std::lock_guard<std::mutex> l(g_lock);
+        failed = g_failed[port];
+        g_failed[port] = false;
+    }
+    if (failed && last.valid) {
+        Column* from = g_map.find(key(last.ix, last.iz));
+        if (from && last.fi < from->n) {
+            Floor& f = from->f[last.fi];
+            if (++f.fails[last.dir] >= 2) f.kind[last.dir] = None;
+        }
+        for (uint64_t a : last.ahead)
+            if (Column* to = g_map.find(a)) to->penalty += kFailCost;
+        last.path.clear();
     }
 
     int sx = cell(pos.x), sz = cell(pos.z);
@@ -567,7 +660,44 @@ void update(int port, CPU* c, const Request& req) {
     r.cells = (int)g_map.size();
     r.rays = k.used();
     std::lock_guard<std::mutex> l(g_lock);
-    g_route[port] = r;
+    g_route[port] = last.route = r;
+}
+
+// The first bot's pilot to be updated in a frame updates all bots, so that they share one journal
+// (issue #195): one takes about 0.3 ms, and with three bots that was a tenth of a frame at 120. No
+// pilot has moved by then, so each bot sees what it would see in its own update. A bot whose pilot
+// was not updated in the last frame (it may be gone) is left out.
+struct Turn {
+    uint32_t frame = 0;  // of its pilot's last update
+    bool done = false;   // this one was made with another bot's
+};
+Turn g_turn[4];
+void update_all(int port, CPU* c) {
+    const uint32_t frame = gx::g_frames_submitted.load(std::memory_order_relaxed);
+    g_turn[port].frame = frame;
+    if (g_turn[port].done) {
+        g_turn[port].done = false;
+        return;
+    }
+    static uint32_t count;
+    count++;
+    const int fps = frame_rate::target() ? (int)frame_rate::target() : 60;
+    const int skip = std::max(1, fps / kLooksPerSecond), looks = std::max(1, fps / skip);
+    const int every = std::max(1, looks / kPlansPerSecond);
+    const bool look = fps <= kLooksPerSecond || count % (uint32_t)skip == 0;
+    Request req[4];
+    {
+        std::lock_guard<std::mutex> l(g_lock);
+        for (int i = 0; i < 4; i++) req[i] = g_req[i];
+    }
+    Caster k(c);
+    for (int i = 0; i < 4; i++) {
+        if (!req[i].pilot || (i != port && frame - g_turn[i].frame > 1)) continue;
+        // At 60 every update plans, as it always did.
+        const bool plans = skip == 1 || (count / (uint32_t)skip + (uint32_t)i) % (uint32_t)every == 0;
+        if (look) update(i, k, req[i], looks, skip == 1 ? 1 : every, plans);
+        g_turn[i].done = i != port;
+    }
 }
 
 }  // namespace
@@ -609,16 +739,17 @@ extern "C" void sfa_bots_pilot(CPU* c) {
         g_map.clear();
         for (Last& l : g_last) l = Last();
         g_spiral = Spiral();
+        for (Turn& t : g_turn) t = Turn();
     }
     if (!g_any.load(std::memory_order_relaxed)) return;
     const uint32_t pilot = c->r[3];
     int port = -1;
-    Request req;
     {
         std::lock_guard<std::mutex> l(g_lock);
         for (int i = 0; i < 4; i++)
-            if (g_req[i].pilot == pilot) port = i, req = g_req[i];
+            if (g_req[i].pilot == pilot) port = i;
     }
     if (port < 0) return;
-    update(port, c, req);
+    second_pass::Timed timed(second_pass::kTimeBots);
+    update_all(port, c);
 }

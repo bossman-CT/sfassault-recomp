@@ -167,7 +167,7 @@ struct Times {
             if (frame < last_frame + 120) return;
             const double n = double(frame - last_frame);
             static const char* names[] = {"pass", "journal begin", "journal end", "callbacks", "flush2", "walk", "shadow",
-                                          "share", "held", "wait"};
+                                          "share", "held", "wait", "bots", "hidden views", "shown view"};
             fprintf(stderr, "[pass times] f%u per frame: interval %.3f ms", frame, (now - last_ns) / 1e6 / n);
             for (int i = 0; i < second_pass::kTimerCount; i++) {
                 fprintf(stderr, ", %s %.3f ms (%.1f)", names[i], s_time_ns[i] / 1e6 / n, s_time_count[i] / n);
@@ -285,7 +285,8 @@ bool take_segments(const Queues& before, const Queues& hang_at, std::vector<Segm
 // as segments. Their nodes lie in the spans above, so the walk doesn't count them either.
 constexpr uint32_t kSortList[2] = {0x802FBA80u, 0x802FBAC0u};
 constexpr int32_t kSortListRoom[2] = {-26336, -26332};  // sda offsets
-constexpr uint32_t kFlush = 0x80176C74u;
+constexpr uint32_t kSort[2] = {0x80176D58u, 0x80176E98u};  // fn_80176C74's sorts: r3 the first entry, r4 the last
+constexpr int kPassJournal = 0;  // mem_journal_begin's user; the bots' rays are 1
 struct Entry {
     uint32_t key, packet;
     int flush;  // the game's flush the entry belongs to (FlushRecord), -1 if not known
@@ -308,10 +309,11 @@ void collect_entries() {
     }
 }
 // The pass's own lists, empty, in place of the game's: under a journal, which puts those back.
+uint32_t own_list(int l) { return s_arena_base + kListsAt + (uint32_t)l * kMostEntries * 8; }
 void own_lists(uint32_t r13) {
     for (int l = 0; l < 2; l++) {
         mem_w32(kSortList[l], 0);
-        mem_w32(kSortList[l] + 28, s_arena_base + kListsAt + (uint32_t)l * kMostEntries * 8);
+        mem_w32(kSortList[l] + 28, own_list(l));
         mem_w32(r13 + (uint32_t)kSortListRoom[l], kMostEntries);
     }
 }
@@ -566,7 +568,6 @@ void walk_leave() {
     draw_distance::pass_done(ns);
     if (second_pass::timing()) second_pass::time_add(second_pass::kTimeWalk, ns);
 }
-bool s_flush2;
 
 // SFASSAULT_DRAW_TRACE=<from>:<to>:<file>: for checking that extra drawing keeps the console's
 // timing. In those frames, the back-edge count at each guest frame (F), at fn_8003CA20's entry
@@ -692,8 +693,10 @@ int bookkeeping(MemRange* r, const Queues& q) {
 static void trace_point(char what) {
     if (!s_pass2 && s_trace.on()) fprintf(s_trace.f, "%c %llu %u\n", what, (unsigned long long)g_vcount, g_gp_len);
 }
+static uint64_t s_list_t0[16];
 extern "C" void sfassault_draw_list_enter() {
     trace_point('E');
+    if (!s_pass2) s_list_t0[s_depth & 15] = second_pass::timing() ? second_pass::now_ns() : 0;
     if (!s_pass2) s_depth++;
 }
 // SFASSAULT_DRAW_TRACE: each callback's host time and display-list bytes in the game's own pass
@@ -774,6 +777,8 @@ struct PassCost {
 extern "C" void sfassault_draw_list_done(CPU* c) {
     trace_point('X');
     if (s_pass2) return;
+    if (const uint64_t t0 = s_list_t0[(s_depth - 1) & 15])
+        second_pass::time_add(cpu_screens::view_hidden() ? second_pass::kTimeHidden : second_pass::kTimeShown, second_pass::now_ns() - t0);
     int first = s_far_count;
     while (first > 0 && s_far[first - 1].depth == s_depth) first--;
     s_depth--;
@@ -812,7 +817,7 @@ extern "C" void sfassault_draw_list_done(CPU* c) {
     }
     {
         second_pass::Timed t(second_pass::kTimeJournalBegin);
-        mem_journal_begin(nullptr, 0);
+        mem_journal_begin(nullptr, 0, kPassJournal);
     }
     clock_uncounted_begin();
     const bool diverted = gp_divert_begin();
@@ -978,7 +983,7 @@ extern "C" void sfassault_walk_leave() {
 // pass keeps its entries first.
 extern "C" int sfassault_flush_enter() {
     if (!s_pass2) {
-        if (!s_flush2) s_flush_start = queue1_tail(mem_r32(kQueueTable + 32));
+        s_flush_start = queue1_tail(mem_r32(kQueueTable + 32));
         return 0;
     }
     collect_entries();
@@ -990,14 +995,12 @@ extern "C" void sfassault_lists_reset() {
     s_listed[0] = s_listed[1] = 0;
 }
 
-// fn_80176C74's exit: link the second pass's entries. Their packets lie in the pass's room; what
-// the flush links them into the queues with is kept as segments (above) and put back, like
-// everything else it writes to the game's memory.
+// fn_80176C74's exit: link the second pass's entries. Their packets lie in the pass's room, and
+// what links them into the queues is kept as segments (above).
 extern "C" void sfassault_flush_done(CPU* c) {
     if (s_trace.on())
-        fprintf(s_trace.f, "C %d %d %d %u %u\n", s_pass2 ? 1 : 0, s_flush2 ? 1 : 0, s_extra_count[0] + s_extra_count[1],
+        fprintf(s_trace.f, "C %d %d %u %u\n", s_pass2 ? 1 : 0, s_extra_count[0] + s_extra_count[1],
                 mem_r32(kSortList[0]), mem_r32(kSortList[1]));
-    if (s_flush2) return;
     {  // the game's own flush, for placing the pass's packets among its own
         if (s_flushes_frame != s_trace_frame) {
             s_flushes_frame = s_trace_frame;
@@ -1024,35 +1027,34 @@ extern "C" void sfassault_flush_done(CPU* c) {
     before.take();
     s_pass2_cpu = *c;
     CPU* p = &s_pass2_cpu;
-    const uint32_t fill = g_gp_len;
-    mem_journal_begin(nullptr, 0);
+    // The game's own sorts, on the entries alone, as fn_80176C74 calls them. A sort writes only the
+    // list it gets and its stack. Both lie in the host block here, so the game's memory stays as it is
+    // and no journal is needed (one takes 0.25 ms, issue #195). What the flush does after a sort, the
+    // links, is done below. The stack is in the gap after the half's region, which only a callback that
+    // ran out of room writes, and such a pass is undone.
     clock_uncounted_begin();
-    const bool diverted = gp_divert_begin();
-    own_lists(c->r[13]);
+    p->r[1] = s_arena_base + (uint32_t)(half + 1) * (kArenaSize + kArenaGap) - 64;
     for (int l = 0; l < 2; l++) {
-        const uint32_t base = mem_r32(kSortList[l] + 28);
-        uint32_t count = 0;
-        for (; count < (uint32_t)s_extra_count[l]; count++) {
-            mem_w32(base + count * 8, s_extra[l][count].key);
-            mem_w32(base + count * 8 + 4, s_extra[l][count].packet);
+        const uint32_t base = own_list(l), count = (uint32_t)s_extra_count[l];
+        for (uint32_t k = 0; k < count; k++) {
+            mem_w32(base + k * 8, s_extra[l][k].key);
+            mem_w32(base + k * 8 + 4, s_extra[l][k].packet);
         }
-        mem_w32(kSortList[l], count);
         s_linked += count;
+        if (!count) continue;
+        p->r[3] = base;
+        p->r[4] = base + (count - 1) * 8;
+        p->lr = l ? 0x80176D10u : 0x80176CB0u;
+        call_indirect(p, kSort[l]);
     }
-    s_flush2 = true;
-    p->lr = 0x80177614u;
-    call_indirect(p, kFlush);
-    s_flush2 = false;
-    if (s_trace.on()) fprintf(s_trace.f, "L %u %u%c", fill, g_gp_len, '\n');
-    if (diverted) gp_divert_end();
-    else if (g_gp_len != fill) pipe_restore(fill);
-    // The packets, as sorted and linked: each run that sorts to the same place among the game's
+    if (s_trace.on()) fprintf(s_trace.f, "L %u%c", g_gp_len, '\n');
+    // The packets, as sorted: each run that sorts to the same place among the game's
     // packets is a segment hung there (FlushRecord, above).
     std::vector<Segment> segs;
     bool ok = in_ram(before.at) && mem_r32(kQueueTable + 32) == before.at;
     const uint32_t fallback = before.head[kSortedQueue] ? before.tail[kSortedQueue] : 0u;  // where the flush linked them
     for (int l = 0; l < 2 && ok; l++) {
-        const uint32_t base = mem_r32(kSortList[l] + 28), count = mem_r32(kSortList[l]);
+        const uint32_t base = own_list(l), count = (uint32_t)s_extra_count[l];
         // The entries by packet, the first of equal ones first: the Corneria city at 8x has about
         // 2,300 a frame, and a search through them all for each took 1 ms (issue #195).
         static std::vector<std::pair<uint32_t, int>> by_packet;  // the packet, its index in s_extra
@@ -1085,8 +1087,6 @@ extern "C" void sfassault_flush_done(CPU* c) {
     else if (s_bad_segments++ < 4)
         fprintf(stderr, "[second pass] frame %u: the second flush's packets are not a run in the room; left out\n", s_trace_frame);
     clock_uncounted_end();
-    s_journal_pages += mem_journal_pages();
-    mem_journal_end();
     s_extra_count[0] = s_extra_count[1] = 0;
 }
 
