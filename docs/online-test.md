@@ -10,8 +10,9 @@ friend whom you invite. There is no server and no matchmaking.
 - Use a cable, not Wi-Fi, if you can.
 - **The code contains your internet address.** Invite only a person you trust with it. Send the code in a
   private message. Do not post it, and do not show it in a stream.
-- **Your friend gets a copy of your memory card for the match.** It holds your saves and the names
-  that you typed. The match does not change your own card.
+- **Your saves stay on your PC.** A match uses a new, empty memory card on each PC. Your friend's game gets
+  only the list of what the host has unlocked in versus: stages, characters, rules, weapons and the
+  Wolfen. It gets no save and no name. The match does not change your own card.
 
 ## Host a match
 
@@ -33,7 +34,11 @@ friend whom you invite. There is no server and no matchmaking.
 ## Play
 
 - The host is player 1. The joiner is player 2. Each of you uses the first controller of your own PC.
-- The host selects **Versus** and the rules. Each of you selects your own character.
+- The game asks **Create Star Fox: Assault game file?** at the start of each match, because the card is
+  new. The host selects **Yes**. The game throws this card away after the match.
+- Both of you play as **Guest**. Both of you get the stages and characters that the **host** has unlocked. If
+  your friend has more unlocked, let your friend host.
+- The host selects **VS. Mode** and the rules. Each of you selects your own character.
 - Each of you sees only your own view. Game > Versus > **Online screen** brings the split screen back.
 - F1 pauses the game for both. Only the player who paused it can go on.
 - The host's settings count for both where they change the game, for example the frame rate.

@@ -20,8 +20,9 @@ an online session does; a number sets it (--netplay-delay).
 
 -Stage plays a 2-player match on any versus stage, with every stage unlocked: the menus, then
 random presses and stick moves for both players (the same ones for the same -Seed). The first
-such run makes the unlocked memory card in build\netplay\unlocked, on a fresh card of its own;
-the PC's own card in saves\ plays no part. -PlayFrames sets the length of play at 60 fps.
+such run makes the unlocked memory card in build\netplay\unlocked, on a fresh card of its own. It
+is the host's own card: the session reads its unlocks and plays on an empty card. The PC's own card
+in saves\ plays no part. -PlayFrames sets the length of play at 60 fps.
 
 -Script names a pair of scripts in tools\netplay-scripts\<name>.txt: a "host:" line and a
 "join:" line, each a GCN_INPUT script. -HostInput and -JoinInput give scripts directly
@@ -70,18 +71,18 @@ if ($Script) {
         elseif ($line -match '^\s*join:\s*(.*)$') { $JoinInput = $Matches[1].Trim() }
     }
 }
-# The menus to a stage and a match of random play. The frames are those of the unlocked card
-# below, whose one player is "A"; player 2 is a guest. Stages are this many presses to the right
-# of the first one.
+# The menus to a stage and a match of random play. The frames are those of a session's empty card:
+# the game asks first whether to create a game file (Yes), and both players are guests. Stages are
+# this many presses to the right of the first one, with every stage unlocked.
 if ($Stage) {
     $right = @{ 'katina' = 0; 'inner-sargasso' = 1; 'outer-sargasso' = 2; 'fichina' = 3; 'sauria' = 4; 'corneria' = 5
         'space-station' = 6; 'aparoid' = 7; 'zoness' = 8; 'titania' = 9; 'great-fox' = 10; 'simple1' = 11 }[$Stage]
     $times = if ($Fps -eq 120) { 2 } else { 1 }   # the menus run at the frame rate too
     $press = { param($f, $what, $n) "$($f * $times):${what}:$($n * $times)" }
     $h = @(& $press 202 'A' 5; & $press 300 'START' 8; & $press 500 'START' 5; & $press 700 'START' 8; & $press 1000 'A' 5
-        & $press 1150 'SD' 7; & $press 1213 'A' 5; & $press 1400 'A' 5; & $press 1553 'A' 5)
-    for ($k = 0; $k -lt $right; $k++) { $h += & $press (1760 + 80 * $k) 'SR' 5 }
-    $t = 1860 + 80 * $right   # the press that takes the stage
+        & $press 1240 'START' 8; & $press 1340 'SD' 7; & $press 1410 'A' 5; & $press 1650 'A' 5; & $press 1800 'A' 5)
+    for ($k = 0; $k -lt $right; $k++) { $h += & $press (2010 + 80 * $k) 'SR' 5 }
+    $t = 2110 + 80 * $right   # the press that takes the stage
     foreach ($d in 0, 152, 409, 549, 699) { $h += & $press ($t + $d) 'A' 5 }
     $h += & $press ($t + 899) 'START' 5
     $j = @(foreach ($d in 449, 599, 749) { "2/$(& $press ($t + $d) 'A' 5)" })
@@ -118,7 +119,7 @@ $env:GCN_EXIT_AT_FRAME = "$ExitAt"
 if ($Drop) { $env:GCN_NETPLAY_DROP = "$Drop" } else { Remove-Item Env:GCN_NETPLAY_DROP -ErrorAction SilentlyContinue }
 if ($Lag -or $Jitter) { $env:GCN_NETPLAY_LAG = "${Lag}:$Jitter" } else { Remove-Item Env:GCN_NETPLAY_LAG -ErrorAction SilentlyContinue }
 
-# The unlocked card: a fresh one, the menus that make a save on it, and the unlocks (docs/dev/save-data.md).
+# The host's unlocked card: a fresh one, the menus that make a save on it, and the unlocks (docs/dev/save-data.md).
 if ($Stage) {
     $card = 'build\netplay\unlocked'
     if (-not (Test-Path "$card\memcard_a.raw")) {
