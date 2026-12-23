@@ -249,6 +249,14 @@ collision rays, and keep it until the next menu.
   passes) and under a write journal (`mem_journal_begin`) that puts back every byte of RAM
   that they wrote. The ray's arguments and result live in host memory past RAM
   (`mem_host_block`), which the journal does not cover. So the game sees nothing of the rays.
+- **When** (#195): the first bot's pilot that is updated in a frame does the work of all bots, under
+  one journal. No pilot has moved by then, so each bot sees what it would see in its own update. At
+  120 the bots look in every second frame and plan their way in every fourth, so 60 and 30 times a
+  second. At 60 they do both in every frame. Before, each bot had a journal of its own (0.3 ms) and did
+  both in every frame: at 120 that was 1.6 ms a frame on Corneria, and up to 4 ms in one part of the match.
+  It is 0.3 to 0.7 ms now. The table of the search is also faster, with the same paths. In three
+  measured matches on Katina at 120 (item 8 of the tests) the two bots made 11 kills with 160 hits,
+  and 8 kills with 101 hits before. So they do not play worse. Three matches are too few to call them better.
 - **The grid:** columns of 2 x 2 units in x and z. A downward ray from 40 units above finds
   the floors in a column, top to bottom (up to 4: a roof and the ground under it are two). A
   floor needs a normal y of 0.8 or more to stand on, and 2.2 units of room above it.
@@ -266,16 +274,16 @@ collision rays, and keep it until the next menu.
   bot, then the stage in a spiral from the first bot's start, 320 units each way. Katina has
   about 100,000 cells when the spiral is complete (about 13 MB), Corneria 103,041.
 - **Spare rays' time** (#204): the rays run on the guest thread, so they add to every frame.
-  The spare rays (the rings and the spiral) come out of an allowance of host time for each
-  guest frame, which all the bots share: 0.5 ms in the warm-up, 0.25 ms after it. The map and
-  the spiral are shared too, so they fill as fast with one bot as with three. Before, the
+  The spare rays (the rings and the spiral) come out of an allowance of host time, which all the
+  bots share: 0.5 ms for each 1/60 s in the warm-up, 0.25 ms after it (#195; before, for each guest
+  frame, so twice as much at 120). The map and the spiral are shared too, so they fill as fast with one bot as with three. Before, the
   allowance was the ray count alone: in a 4-player match on Corneria the three bots took
   3.5 ms of each guest frame until the spiral was complete (about 1,400 frames, the countdown
-  and the first seconds of the round), a third of the guest thread's time. Now they take
-  about 1.45 ms, and the spiral takes about 60 s on Corneria. The rest (about 0.9 ms a frame
-  for three bots) is the line of sight, the path checks and one write journal for each bot's
-  update.
-- **Line of sight:** one ray a bot update from the bot's head to the opponent's chest.
+  and the first seconds of the round), a third of the guest thread's time. With
+  the allowance they took about 1.45 ms, and the spiral took about 60 s on Corneria. The rest (about
+  0.9 ms a frame for three bots) was the line of sight, the path checks and one write journal for each
+  bot's update. "When", above, has the times since #195.
+- **Line of sight:** one ray a look from the bot's head to the opponent's chest.
 
 ### Items
 

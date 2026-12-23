@@ -60,12 +60,13 @@ draws themselves.
    (80176690) first keeps the entries: the pass's entries are all kept aside, each with the
    game's flush that would have linked it (the next one after its object's callback in the
    game's own pass). When the game's own `fn_80176C74` next returns (80176D4C), they are
-   linked by running it again on them alone, uncounted, under a journal. Their packets lie
+   sorted by the game's own two sorts (`fn_80176D58`, `fn_80176E98`), uncounted, and the pass links
+   them itself. A sort writes only its list and its stack. The list lies in the host block, and the
+   stack in the gap after the half's region, so this needs no journal (issue #195). Their packets lie
    in the pass's room. Each packet then hangs where the game would have sorted it in its own
    flush: after the last of that flush's packets of the same list it does not come before
    (the game's flushes are recorded at 80176C74 and 80176D4C: where queue 1 ended before and
-   after, and the lists as sorted). The links become segments, as above, and the journal
-   puts the rest back. The pass and the second flush use lists of their own, in host memory after
+   after, and the lists as sorted). The links become segments, as above. The pass and the second flush use lists of their own, in host memory after
    the pass's room, with 8,192 entries each. The game's have 2,048, and a model that finds its
    list full is not drawn. The Corneria city at 8x has more than that (issue #195).
 5. **The walk.** `fn_801751BC` walks the queues at the end of the frame, one back-edge per node.
@@ -226,7 +227,11 @@ Windows profiler (`GCN_PROFILE`, gcn-recomp `docs/diagnostics.md`) on an unpaced
   game's own model drawing code, run again for about 55 objects a frame. Callbacks that
   draw nothing are 2.5% of the pass.
 - Each journal costs about 0.2 ms to make RAM read-only and writable again, and the pass
-  opens two a frame (the pass and the second flush).
+  opened two a frame then (the pass and the second flush). The second flush has none now: it took
+  0.26 ms a frame in a versus match, and takes 0.03 to 0.05 ms (issue #195).
+- A journal saves the pages that its last few wrote before it starts, as a write fault costs much more
+  than a copy. The bots' rays have a record of their own for that (`mem_journal_begin`'s `user`). With
+  one record for all, three bots pushed the pass's pages out of it in every frame.
 - The game's PE token interrupt reads the token once a frame. At that moment the front end
   is about 450 KB behind, and the guest waited about 0.6 ms for it (no longer: "The token at the
   end of the frame", above).
@@ -297,7 +302,9 @@ A register that a patch or a hook reads or writes is still in the CPU struct at 
 - `SFASSAULT_PASS_TIMES=1` prints, every 120 guest frames, the host time per frame between
   frames and in the pass's parts: the whole pass, making the journal and ending it, the
   callbacks, the second flush, the queue walk and the shadow evaluations of the share
-  functions, each with how many times a frame it ran.
+  functions, each with how many times a frame it ran. Then `bots` (the versus bots' map and
+  paths, `src/bot_nav.cpp`), and `hidden views` and `shown view` (the game's own callback lists for the
+  views that the screen does not show, and for the others).
 - `SFASSAULT_DRAW_TRACE=<from>:<to>:<file>` writes a line per frame end (F), callback list
   entry and exit (E, X), queue walk (W, with the back-edge count) and second-pass callback (P)
   over those frames, then exits. Each callback also gets its host time and display-list bytes:

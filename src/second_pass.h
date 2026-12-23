@@ -46,7 +46,7 @@ FILE* trace();
 
 // SFASSAULT_PASS_TIMES=1: host time spent in the pass's parts, printed per guest frame every 120
 // frames, for finding where the extra drawing's cost goes (docs/dev/second-pass.md).
-enum Timer : int { kTimePass, kTimeJournalBegin, kTimeJournalEnd, kTimeCallbacks, kTimeFlush2, kTimeWalk, kTimeShadow, kTimeShare, kTimeHeld, kTimeWait, kTimerCount };
+enum Timer : int { kTimePass, kTimeJournalBegin, kTimeJournalEnd, kTimeCallbacks, kTimeFlush2, kTimeWalk, kTimeShadow, kTimeShare, kTimeHeld, kTimeWait, kTimeBots, kTimeHidden, kTimeShown, kTimerCount };
 bool timing();
 uint64_t now_ns();
 void time_add(Timer t, uint64_t ns);
