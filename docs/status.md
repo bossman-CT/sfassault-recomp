@@ -187,7 +187,7 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       one desync found and fixed (#276). Phase 2 is done: two instances on one PC play versus
       matches in lockstep over localhost, with no desync, also under simulated packet loss and
       lag (`--netplay-host`, `--netplay-join`, `tools\netplay.ps1`). Phase 3 is built: two PCs
-      play by direct address or a join code (`FOX-XXXX-XXXX`, no server), with a build ID
+      play by a join code that holds a secret (no server), with a build ID
       from the source, a disc digest that matches .iso and .ciso, router port mapping (UPnP,
       NAT-PMP), a delay from the measured ping, a shared pause, shared catch-up jumps that keep
       120 fps in real time, and checks on every packet. It waits for a real two-PC test (steps

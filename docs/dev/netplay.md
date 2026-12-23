@@ -15,7 +15,7 @@ and 3 built, and how they tested.
   with no desync, also under simulated packet loss and lag. See "Phase 2: what was built" and
   "Phase 2 results" at the end.
 - **Phase 3 is built and tested on one PC.** Two PCs play by direct address or a join code
-  (`FOX-XXXX-XXXX`), and the clock keeps real time at 120 fps with shared catch-up jumps. See "Phase 3: two PCs by direct address". A real test on two PCs
+  (`FOX-XXXX-XXXX-XXXX-XXXX`), and the clock keeps real time at 120 fps with shared catch-up jumps. See "Phase 3: two PCs by direct address". A real test on two PCs
   and two networks is still to do: "What needs a real two-PC test" has the steps.
 - **Retested on main on 2026-12-23** for the public test version (#276): all 12 stages at 60 and
   120 fps, with different settings on the two sides. One desync was found and fixed. See "Retest on
@@ -414,8 +414,8 @@ share the jumps between peers (risk 1) if slow PCs need it.
 ## Phase 3: two PCs by direct address (2026-12-13)
 
 Two players on different PCs and networks play a versus match. The joiner types the host's
-join code (`FOX-XXXX-XXXX`) or address. There is no server. The code holds only the host's
-public address and port, so nothing is looked up. Room codes through a hosted server stay out
+join code (`FOX-XXXX-XXXX-XXXX-XXXX`) or address. There is no server. The code holds the host's
+public address, its port and the session's secret, so nothing is looked up. Room codes through a hosted server stay out
 of scope; the user may plan them later if blocked ports prove common. The generic parts are in the fork (`runtime/netplay.cpp`, `runtime/portmap.cpp`,
 `tools/build_id.py`, `tools/fake_router.py`, and "Netplay" in its `docs/diagnostics.md`).
 
@@ -433,21 +433,22 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
 3. Windows Defender Firewall shows a "Windows Security Alert" window. The game says first, in
    its console, what Windows asks and why. The host allows the game on Private networks.
 4. The game asks the router to forward the port (UPnP, then NAT-PMP). It prints one of these:
-   - `give player 2 this code:  FOX-XXXX-XXXX`. The host sends the code to player 2 (by
-     chat, for example). The code is the host's public address in another form. It is not a
-     secret, so the host gives it only to player 2.
+   - `give player 2 this code:  FOX-XXXX-XXXX-XXXX-XXXX`. The host sends the code to player 2 in a
+     private message. Whoever has the code can join, and can read the host's public address from
+     it. So the host does not post it or show it in a stream. Each session has a new code.
    - `the router did not forward the port`. The host forwards UDP port 7000 to the PC address
      that the message names, in the router's settings.
    - `the code for player 2 needs your public address`. The router did not give it. The host
      looks up the public address (the router's status page shows it) and starts again with
      `--netplay-public=<that address>`. The game then prints the code. The game never asks an
      outside "what is my IP" service.
-5. Player 2 starts the game with `--netplay-join=FOX-XXXX-XXXX`. The code implies
+5. Player 2 starts the game with `--netplay-join=FOX-XXXX-XXXX-XXXX-XXXX`. The code implies
    `--netplay-online`. A typo stops the game at once with a clear message, before anything is
    sent. The firewall asks player 2 too; player 2 allows it.
 6. The host measures the round trip and picks the input delay. Both consoles print
    `ping <ms>; input delay <n> ticks`, and both windows show it for 8 seconds.
-7. On the same home network, player 2 uses the host's local address (the host prints it too).
+7. On the same home network, player 2 uses the second code that the host prints. It holds the
+   host's local address.
 
 ### What was built
 
@@ -483,8 +484,9 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
   IPv6. Without it, both sides bind 127.0.0.1, as in phase 2. `--netplay-join` takes an IPv4
   address, a host name or `[IPv6]:port`. A joiner given an address that is not on this PC
   without `--netplay-online` stops and says to add it.
-- **Join code.** `FOX-XXXX-XXXX` holds the host's public IPv4 address with port 7000. Another
-  port makes it longer: `FOX-XXXX-XXXX-XXX`. The characters are base-31 digits with no
+- **Join code.** `FOX-XXXX-XXXX-XXXX-XXXX` holds the host's public IPv4 address with port 7000
+  and the session's secret (see "The secret in the code"). Another port makes it 3 characters
+  longer. The characters are base-31 digits with no
   look-alikes (no 0, O, 1, I or L), and the last one is a check character. A wrong
   character, a swap of two neighbours or a wrong length is refused with a message that says
   to check the code with the host. Case and dashes do not matter, and the `FOX-` can be left
@@ -494,8 +496,8 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
   a message that says to check its public address. A code that reads as 127.x (a test on one
   PC) keeps the joiner on loopback. The prefix comes from
   `CODE_PREFIX FOX` in `CMakeLists.txt`; the fork's default is `GC`. There is no IPv6 code:
-  a player with IPv6 joins by `[address]:port`. `--netplay-code-test` checks 20,000 codes,
-  every one-character typo and every swap of neighbours.
+  a player with IPv6 or a host name joins by `[address]:port/<key>`. `--netplay-code-test` checks
+  3,000 codes, every one-character typo and every swap of neighbours.
 - **Port mapping** (`runtime/portmap.cpp`, our own code, no library). The host asks the
   router with UPnP IGD (an SSDP search, the device description, then `AddPortMapping` on its
   WANIPConnection or WANPPPConnection service) and then with NAT-PMP (RFC 6886, to the default
@@ -522,8 +524,8 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
   - text from the other side (a refusal, a version) is printed as printable ASCII only;
   - from the host's settings the joiner takes only its own `AffectsGuest` keys, clamped
     (`apply_logged`, unchanged);
-  - strangers' hellos get at most five refusals a second, and a repeated hello gets the
-    welcome again at most every 100 ms;
+  - a stranger without the code gets no welcome (see "The secret in the code"), and a repeated
+    proof gets the welcome again at most every 100 ms;
   - a forged hello cannot hold the host or make it send much (see "Trust rules" below).
   The other player can still stop a match (a goodbye, a false desync) or send bad inputs for
   its own player. That is the same as leaving the match.
@@ -589,12 +591,53 @@ join code.
 - The public address comes from the gateway alone. A join code is made only from a public
   address.
 
-**Not done: a secret in the code.** Anyone who finds the host's port, with the same build and
-disc, can still join first, because nothing in the hello is secret. The host prints the
-address of each player who joins. A short token in the join code, which the hello must echo,
-would let only the person with the code join. It is not built: a join by `address:port` (on
-a home network, or by host name) would need the token too, and the code would be longer.
-It is a possible follow-up if squatting turns out to be a real problem.
+### The secret in the code (2026-12-23)
+
+Before this, anyone who found the host's port and had the same build and disc could join first.
+The public test makes that likely enough to close it (#276).
+
+**What the code holds.** Each online session makes a new secret: 8 random characters of the
+code, about 850 thousand million values. The system's random generator makes it.
+
+**How the joiner proves it.** The secret never goes over the network.
+
+1. HELLO: the joiner sends a random nonce, padded to 1400 bytes.
+2. CHALLENGE: the host answers with a salt and a cookie. The host stores nothing. The cookie
+   depends on the joiner's address, so a forged address never sees it.
+3. PROOF: the joiner sends its build, disc and settings checks with the cookie. A tag
+   (HMAC-SHA-256) proves that it has the secret. The tag's key comes from the secret through
+   100,000 rounds of PBKDF2.
+4. WELCOME: the host answers with a tag of its own, so the joiner knows that the host has the
+   secret too. After this, each side has a key for the packets that it sends. Every packet ends
+   in a 16-byte tag.
+
+**Limits on guesses.** Five wrong codes from one address make that address wait for a minute. For
+IPv6 the limit counts for a /48 network. A joiner sends its proof again until it gets an answer. The
+same proof again is not a new try. A hundred thousand wrong codes in all close the session. The
+chance that a stranger guesses the code before that is about 1 in 8.5 million. A lower limit would let a
+stranger with many addresses close the session quickly.
+
+**Joins by plain address.** A host that the network can reach always has a secret. So a plain
+`<address>:<port>` gets the answer that the host wants a code. `<address>:<port>/<key>` joins by
+host name or IPv6. The host prints the key. Only a host on 127.0.0.1 (a test on one PC) takes
+a player without a secret.
+
+**What a stranger learns.** Without the code: that a host is there, its protocol number and that
+it wants a code. The build, the settings and the mods go only to a player who has the code.
+
+| Threat | What happens |
+|---|---|
+| A stranger finds the port | They cannot join. They learn no build, setting or address |
+| A stranger tries codes | 5 tries per address and minute, 100,000 per session |
+| Packets with a forged sender address | No proof is possible. The host never sends more than it gets |
+| Someone else answers at the host's address | They do not have the secret, so their welcome has a wrong tag. The joiner does not take it |
+| A packet that ends or changes the match | It has no right tag, so it is ignored |
+| A stranger floods the host's connection | Not stopped. The match can lag or end. The next session has a new code, but the address stays the same |
+| Someone listens on the network between the players | They can read the inputs, the settings and the memory card: packets have tags but no encryption. They can also try secrets against a recording. The secret is worth nothing after the session |
+| The friend passes the code on | Whoever comes first joins. The host can see only that a player joined |
+| The friend is hostile | They have the host's address, and they can end the match or send bad inputs for their own player. They cannot run code or change files: every field is checked (see "Untrusted peer") |
+
+So an invite is for a person that the host trusts with their internet address.
 
 ### Clock jumps (risk 1)
 
@@ -737,6 +780,24 @@ can hold saves of other games and names that the host typed. The joiner plays on
 in `saves/netplay/`, and the file stays there. Option 2 of "Unlock state" (a fresh card for both,
 with the versus unlocks set) would end this. It is not built.
 
+### Results of the secret (2026-12-23)
+
+| Test | Result |
+|---|---|
+| `--netplay-code-test`: 3,000 codes, 2.4 million typos | each code reads back, each typo is found |
+| `--netplay-squat-test`: a stranger, forged packets, wrong codes, a host without the secret | passed. The stranger sent 321,040 bytes and got 14,430 back. The joiner refused the false host |
+| `--netplay-fuzz=1000000`, both sides | passed |
+| `--portmap-fuzz=300000` | passed |
+| `gcn-recomp/tools/fake_router.py` | 46 of 46 cases passed |
+| A real joiner with the code of another session | refused, with a sentence that says why |
+
+| Match with the secret | Network | State checks | Result |
+|---|---|---|---|
+| Corneria, 120 fps | localhost | 191 | in sync |
+| Katina, 60 fps | localhost | 89 | in sync |
+| Titania, 120 fps, real time | 10% loss, 30 + 20 ms lag | 202 | in sync |
+| Sauria, 60 fps, real time | 20% loss, 50 + 30 ms lag | 84 | in sync |
+
 ### What needs a real two-PC test
 
 The tests above ran on one PC over 127.0.0.1. These parts need two PCs on two networks:
@@ -768,12 +829,13 @@ On the day (the player hosts, the friend joins):
    the project folder.
 2. The host reads the firewall notice and allows the game on Private networks.
 3. The host reads the router lines:
-   - With `give player 2 this code: FOX-...`, the host sends the code to the friend.
+   - With `give player 2 this code: FOX-...`, the host sends the code to the friend in a
+     private message.
    - With `the router did not forward the port`, the host forwards UDP port 7000 to the
      address that the message names, in the router's settings. Then the host restarts step
      1 with `--netplay-public=<the public address from the router's status page>` added,
      and sends the friend the code it prints.
-4. The friend runs `build\sfassault.exe --netplay-join=FOX-XXXX-XXXX` with the host's code,
+4. The friend runs `build\sfassault.exe --netplay-join=FOX-...` with the host's code,
    and allows the firewall. Each player plays with the controller in port 1 of their own PC
    (the default `--netplay-pad=1`). Once, the friend first types the code with one wrong
    character: the game must stop at once with `the code has a typo`.

@@ -53,6 +53,7 @@ param(
     [switch] $Fast,           # both unpaced: lockstep still holds, the match just runs faster
     [string] $DumpEvery = '', # frame dumps from the host, every so many frames
     [int] $DesyncAt = 0,      # a test of the desync check: the joiner changes a byte of RAM at this frame
+    [string] $Key = '',       # the session's secret, as the key in a join text (--netplay-code-test prints one)
     [string] $PauseAt = '',   # a test of the shared pause: '<frame>:<seconds>', the host pauses there that long
     [string] $Tag = '',
     [int] $TimeoutMin = 30,
@@ -161,9 +162,10 @@ foreach ($side in 'host', 'join') {
     $a = @('--hidden', "--input-log=$log", "--settings=$out\$side-settings.txt")
     if ($side -eq 'host') {
         $a += @("--netplay-host=$Port", '--netplay-pad=1')
+        if ($Key) { $a += "--netplay-key=$Key" }
         if ($Delay) { $a += "--netplay-delay=$Delay" }
     }
-    else { $a += @("--netplay-join=127.0.0.1:$Port", '--netplay-pad=2') }
+    else { $a += @("--netplay-join=127.0.0.1:$Port$(if ($Key) { "/$Key" })", '--netplay-pad=2') }
     if ($Fast) { $a += '--fast' }
     if ($side -eq 'host' -and $DumpEvery) {
         New-Item -ItemType Directory -Force "$out\frames" | Out-Null
