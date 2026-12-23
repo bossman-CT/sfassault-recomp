@@ -126,8 +126,9 @@ The issue suggests agreeing on unlock flags rather than sending card files. Two 
    the unlock flags' addresses found first. That work overlaps with the "unlock everything"
    cheat on the roadmap.
 
-Option 2 fits the issue best. Option 1 is a fallback until the flags are known. The versus
-flags are now known (#203, [save-data.md](save-data.md)): stages at body +0xAA (16 bytes),
+Option 2 fits the issue best. Option 1 was the fallback until the flags were known. **Option 2 is
+built since part 8 of #276: see [A new card for each match](#a-new-card-for-each-match-2026-12-23).** The versus
+flags are known (#203, [save-data.md](save-data.md)): stages at body +0xAA (16 bytes),
 rules at +0xBA (8), Peppy +0xC2 and Wolf +0xC3, in both RAM copies of the body (0x8029E460 and
 0x802A074C). `src/cheats/unlock.cpp` sets them the way option 2 would. Either way, the
 card is a scratch copy during a match. Saves the game makes then are thrown away, so a player's
@@ -292,7 +293,8 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   session reads the whole image. Both players need the same format (.iso or .ciso).
 - **Font check.** After the boot loader, both sides compare a hash of guest memory and a digest
   of the system fonts (`check_boot`). This also covers anything else that the loader reads.
-- **Unlock state.** Option 1: the host sends its memory card (512 KB, in 1 KB chunks with
+- **Unlock state.** (Until 2026-12-23. Now each side makes an empty card, and no card is sent: see
+  [below](#a-new-card-for-each-match-2026-12-23).) Option 1: the host sends its memory card (512 KB, in 1 KB chunks with
   acknowledgements). Both sides play on a scratch copy, `saves\netplay\memcard_p1.raw` and
   `memcard_p2.raw`. Saves that the game makes during a session are thrown away. The host opens
   its scratch copy once before it sends it, so that a card that needs a fix (a zero serial) or
@@ -508,7 +510,7 @@ The menu does all of this with one code: see "The menu". These are the same step
   private (carrier-grade NAT), the host is told that player 2 probably cannot reach it. When
   no router answers, the message names the UDP port to forward and the PC's local address.
   `shutdown()`, every stop and a failed handshake remove the mapping; a crash leaves it until
-  the lease ends. `--netplay-no-portmap` skips the router. PCP is not built: most PCP routers
+  the lease ends. While the session is open, a thread renews the lease at half its time (each hour). `--netplay-no-portmap` skips the router. PCP is not built: most PCP routers
   answer NAT-PMP too. The router is not trusted blindly: see "Trust rules" below. The wait for
   player 2 starts after the router has answered.
 - **Firewall consent (risk 7).** Before the first socket that is not on loopback, the game
@@ -518,8 +520,8 @@ The menu does all of this with one code: see "The menu". These are the same step
 - **Untrusted peer (risk 8).** Every field of every packet is checked before use:
   - packets over 1400 bytes and strings over 1000 bytes are dropped; a damaged packet is not
     used at all;
-  - a memory card that is not 512 KB, a start time outside 2000 to 2100, a delay outside 1
-    to 30, an input count over 100 and a card chunk over 1 KB are refused;
+  - a start time outside 2000 to 2100, a delay outside 1 to 30 and an input count over 100 are
+    refused;
   - pad buttons that do not exist are cleared (on both sides, so the logs agree), and a
     remote pad is always "connected";
   - remote inputs are kept only within the ring of ticks still to play;
@@ -531,7 +533,7 @@ The menu does all of this with one code: see "The menu". These are the same step
   - a forged hello cannot hold the host or make it send much (see "Trust rules" below).
   The other player can still stop a match (a goodbye, a false desync) or send bad inputs for
   its own player. That is the same as leaving the match.
-- **Delay from the round trip.** After the card, the host sends 20 pings, 25 ms apart (up to
+- **Delay from the round trip.** When the joiner has the session, the host sends 20 pings, 25 ms apart (up to
   64 in 3 s when few come back). The delay is half the median round trip, plus half the gap
   from the median to the slowest tenth, plus 6 ms, in whole ticks of 8.3 ms, from 1 to 30.
   Examples: one PC 1 tick, a 30 ms round trip 3 ticks, 60 ms 5 ticks, 100 ms 7 ticks.
@@ -560,15 +562,11 @@ These rules close them.
 
 **The other player's packets.**
 
-- A hello is padded to 1400 bytes; a shorter one gets no answer. The welcome is no larger,
-  and the card goes only after the joiner's first acknowledgement, which needs the welcome.
-  So a hello with a forged sender address cannot make the host send more to that address
+- A hello is padded to 1400 bytes; a shorter one gets no answer. The welcome is no larger. So a hello with a forged sender address cannot make the host send more to that address
   than it got (no amplification).
-- A joiner that sends no acknowledgement for 3 s is dropped. Its address is ignored for 10 s,
+- A joiner that does not answer the welcome for 3 s is dropped. Its address is ignored for 10 s,
   and the host waits for player 2 again. Before this, one hello held the host for 2 minutes
   and made it send about 800 KB/s of card data to the address in the hello.
-- A card that arrives damaged starts again from 0, 3 times at most. Before this, the host
-  did not start again.
 - The 20 s timeout stays on while the other side is paused. Before this, a pause flag from
   the other side turned the timeout off for ever.
 - A packet that does not fit (a text over 1000 bytes) stops the instance with a message;
@@ -635,7 +633,7 @@ it wants a code. The build, the settings and the mods go only to a player who ha
 | Someone else answers at the host's address | They do not have the secret, so their welcome has a wrong tag. The joiner does not take it |
 | A packet that ends or changes the match | It has no right tag, so it is ignored |
 | A stranger floods the host's connection | Not stopped. The match can lag or end. The next session has a new code, but the address stays the same |
-| Someone listens on the network between the players | They can read the inputs, the settings and the memory card: packets have tags but no encryption. They can also try secrets against a recording. The secret is worth nothing after the session |
+| Someone listens on the network between the players | They can read the inputs and the settings (with the list of versus unlocks): packets have tags but no encryption. They can also try secrets against a recording. The secret is worth nothing after the session |
 | The friend passes the code on | Whoever comes first joins. The host can see only that a player joined |
 | The friend is hostile | They have the host's address, and they can end the match or send bad inputs for their own player. They cannot run code or change files: every field is checked (see "Untrusted peer") |
 
@@ -777,10 +775,52 @@ marked "mixed" the two sides differ as much as they can:
 - **Without netplay nothing changed.** The routes `title-short` and `fortuna` give the same state
   hashes on main and on this change, one every 60 frames to the end (50,322 frames).
 
-**What the host sends.** The host sends its whole memory card (512 KB) to the joiner. The card
-can hold saves of other games and names that the host typed. The joiner plays on a scratch copy
-in `saves/netplay/`, and the file stays there. Option 2 of "Unlock state" (a fresh card for both,
-with the versus unlocks set) would end this. It is not built.
+**What the host sends.** Until part 8 of #276 the host sent its whole memory card (512 KB) to the
+joiner. Now no card is sent: see the next section.
+
+### A new card for each match (2026-12-23)
+
+A match uses an empty memory card that each PC makes itself. **No card goes over the network**, and
+neither player's own card is written.
+
+- **The card.** Both sides format the same 512 KB card, `saves/netplay/memcard_p1.raw` (host) and
+  `memcard_p2.raw` (joiner). The format time is the session's start time, so the bytes are the same
+  on both (`MemCard::make_empty` in the fork).
+- **The unlocks.** The host reads its own card and takes 34 yes-or-no values from it: 16 stages, 8 rules,
+  Peppy, Wolf, the Wolfen, and 7 weapons and items. They go to the joiner as two numbers with the other
+  settings that the guest reads (`netplay.versus_places`, `netplay.versus_extras`). The code is
+  `src/netplay_unlocks.cpp`; the fork calls it through `netplay::set_host_setup`.
+- **Whose unlocks.** The host's, as on one console with one card. The joiner's own card is not read at all.
+- **In the game.** Both games set the same bytes in the save data in RAM ([save-data.md](save-data.md)) at
+  the end of the same guest frame, when the game has made that data (about frame 660, before the
+  title). A byte is only set, never cleared. The two numbers are in both input logs, so a replay has them.
+- **What the players see.** The game finds no save, and asks **Create Star Fox: Assault game file?** Yes
+  and No both work. Both players are "Guest". The controls that a player set in the game's own User
+  Settings do not come along. The port's own settings do.
+- **Why not a generated card.** A list of 34 values is all that a match needs. A card can hold more than
+  was meant, and it needs 512 KB of transfer with its own checks. The code for that transfer is gone
+  (protocol 5).
+
+| Test | Result |
+|---|---|
+| Every packet of a session through a relay on 127.0.0.1 (`gcn-recomp/tools/netplay_capture.py`), menus and a match, 71,897 packets, 17 MB. The host's card had two typed names, the joiner's own card two others | no name, and none of 4,009 pieces of 8 bytes of the host's card. A planted piece is found |
+| The two real cards before and after the session | not changed (SHA-256) |
+| A host with everything unlocked, frames of both sides | 16 stages, Fox, Falco, Slippy, Krystal, Peppy and Wolf, and the Wolfen, the 8 rules, the same on both |
+| A host with no card, a joiner with everything unlocked | both have only what a new save has: 6 stages, 4 characters, no Wolfen |
+| "No" to the game file, then "Yes" to go on without saving | the same unlocks |
+| Corneria, 120 fps, localhost | 200 state checks, in sync |
+| Titania, 120 fps, 10% loss, 30 + 20 ms lag | 350 state checks, in sync. A replay of its log is SAME, hidden and headless |
+| Katina, 60 fps, localhost | 123 state checks, in sync |
+| Sauria, 60 fps, 20% loss, 30 + 20 ms lag | 108 state checks, in sync |
+
+**The router's port.** The lease is 2 hours. The host now renews it at half of the lease that the router
+gave, so each hour. When the router does not take a renewal, the host asks again after 1/16 of the
+lease, 60 seconds at most. At the end of the session the port is closed as before. A router that takes only
+permanent mappings needs no renewal. `tools/fake_router.py` tests it with a lease of 4 seconds
+(`GCN_PORTMAP_LEASE`): renewed 4 times or more with no gap, renewed after two refusals, a gateway that
+grants less than asked, and the port closed at the end each time. All 52 cases
+pass. `tools/netplay_menu_test.py` has a match longer than its lease: renewed in play, never late, and the
+port closed at the end.
 
 ### Each player's own screen (2026-12-23)
 
@@ -921,7 +961,7 @@ is the guide for the testers. Only a test on two real networks can prove these p
 | The delay fits a real ping, and the controls feel right | Ping and delay from the report, and what the players say: same city, same country, another continent |
 | Real packet loss and jitter, on Wi-Fi too | Lost packets and waits from the report |
 | Two different processors (Intel and AMD) and graphics cards stay in sync | Matches to the end, with state checks passed and no desync |
-| A long match, over an hour | It goes on. The router's mapping has a limit of 2 hours, and nothing renews it |
+| A long match, over an hour | It goes on. After an hour the log says `the router renewed the forwarding`. After 2 hours the match still goes on |
 | A short loss of the connection | Wi-Fi off for 5 seconds: the match waits, then goes on. After 20 seconds it ends with its reason |
 | Joining by IPv6 or by host name | `--netplay-join=[<address>]:<port>/<key>` from the command line |
 | The code on the same home network | The second code on the host's screen works for a friend on the same router |

@@ -190,7 +190,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       play by a join code that holds a secret (no server), with a build ID
       from the source, a disc digest that matches .iso and .ciso, router port mapping (UPnP,
       NAT-PMP), a delay from the measured ping, a shared pause, shared catch-up jumps that keep
-      120 fps in real time, and checks on every packet. It waits for a real test on two networks
+      120 fps in real time, and checks on every packet. A match uses a new card on each PC with the
+      host's versus unlocks, and no card is sent. It waits for a real test on two networks
       ([guide for testers](online-test.md), and what to prove in [netplay.md](dev/netplay.md)). Phase 4, a menu to host and join with
       one code, is built. A normal build hides it until the test version is approved (#276)
 

@@ -29,6 +29,7 @@
 #include "menu.h"
 #include "netplay.h"
 #include "runtime.h"
+#include "../save_body.h"
 #include "save_data.h"
 #include "settings.h"
 
@@ -41,11 +42,9 @@
 
 namespace {
 
-constexpr uint32_t kLive = 0x8029E460;       // the save's body the game plays with (0x22EC bytes)
-constexpr uint32_t kCommitted = 0x802A074C;  // the body as last saved
+using save_body::kLive, save_body::kCommitted, save_body::kVersion;
 constexpr uint32_t kCardInUse = 0x802995E2;  // byte: 1 while the game saves to a card
-constexpr uint32_t kVersion = 0x30303031;    // body +0: "0001"
-constexpr uint32_t kBodySize = 0x22EC;       // body +4
+constexpr uint32_t kBodySize = save_body::kSize;
 
 constexpr uint32_t kPlayerCount = 0x88;      // body: the players on the card, u32
 constexpr uint32_t kPlayers = 0xDC, kPlayerSize = 0x1B4, kMostPlayers = 20;
