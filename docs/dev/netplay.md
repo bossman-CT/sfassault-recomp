@@ -6,7 +6,7 @@ instances fed the same inputs stay identical. Phase 1 checks this on one PC. Thi
 results, what has to match at the start, the risks, the design for phase 2, what phases 2
 and 3 built, and how they tested.
 
-## Where it stands (2026-12-13)
+## Where it stands (2026-12-23)
 
 - **Phase 1 is done.** Two instances fed the same inputs stay identical (below). The regression
   check that was left is done too: `tools\regress.ps1 -Route fortuna,title-short -Every 600` is
@@ -17,6 +17,9 @@ and 3 built, and how they tested.
 - **Phase 3 is built and tested on one PC.** Two PCs play by direct address or a join code
   (`FOX-XXXX-XXXX`), and the clock keeps real time at 120 fps with shared catch-up jumps. See "Phase 3: two PCs by direct address". A real test on two PCs
   and two networks is still to do: "What needs a real two-PC test" has the steps.
+- **Retested on main on 2026-12-23** for the public test version (#276): all 12 stages at 60 and
+  120 fps, with different settings on the two sides. One desync was found and fixed. See "Retest on
+  main".
 - **Phase 4** (a menu with host and join) is still to do. The user chose direct address
   with a join code first, and no server. Room codes through a hosted server wait until
   blocked ports prove common.
@@ -67,11 +70,12 @@ The renderer has three ways to write into guest memory. This game uses none of t
 - **EFB copies to RAM.** A copy reaches RAM only if the game installs a write-back filter
   (`gx::set_copy_writeback`, landed on the guest thread two display copies later). This game
   doesn't, so texture copies stay on the GPU. Display (XFB) copies never land in RAM either.
-- **EFB peeks.** CPU reads of the EFB go to `efb_peek`. Only the runtime's weak default exists,
-  which returns 0, so every PC reads the same 0. That isn't what a console returns. If this game
-  turns out to need real peeks, a real implementation would read the GPU's EFB at the
-  player's resolution. Netplay would then need the peek answered from a 1x copy (a small
-  native-resolution readback of just that pixel's block) so every player reads the same value.
+- **EFB peeks.** The game reads the depth of the picture to find whether the sun is hidden
+  ([lens-flare.md](lens-flare.md)). Since #85 the runtime answers with the depth that the GPU
+  drew. That value depends on the internal resolution, the aspect ratio, the GPU and the draw
+  distance. So a session answers each depth read with 0 on both sides (`neutral_host` in the
+  fork's `runtime/runtime.h`), as on phase 1's builds. The sun then has no lens flare in online
+  play. See "Retest on main" below for the desync that this fixes.
 - **Frame pacing.** The guest waits at a frame's end for the front end to catch up
   (`kFeMaxFrames`). Virtual time doesn't move during that wait, so a slower renderer
   (`--scale=4`) changes nothing the guest can see.
@@ -80,6 +84,8 @@ The audio device thread doesn't touch guest memory either. It only drains a host
 ring. AX mixing runs when the guest's DSP mail asks for it, on the guest's timeline.
 
 ### What the test does not cover
+
+This was the state at phase 1. The later sections cover the first two points.
 
 - **Versus mode itself.** No versus route exists yet. Recording one needs two players (or a
   `GCN_INPUT` script with `2/` presses) through the versus menus. Then
@@ -103,7 +109,8 @@ boot together and see the same world from the first instruction.
 | RTC | The calendar the game reads; it may seed randomness | The host's start time in the handshake, given to `rtc_set_base()` before boot, as a replay does with its log's `# epoch` |
 | Pads plugged in | The game reads which ports have a controller | Set by the session (one channel per player), not by each PC's USB devices. A replay already ignores live pads completely |
 | Guest-affecting settings | Settings flagged `AffectsGuest` and the `GCN_*` variables that change the guest: `GCN_VI_RATE`, `GCN_CPU_SCALE`, `GCN_CATCHUP`, `GCN_CLOCK=host` (never allowed), step scaling | The host's values in the handshake, applied on both sides. This game has no `AffectsGuest` settings yet. Its 120 fps work (#12) would add some |
-| System fonts | `OSInitFont` reads them into RAM | They come from a player's IPL dump or one of the fork's two substitutes (`fonts/rounded/`, `fonts/`), by the System font setting. The handshake compares a hash of them (`exi_font_digest()`) and stops with a message that names the setting when they differ (#135) |
+| System fonts | `OSInitFont` reads them into RAM | A session uses the Rounded substitute on both sides, whatever the System font setting and the player's IPL dump are (`neutral_host`). The handshake still compares a hash of them (`exi_font_digest()`) |
+| Time zone | The RTC gives local time, so two players in two zones would read two times | A session's RTC runs in UTC on both sides (`neutral_host`) |
 | SRAM | Language, sound mode | A constant in the runtime (`hw/exi.cpp`), so it's the same for everyone |
 
 ### Unlock state
@@ -305,11 +312,11 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   test never makes the firewall ask. The delay the joiner takes from the host is clamped to 1
   to 30 ticks, as `--netplay-delay` is.
 - **Game checks.** `netplay::add_check(name, fn)` adds a value that both sides must share. This
-  game adds the aspect ratio (#115: the wide culling and the second pass run guest code for a
-  wide picture) and the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
+  game adds the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
   and `SFASSAULT_FPS_MULT`. The fork adds `GCN_CPU_SCALE`, `GCN_VI_RATE` and `GCN_FONT_DIR`.
   The checks run in the handshake, and their digest goes with every state hash. A change during
-  a match (a new aspect ratio from the F1 menu) stops the match with a message.
+  a match stops the match with a message. The aspect ratio was a check until 2026-12-23. The
+  players can now have different aspect ratios (see "Retest on main").
 - **Re-anchoring.** The pacer re-anchors only after a wait of more than 50 ms. After a shorter
   wait, the pacer runs the guest without sleep until it is level with the host's clock again.
   The guest cannot see this, and the match keeps real time. A re-anchor after every short wait
@@ -371,7 +378,7 @@ at every frame (`state_hash_diff.py`).
   next check with `desync at frame 600` and the block `RAM 80C00000-80CFFFFF`.
 - **Replays.** The host's and the joiner's input logs of the 120 fps run each replay the session
   exactly: the replays' state-hash logs are SAME as the session's at all 150 frames.
-- **Refusal.** A joiner at 16:9 against a host at 4:3 gets exit code 5 and `the host refused: a
+- **Refusal** (this check is gone since 2026-12-23). A joiner at 16:9 against a host at 4:3 gets exit code 5 and `the host refused: a
   setting both players must share differs: the host has aspect ratio=1.3333, the joiner aspect
   ratio=1.7778`.
 - **Netplay off.** `tools\regress.ps1 -Route fortuna,title-short -Every 600` is SAME against a
@@ -646,7 +653,8 @@ identical and the two state-hash logs are SAME at every frame.
 - **Replays.** An unpaced `--hidden` replay of the shared-jump run's host log is SAME at all
   300 frames. A `--headless` replay of the same log parts from frame 5,220. A `--headless`
   replay of the run without shared jumps parts at the same frame, so the shared jumps are not
-  the cause; the headless renderer stub gives the guest something the renderer does not.
+  the cause; the headless renderer stub gives the guest something the renderer does not. (Found in
+  the retest below: the depth reads.)
 - **Build ID.** A copy of the exe with its build ID changed to `00000000deadbeef` joins and
   stops with exit code 5 and a message that names both builds.
 - **Disc.** A .iso and a scrubbed .ciso of it (63 blocks of filler dropped) give the same
@@ -664,6 +672,70 @@ identical and the two state-hash logs are SAME at every frame.
   (2,400 frames) is in sync: 39 checks, input logs the same, state hashes SAME.
 - **Join codes.** `--netplay-code-test`: 20,000 codes read back, and 5,864,436 typos, swaps
   and bad codes are all refused.
+
+### Retest on main (2026-12-23)
+
+The port changed much since phase 3, so all of it was tested again before the public test (#276).
+Main at 2eadd81 had one fault that ends matches, and some things that could become one.
+
+**The desync on main.** On Sauria, a host at the default scale and a joiner with `--scale=4`
+part at frame 3,360. The first blocks that differ are RAM 80500000 to 806FFFFF. The cause is the
+depth read of the lens flare (#85): the game reads the depth that the GPU drew, and that value
+depends on the resolution. Corneria and Titania stay in sync with the same settings.
+
+**What changed.** The fork's `neutral_host` is on during a session and during a replay of its log:
+
+| What | Before | Now |
+|---|---|---|
+| Depth reads | The GPU's depth, which differs with scale, aspect ratio, draw distance and GPU | 0 on both sides. The sun has no lens flare online |
+| Clock | Each player's local time | UTC on both sides |
+| System fonts | The player's setting or IPL dump; the handshake refused a difference | The Rounded substitute on both sides |
+| Aspect ratio | The handshake refused a difference | Each player has their own |
+
+Also:
+
+- The joiner's local controls did not follow their player. The joiner plays as player 2 on local
+  port 1, so the control scheme, the rumble, the button names and the free aim now ask
+  `netplay::channel_of_port` which player a local port plays.
+- Every other setting is flagged `AffectsGuest` (the host's value counts for both), or changes
+  only the picture, the sound or the local controller.
+
+**How it was tested.** `tools\netplay.ps1 -Stage <name>` starts a versus match on any of the 12
+stages. It uses a scratch card with every stage unlocked and random presses for both players.
+`-HostSet`, `-JoinSet`, `-HostEnv` and `-JoinEnv` give each side its own settings. In the runs
+marked "mixed" the two sides differ as much as they can:
+
+- Host: aspect ratio 4:3, draw distance 8.
+- Joiner: `--scale=4`, 21:9, adaptive draw distance off, modern controls and buttons, button
+  pictures for the controller, faster menus, HUD at 1.5, the other system font, and the time zone
+  UTC+9.
+
+| Run | Network | State checks | Result |
+|---|---|---|---|
+| Main, Sauria, joiner at 4x scale | localhost | 55 | **Desync at frame 3,360** |
+| All 12 stages at 120 fps, mixed | localhost | 198 to 227 each, 2,552 in all | in sync, 12 of 12 |
+| All 12 stages at 60 fps, mixed | localhost | 99 to 114 each, 1,274 in all | in sync, 12 of 12 |
+| Corneria, 120 fps, real time, 5 s pause | 10% loss, 30 + 20 ms lag | 211 | in sync |
+| Corneria, 60 fps, real time, 5 s pause | 10% loss, 30 + 20 ms lag | 105 | in sync |
+| Zoness, 120 fps, real time | 10% loss, 30 + 20 ms lag | 199 | in sync |
+| Titania, 60 fps, real time | 10% loss, 30 + 20 ms lag | 101 | in sync |
+| Three full matches to their results, 60 fps (71,600 frames) | localhost | 1,193 | in sync |
+
+- "Mixed" is the list above. The 24 runs go as fast as the PC allows, with 2,400 frames of random
+  play. "Real time" runs are paced. In every run the two input logs are the same too.
+- The host dumped frames in the 24 runs. All 12 stages show the right place with both players in play.
+- **Clock.** At 120 fps with the bad network, both sides made the same 608 shared jumps (4.1 s) on
+  Corneria.
+- **Replays.** A replay of a session's log is SAME as the live session, with `--hidden` and with
+  `--headless` (Sauria at 120 fps, Titania at 60 fps). In phase 3 the headless replay parted. The depth
+  reads caused that too.
+- **Without netplay nothing changed.** The routes `title-short` and `fortuna` give the same state
+  hashes on main and on this change, one every 60 frames to the end (50,322 frames).
+
+**What the host sends.** The host sends its whole memory card (512 KB) to the joiner. The card
+can hold saves of other games and names that the host typed. The joiner plays on a scratch copy
+in `saves/netplay/`, and the file stays there. Option 2 of "Unlock state" (a fresh card for both,
+with the versus unlocks set) would end this. It is not built.
 
 ### What needs a real two-PC test
 
@@ -687,7 +759,8 @@ Before the day:
    their own disc.
 2. Both run `build\sfassault.exe --netplay-disc-digest=rom\<your image>` and compare the
    16-digit digests by chat. They must be the same. If not, the discs differ.
-3. Both set the same System font (Graphics > Text) and the same aspect ratio.
+3. Graphics and controls settings can differ. The host's frame rate, draw distance and skips
+   count for both players.
 
 On the day (the player hosts, the friend joins):
 

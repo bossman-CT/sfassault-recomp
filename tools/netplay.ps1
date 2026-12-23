@@ -14,7 +14,14 @@ an online session does; a number sets it (--netplay-delay).
 
     .\tools\netplay.ps1 -Script vs-katina -ExitAt 9000
     .\tools\netplay.ps1 -Script vs-katina -ExitAt 9000 -Drop 10 -Lag 30 -Jitter 20 -Delay 4
-    .\tools\netplay.ps1 -Script vs-katina -ExitAt 9000 -JoinArgs '--scale=4'
+    .\tools\netplay.ps1 -Script vs-katina -ExitAt 9000 -JoinArgs '--scale=4' -JoinEnv 'TZ=JST-9'
+
+    .\tools\netplay.ps1 -Stage corneria -Fps 120 -PlayFrames 6000 -Fast
+
+-Stage plays a 2-player match on any versus stage, with every stage unlocked: the menus, then
+random presses and stick moves for both players (the same ones for the same -Seed). The first
+such run makes the unlocked memory card in build\netplay\unlocked, on a fresh card of its own;
+the PC's own card in saves\ plays no part. -PlayFrames sets the length of play at 60 fps.
 
 -Script names a pair of scripts in tools\netplay-scripts\<name>.txt: a "host:" line and a
 "join:" line, each a GCN_INPUT script. -HostInput and -JoinInput give scripts directly
@@ -22,6 +29,14 @@ instead. Output goes to build\netplay\<tag>\: each side's stderr, state-hash log
 #>
 param(
     [string] $Script = '',
+    [ValidateSet('', 'katina', 'inner-sargasso', 'outer-sargasso', 'fichina', 'sauria', 'corneria', 'space-station',
+        'aparoid', 'zoness', 'titania', 'great-fox', 'simple1')]
+    [string] $Stage = '',
+    [int] $PlayFrames = 3600,
+    [int] $Seed = 1,
+    [int] $Fps = 0,           # game.frame_rate for both sides (the host's counts); 0: the default
+    [string] $HostSet = '',   # settings for one side only: 'section.key=value;section.key=value'
+    [string] $JoinSet = '',
     [string] $HostInput = '',
     [string] $JoinInput = '',
     [int] $ExitAt = 3600,
@@ -32,6 +47,8 @@ param(
     [int] $Every = 60,        # state-hash log interval (the session compares every 60 frames itself)
     [string] $HostArgs = '',
     [string] $JoinArgs = '',
+    [string] $HostEnv = '',   # variables for one side only: 'TZ=JST-9;GCN_X=1'. TZ makes a PC in another time zone
+    [string] $JoinEnv = '',
     [int] $Port = 0,
     [switch] $Fast,           # both unpaced: lockstep still holds, the match just runs faster
     [string] $DumpEvery = '', # frame dumps from the host, every so many frames
@@ -52,6 +69,36 @@ if ($Script) {
         elseif ($line -match '^\s*join:\s*(.*)$') { $JoinInput = $Matches[1].Trim() }
     }
 }
+# The menus to a stage and a match of random play. The frames are those of the unlocked card
+# below, whose one player is "A"; player 2 is a guest. Stages are this many presses to the right
+# of the first one.
+if ($Stage) {
+    $right = @{ 'katina' = 0; 'inner-sargasso' = 1; 'outer-sargasso' = 2; 'fichina' = 3; 'sauria' = 4; 'corneria' = 5
+        'space-station' = 6; 'aparoid' = 7; 'zoness' = 8; 'titania' = 9; 'great-fox' = 10; 'simple1' = 11 }[$Stage]
+    $times = if ($Fps -eq 120) { 2 } else { 1 }   # the menus run at the frame rate too
+    $press = { param($f, $what, $n) "$($f * $times):${what}:$($n * $times)" }
+    $h = @(& $press 202 'A' 5; & $press 300 'START' 8; & $press 500 'START' 5; & $press 700 'START' 8; & $press 1000 'A' 5
+        & $press 1150 'SD' 7; & $press 1213 'A' 5; & $press 1400 'A' 5; & $press 1553 'A' 5)
+    for ($k = 0; $k -lt $right; $k++) { $h += & $press (1760 + 80 * $k) 'SR' 5 }
+    $t = 1860 + 80 * $right   # the press that takes the stage
+    foreach ($d in 0, 152, 409, 549, 699) { $h += & $press ($t + $d) 'A' 5 }
+    $h += & $press ($t + 899) 'START' 5
+    $j = @(foreach ($d in 449, 599, 749) { "2/$(& $press ($t + $d) 'A' 5)" })
+    $from = ($t + 1700) * $times
+    $ExitAt = $from + $PlayFrames * $times
+    $rng = New-Object Random $Seed
+    foreach ($side in 0, 1) {
+        $presses = for ($f = $from; $f -lt $ExitAt; $f += $rng.Next(15, 60) * $times) {
+            $move = 'SU', 'SU', 'SU', 'SD', 'SL', 'SR', 'SL40', 'SR40' | Select-Object -Index $rng.Next(8)
+            $do = '', '+A', '+A', '+A', '+B', '+X', '+R', '+L', '+Z', '+Y', '+CL', '+CR' | Select-Object -Index $rng.Next(12)
+            "$(if ($side) { '2/' })${f}:$move${do}:$($rng.Next(5, 50) * $times)"
+        }
+        if ($side) { $j += $presses } else { $h += $presses }
+    }
+    $HostInput = $h -join ','
+    $JoinInput = $j -join ','
+    if ($Fps) { $HostSet = "graphics.frame_rate=$Fps;$HostSet" }
+}
 if (-not $Port) { $Port = Get-Random -Minimum 20000 -Maximum 60000 }
 if (-not $Tag) { $Tag = ($(if ($Script) { $Script } else { 'session' })) + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') }
 $out = "build\netplay\$Tag"
@@ -70,10 +117,39 @@ $env:GCN_EXIT_AT_FRAME = "$ExitAt"
 if ($Drop) { $env:GCN_NETPLAY_DROP = "$Drop" } else { Remove-Item Env:GCN_NETPLAY_DROP -ErrorAction SilentlyContinue }
 if ($Lag -or $Jitter) { $env:GCN_NETPLAY_LAG = "${Lag}:$Jitter" } else { Remove-Item Env:GCN_NETPLAY_LAG -ErrorAction SilentlyContinue }
 
+# The unlocked card: a fresh one, the menus that make a save on it, and the unlocks (docs/dev/save-data.md).
+if ($Stage) {
+    $card = 'build\netplay\unlocked'
+    if (-not (Test-Path "$card\memcard_a.raw")) {
+        New-Item -ItemType Directory -Force "$card.new" | Out-Null
+        Write-Host "making $card"
+        Set-Content -Encoding ascii "$out\card-settings.txt" '# empty'
+        $make = (Get-Content 'tools\netplay-scripts\vs-katina.txt' | Where-Object { $_ -match '^host:' }) -replace '^host:\s*', ''
+        $env:GCN_INPUT = $make
+        $env:SFASSAULT_UNLOCK = '600:all'
+        $env:GCN_EXIT_AT_FRAME = '3300'
+        $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden -RedirectStandardError "$out\card-stderr.txt" `
+            -ArgumentList '--hidden', '--fast', '--no-input-log', "--settings=$out\card-settings.txt", "--save-dir=$card.new"
+        $null = $p.Handle
+        try { $p.PriorityClass = 'BelowNormal' } catch {}
+        if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force }
+        Remove-Item Env:SFASSAULT_UNLOCK
+        $env:GCN_EXIT_AT_FRAME = "$ExitAt"
+        if ($p.ExitCode -ne 0) { throw "could not make $card (see $out\card-stderr.txt)" }
+        Move-Item "$card.new" $card
+    }
+    $HostArgs = "--save-dir=$card $HostArgs"
+}
 $procs = @()
 foreach ($side in 'host', 'join') {
     $env:GCN_INPUT = if ($side -eq 'host') { $HostInput } else { $JoinInput }
     $env:GCN_STATE_HASH = "${Every}:$outAbs\$side-hash.txt"
+    $own = @{}
+    foreach ($pair in ($(if ($side -eq 'host') { $HostEnv } else { $JoinEnv }) -split ';' | Where-Object { $_ })) {
+        $name, $value = $pair -split '=', 2
+        $own[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $value)
+    }
     if ($side -eq 'host' -and $PauseAt) { $env:GCN_NETPLAY_PAUSE_AT = $PauseAt } else { Remove-Item Env:GCN_NETPLAY_PAUSE_AT -ErrorAction SilentlyContinue }
     if ($side -eq 'join' -and $DesyncAt) { $env:GCN_NETPLAY_DESYNC_AT = "$DesyncAt" } else { Remove-Item Env:GCN_NETPLAY_DESYNC_AT -ErrorAction SilentlyContinue }
     $log = "$out\$side-inputs"
@@ -93,10 +169,12 @@ foreach ($side in 'host', 'join') {
         New-Item -ItemType Directory -Force "$out\frames" | Out-Null
         $a += @("--dump-dir=$out\frames", "--dump-every=$DumpEvery")
     }
+    $a += ($(if ($side -eq 'host') { $HostSet } else { $JoinSet }) -split ';' | Where-Object { $_ } | ForEach-Object { "--set=$_" })
     $extra = if ($side -eq 'host') { $HostArgs } else { $JoinArgs }
     $a += ($extra -split ' ' | Where-Object { $_ })
     $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru -WindowStyle Hidden `
         -RedirectStandardError "$out\$side-stderr.txt" -RedirectStandardOutput "$out\$side-stdout.txt"
+    foreach ($name in $own.Keys) { [Environment]::SetEnvironmentVariable($name, $own[$name]) }
     $null = $p.Handle  # kept, so that ExitCode can be read after the process ends
     try { $p.PriorityClass = 'BelowNormal' } catch {}
     $procs += $p

@@ -141,17 +141,18 @@ const char* hint() {
     }
     if (s_hint.get() != kPending) return nullptr;
     for (int port = 0; port < 4; port++) {
-        const game_mode::Mode m = game_mode::of_player(port);
+        const int player = game_mode::player_of_port(port);
+        const game_mode::Mode m = game_mode::of_player(player);
         if (m != game_mode::Mode::OnFoot && m != game_mode::Mode::Landmaster) continue;
         s_hint.set(kShown);  // once, whatever comes of it: saved two seconds later
         if (!modern_now()) return nullptr;  // the player chose Original already
-        if (game_mode::controls_of(port) == game_mode::Controls::DualStick)
+        if (game_mode::controls_of(player) == game_mode::Controls::DualStick)
             text = "Controls: Modern.\nFor the GameCube controls: F1 > Controls > Presets > Original.";
         else
             text = "Modern controls need the game's Dual Stick setting:\nOptions > User Settings > your player > "
                    "Controller Setting.\nFor the GameCube controls: F1 > Controls > Presets > Original.";
         fprintf(stderr, "[sfassault] modern controls hint at frame %u (%s)\n", gx::g_frames_submitted.load(),
-                game_mode::name(game_mode::controls_of(port)));
+                game_mode::name(game_mode::controls_of(player)));
         until = now + kHintSeconds;
         return text.c_str();
     }

@@ -183,7 +183,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       ([overlays.md](dev/overlays.md), #228). The object viewer and the free camera are not.
 - [ ] Online versus, delay-based lockstep (#36). Phase 1 found that two instances fed the same
       inputs stay identical, at any internal resolution and aspect ratio
-      ([netplay.md](dev/netplay.md)). Phase 2 is done: two instances on one PC play versus
+      ([netplay.md](dev/netplay.md)). Retested on all 12 stages for a public test version, with
+      one desync found and fixed (#276). Phase 2 is done: two instances on one PC play versus
       matches in lockstep over localhost, with no desync, also under simulated packet loss and
       lag (`--netplay-host`, `--netplay-join`, `tools\netplay.ps1`). Phase 3 is built: two PCs
       play by direct address or a join code (`FOX-XXXX-XXXX`, no server), with a build ID
