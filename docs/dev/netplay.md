@@ -20,7 +20,7 @@ and 3 built, and how they tested.
 - **Retested on main on 2026-12-23** for the public test version (#276): all 12 stages at 60 and
   120 fps, with different settings on the two sides. One desync was found and fixed. See "Retest on
   main".
-- **Phase 4** (a menu with host and join) is still to do. The user chose direct address
+- **Phase 4 is built** (#276): the menu hosts and joins. See "The menu". The user chose direct address
   with a join code first, and no server. Room codes through a hosted server wait until
   blocked ports prove common.
 
@@ -426,6 +426,8 @@ it refuses `--netplay-online`, a join code with a remote address and `--netplay-
 over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for example
 `cmake -B build -DGCN_NETPLAY_ONLINE=ON`, then build again.
 
+The menu does all of this with one code: see "The menu". These are the same steps with switches:
+
 1. Both players build the same version of this repo (the same commit), each from their own
    disc, with `-DGCN_NETPLAY_ONLINE=ON`. The disc can be a .iso or a .ciso.
 2. The host starts the game with `--netplay-host=7000 --netplay-online`. Any free UDP port
@@ -810,6 +812,36 @@ it lay on. Now everything between 10% and 77% of the view's height stays with th
 | Katina, 60 fps, host on Split screen, joiner on Full screen at 16:9 | 89 | in sync |
 
 The frames of both sides show the right player's view, with the HUD at the sides of the screen.
+
+### The menu (2026-12-23)
+
+**Online > Play with a friend** is in the menu (F1) of a build with `-DGCN_NETPLAY_ONLINE=ON`. A
+normal build has no Online menu at all. The page and the screens are generic
+(`runtime/netplay_screens.cpp` in the fork). `src/online.cpp` gives the invite its version and its
+download page.
+
+- **The game starts again.** Both guests must run the same frames from the boot. So Host and Join
+  ask first, then start the program again. What was not saved is lost, and the page says so.
+- **Host a match** opens a screen with the connection check, the code, **Copy invite** and the
+  progress. The window answers all the time, and Cancel stops the wait. A host waits for one hour.
+- **Copy invite** copies a text for a private message: the exact version, where to get it, that the
+  friend needs their own disc image, the code, and a request not to pass the code on. The screen says that
+  the code contains the host's internet address.
+- **Join:** the friend pastes the code, or the whole invite. A typo shows at once, before the game
+  starts again. A joiner stops after 90 seconds without an answer.
+- **During the match** the page shows the ping and the delay, and Leave the match.
+- **The end:** when the other player leaves, the connection is lost or the two games part, the
+  screen says what happened and what to do. It has Play offline and Quit. After an error the
+  host has Try again, and after a match either player can host the next one.
+- **Errors are sentences.** Different versions, discs, mods or settings, a wrong code, a host that
+  does not answer and a port in use each have their own text.
+
+`python gcn-recomp/tools/netplay_menu_test.py build/sfassault.exe build/netplay/menu` tests it with two
+hidden instances on 127.0.0.1 and a fake router.
+
+The test's cases are: a match to its end, the other player leaves, a desync, a second match hosted
+on the same port, settings that differ, a wrong code, a typo, no router, a provider's NAT, and a PC with
+a public address. All pass. A build without `GCN_NETPLAY_ONLINE` has no Online menu.
 
 ### Results of the secret (2026-12-23)
 
