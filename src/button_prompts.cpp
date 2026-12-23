@@ -129,7 +129,7 @@ float peekf(uint32_t a) {
 }
 
 int view_of(float x, float y) {
-    if (cpu_screens::solo()) return 0;
+    if (const int own = cpu_screens::shown_player(); own >= 0) return own;
     uint32_t word = 0;
     vm_peek32(kViews & ~3u, &word);
     const int views = (int)(word >> (24 - 8 * (kViews & 3)) & 0xFF);

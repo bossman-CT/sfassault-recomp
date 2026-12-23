@@ -66,6 +66,7 @@ constexpr uint64_t kSceneMarkers[] = {
     0x2e9c66f818445369, 0xcd9bbec80747f48d, 0x6432a6aacfad6180, 0x1960c099b160fc53,
     0x209ac4fb2f3eebed, 0x5d444f2a66b55532, 0xfcf23dabf96043ca, 0x49ecec18027be227,
     0xeb16cf3aa5e9b4d6, 0x9c73aa5e639f09ec,
+    0xc5ca2047c61e40d7, 0x37b965ba0c1d9f2d, 0x6b5efaa07ac8b2fe, 0x77882da09c7e0afe, 0x447494ac7871de0e,  // on foot: the sight's brackets, corners and charge
 };
 // Pieces of the on-foot reticle that never cross the split: the ammo ladder and its tick, the
 // bracket's sides and its corner arrows. They scale about the reticle's centre with the rest.
@@ -76,6 +77,7 @@ constexpr uint64_t kReticlePieces[] = {
 // middle of these, and its other pieces scale about it.
 constexpr uint64_t kMarkerCores[] = {
     0xfd76946037015a35, 0x0f173a78621357ac, 0x3372c4b30e503d77, 0x8cf5a057de96756a,
+    0xc5ca2047c61e40d7,
 };
 // The cutscene dialogue box's textures. Centred with the scene's markers, but part of the HUD:
 // the box scales about its own anchor, not about each tile's centre.

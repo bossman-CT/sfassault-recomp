@@ -182,15 +182,16 @@ and gcn-recomp's solo view (`render_set_solo_view`, graphics.md, "Solo view").
 - **Setting:** Game > Versus > **CPU screens**: **Hide** (default) or **Show** (the original
   split screen). In `settings.txt`: `game.cpu_screens`.
 - **When:** the match has 2 to 4 players, and every port from 2 to the last player is a bot.
-  A second person in the match gives the split screen back. In netplay there are no bots, so
-  the split stays.
+  A second person in the match gives the split screen back. Online play has
+  a setting of its own ([netplay.md](netplay.md), "Each player's own screen").
 - **What you see:** player 1's view fills the frame, with the HUD at its full size.
   - At 3 and 4 players the view is a quarter of the frame, with the frame's shape. It is
     scaled by 2 in each direction, so the scene and the HUD are those of the quarter, sharper.
   - At 2 players the view is the left half, from the top to the bottom of the frame. The
     scene keeps its height and shows more at the sides, as widescreen does. The HUD keeps
     its size: each part keeps its distance from its side of the view. The markers over the
-    scene (reticle, lock-on, labels) stay on it.
+    scene (reticle, lock-on, labels) stay on it. So does everything between 10% and 77% of the
+    view's height, such as the small sight on foot, which is made of many pieces.
   - The widescreen setting applies on top, as for one player.
 - **Why in the renderer:** the game has its own one-view mode for its cameras. It writes
   different display lists, its time per frame changes, and player 1's lock-on box follows

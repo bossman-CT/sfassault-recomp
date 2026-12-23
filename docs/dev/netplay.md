@@ -780,6 +780,37 @@ can hold saves of other games and names that the host typed. The joiner plays on
 in `saves/netplay/`, and the file stays there. Option 2 of "Unlock state" (a fresh card for both,
 with the versus unlocks set) would end this. It is not built.
 
+### Each player's own screen (2026-12-23)
+
+Online, each PC shows only its own player's view, on the full screen (#276). The code is
+`src/cpu_screens.cpp`, with the renderer's solo view that the CPU players' screens use
+([versus-bots.md](versus-bots.md)).
+
+- **Setting:** Game > Versus > **Online screen**: **Full screen** (default) or **Split screen**
+  (the original). In `settings.txt`: `game.online_screen`. Each player sets it for their own
+  picture. The menu shows it only in a build with online play.
+- **Which view:** the host's PC shows player 1, and the joiner's PC shows player 2. The view is
+  the one around the centre of that player's camera viewport.
+- **What it changes:** only how the frame is drawn. The guest runs the split screen on both PCs,
+  so one player can use Full screen and the other Split screen.
+- **Speed:** the other view is not shown. The second pass, the widescreen culling and the adaptive
+  draw distance leave that view out (`view_hidden()`), and they ask which view is drawn now, not
+  which player it is.
+- **Button names on the HUD** follow the player whose view is shown.
+
+**The sight.** In this view the small sight on foot stood at the wrong place, with its pieces apart.
+Matches against CPU players had the same fault. Each piece went to the side of the screen that
+it lay on. Now everything between 10% and 77% of the view's height stays with the scene
+(`render_set_solo_scene_band`), and the sight's textures are on the list in `src/widescreen.cpp`.
+
+| Match, with random presses | State checks | Result |
+|---|---|---|
+| Corneria, 120 fps, both on Full screen | 191 | in sync |
+| Titania, 60 fps, both on Full screen, joiner at 16:9 | 101 | in sync |
+| Katina, 60 fps, host on Split screen, joiner on Full screen at 16:9 | 89 | in sync |
+
+The frames of both sides show the right player's view, with the HUD at the sides of the screen.
+
 ### Results of the secret (2026-12-23)
 
 | Test | Result |
