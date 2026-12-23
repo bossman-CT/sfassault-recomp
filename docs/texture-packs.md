@@ -42,6 +42,8 @@ The names are the names that Dolphin gives to dumped textures:
 - A PNG or a DDS works. A DDS can have BC1, BC2, BC3, BC7 or 32-bit color, with or without
   smaller sizes. If both files are there, the game uses the DDS.
 - DDS with BC7 loads fastest and uses a quarter of the memory of a PNG.
+- Some packs have empty smaller sizes in a DDS. The game does not use those sizes. In v0.3.0 they
+  made textures black.
 
 A pack for another version of the game can have different names. Then some of the textures or all
 of them stay Original.

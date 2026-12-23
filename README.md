@@ -168,13 +168,15 @@ builds it on your PC from your own disc ([Quick start](#quick-start-windows)). S
 - Optional sparring bots for versus on foot, off by default: add and remove CPU players on
   Select Player with R and L, or set a number in Game > Versus
   ([versus-bots.md](docs/dev/versus-bots.md))
+- Play the on-foot story missions (2, 3, 4, 6, 7 and 9) as Falco, Slippy, Krystal, Peppy or Wolf,
+  off by default: Game > Story ([story-character.md](docs/dev/story-character.md))
 - Texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)) and mods that replace
   files, pictures or text of the game ([Mods](docs/mods.md)), all off until you turn them on
 - A save manager with backups, and import and export of Dolphin and console saves
 - Cheats and unlocks, a performance overlay, a speedrun timer and a HUD scale, all off by default
 
-**Known problems:** on Corneria at a high draw distance, some buildings still appear late or go
-away for a moment (#195); the last mission's Queen cutscenes can be slow at a high internal
+**Known problems:** at a high draw distance, some buildings on Corneria can still go away for a moment
+in a busy scene, most of all in versus (#195); the last mission's Queen cutscenes can be slow at a high internal
 resolution (#198); with the Droid Sans substitute font, system-font text has almost no space
 between words (#25).
 
