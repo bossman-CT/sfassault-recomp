@@ -8,7 +8,11 @@ endif()
 # the recompiler, the GameCube runtime, the renderer and the frontends. See its README.
 # Netplay over the network is not in a release yet (#36): builds play netplay on this PC only.
 # Testers turn it on with -DGCN_NETPLAY_ONLINE=ON (see docs/dev/netplay.md).
+# A build folder keeps its value, so a release is built in a clean one.
 set(GCN_NETPLAY_ONLINE OFF CACHE BOOL "Allow netplay over the network, not only on this PC")
+if(GCN_NETPLAY_ONLINE)
+  message(STATUS "Online play (GCN_NETPLAY_ONLINE) is ON in this build folder: a test build, not a release")
+endif()
 add_subdirectory(gcn-recomp)
 gcn_enable_languages()
 
@@ -56,6 +60,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/app_icon.cpp
           ${CMAKE_SOURCE_DIR}/src/update_check.cpp
           ${CMAKE_SOURCE_DIR}/src/free_aim.cpp ${CMAKE_SOURCE_DIR}/src/netplay_checks.cpp
+          ${CMAKE_SOURCE_DIR}/src/netplay_unlocks.cpp
           ${CMAKE_SOURCE_DIR}/src/versus_bots.cpp ${CMAKE_SOURCE_DIR}/src/bot_nav.cpp ${CMAKE_SOURCE_DIR}/src/bot_vehicle.cpp
           ${CMAKE_SOURCE_DIR}/src/cpu_screens.cpp ${CMAKE_SOURCE_DIR}/src/story_character.cpp
           ${CMAKE_SOURCE_DIR}/src/cheats/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats/player.cpp
