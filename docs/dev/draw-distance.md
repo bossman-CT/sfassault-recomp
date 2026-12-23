@@ -162,13 +162,26 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
   below it is held back from its first frame. So a camera turn changes nothing on the screen but what
   the turn itself brings. After a camera cut the bar of the last view says nothing about the new one.
   So for 3 frames after much came into view at once the choice is made anew, without a fade.
+- **A new scene.** Most of the view, by its cost, came in one frame: a mission starts, or the camera
+  cuts. The room and the costs are then measured afresh, from the frames of this scene only. After 12
+  measured frames, or 0.25 s at most, the whole view is chosen once, without a fade.
+  - The choice goes by the middle value of each time, without the first third of the frames, which are
+    the slowest. A mean over so few frames follows a single slow one.
+  - It fills 75% of the room, as the game's own work still grows after it. The large models (0.3 or more
+    on the screen) may use up to twice the room: beside other programs the first frames are slow, and
+    half a second later the room is about double.
+  - For 5 s after the choice the models from 0.1 on stay. Until then late frames are not lateness. This
+    ends if the guest thread or the frames take more than 1.25 times the frame.
 - **Large and cheap.** A model of 0.3 or more on the screen that costs 0.12 ms or less is always
   drawn when it comes into view, up to 0.4 ms for all of them. In a versus match the game alone
   fills the frame, and 1 ms made it slower.
-- **Too much for the room** (by 20% for 0.5 s, or more than twice the room plus 0.5 ms for 3
-  frames, or 5 frames in a row in which the guest thread worked longer than 1/rate): the models worth
-  the least go. One step is 10% of what is drawn, or 25% in the last two cases. The steps are 0.1 s
-  apart and stop when the rest fits.
+- **Too much for the room.** The models worth the least go, step by step. One step is 10% of what is
+  drawn, or 25% in the last two cases below. The steps are 0.1 s apart and stop when the rest fits.
+  It is too much in one of these cases:
+  - 20% more than the room for 0.5 s, while the guest thread works 95% of the frame or a limit
+    (Lateness, below) is less than what is drawn.
+  - More than twice the room plus 0.5 ms, for 3 frames.
+  - 5 frames in a row in which the guest thread worked longer than 1/rate.
 - **Back.** A model held back for 4 s comes back when it is worth 25% more than the bar, now and
   smoothed over 0.5 s. At most 10% of the room comes back each 0.2 s. If the room is full, models
   below the bar make place. While less than 75% of the room is used, 1 s and the bar are enough.
@@ -204,7 +217,9 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
   game's list of linked modules each guest frame, and there is none while `m8.rel` is not linked.
 - **Not measured.** Unpaced runs (`--fast`) have no budget and draw to the slider's value. A gap of
   more than 100 ms between presented frames (a load, a pause, the menu) starts the frame time
-  afresh, and one of more than 1 s forgets the models.
+  afresh, and one of more than 1 s forgets the models. The extra drawing is timed by the clock and the
+  guest thread by its cycles. A frame whose extra drawing had to wait can thus seem to take more than
+  the whole frame. That one is not used for the room.
 
 The performance overlay's Full view shows how many of the far models in view are drawn.
 
@@ -357,6 +372,51 @@ Mission 9, the hatchers (recording `20261222-034215`, paced, guest frames 676,00
 held back. In the player's run three of the six were, for 442 frames. In the pictures at mark 21
 (690,438-690,671) the creatures, their glow and their shells are there, as with everything drawn. The
 lit patches of the honeycomb floor are not: that is the object that costs 2 ms (`fn_800979D8`).
+
+### The start of a scene (issue #195)
+
+At the start of mission 7 the whole city was drawn, and then most of it faded while the player looked
+at it (recording `20261222-145608`, guest frame 45,419, mark 1). There were two causes:
+
+- **The room was old.** While the load shows black, the game needs 0.5 to 1 ms a frame. When the city
+  starts it needs 3 to 5 ms. That time is smoothed over 0.25 s, so the room shrank for half a second.
+  The models went in steps, each with a fade.
+- **The first frames are late.** They cut the limit to 0.5 ms. It then held the city back for 10 s.
+
+On a quiet PC the city nearly fits, and only models of 0.1 to 0.3 of half the view go there. A second
+game on the PC makes the fault visible, and more load makes it strong. "Hard" is a second game and 10
+busy threads on the 16 of the PC. The tests cover the opening shot, 4 s from the camera cut (recording
+`20261222-034215`, guest frame 3,329, and `20261222-145608`, 45,418; 63 large models). They count the
+models that go after the choice, with a fade, while they are in view. The choice falls 17 frames after
+the cut, while the picture still fades in from black.
+
+| Load | Build | Runs | Models from 0.1 that go | Large ones of them | First one after the cut | Large drawn | Frames/s |
+|---|---|---|---|---|---|---|---|
+| None | before | 3 | 0-36 | 0-1 | 0.4 s | 98-100% | 117 |
+| | after | 2 | 0 | 0 | | 100% | 117 |
+| Second game | before | 3 | 37-50 | 1-8 | 0.5 s | 88-99% | 116-117 |
+| | after | 5 | 0-1 | 0 | 2.1 s | 90-97% | 106-117 |
+| Hard | before | 5 | 44-73 | 10-42 | 0.3-0.4 s | 40-79% | 42-100 |
+| | after | 2 | 32-36 | 32-36 | 2.8 s | 79-82% | 57-66 |
+
+With the hard load the frames are far too late, and the choice is given up after about 2.8 s.
+
+The rest of mission 7 (guest frames 46,600-62,900, on a quiet PC): 116.9 frames/s, p99 9.7-9.9 ms, 98%
+of the area drawn, and no large model goes (2 runs, other programs on 1.4 cores). Before, it was
+116.5-116.8, p99 10.1-10.3 ms, 97%, and 2 to 4 large models a minute (3 runs, other programs on 3 to 4
+cores).
+
+Mission 9 with the hatchers (recording `20261222-034215`, guest frames 690,200-700,650): 116.9 frames/s,
+p99 10.2 ms, 99% of the area drawn, and no large model goes. It was 114.5-114.9, p99 10.1-13.8 ms and
+98-99% before.
+
+Versus on Corneria (recording `20261220-003536`, guest frames 20,400-22,300, 4 runs of each build in
+turn): 48-72% of the area drawn against 64-68% before, and 57-261 large models gone a minute against
+208-292, both at 115-117 frames/s. In the run with 48% the game's own work took 6.6 ms, and 6.1 to 6.3 ms
+in the others.
+
+Pictures of the opening shot (the choices of a run replayed, as above): the share of the pixels that
+differ from everything drawn is 2.7% at mark 1, and 8.1% in a run of the old build beside other games.
 
 ### Measured
 
