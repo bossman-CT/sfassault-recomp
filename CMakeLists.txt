@@ -8,7 +8,11 @@ endif()
 # the recompiler, the GameCube runtime, the renderer and the frontends. See its README.
 # Netplay over the network is not in a release yet (#36): builds play netplay on this PC only.
 # Testers turn it on with -DGCN_NETPLAY_ONLINE=ON (see docs/dev/netplay.md).
+# A build folder keeps its value, so a release is built in a clean one.
 set(GCN_NETPLAY_ONLINE OFF CACHE BOOL "Allow netplay over the network, not only on this PC")
+if(GCN_NETPLAY_ONLINE)
+  message(STATUS "Online play (GCN_NETPLAY_ONLINE) is ON in this build folder: a test build, not a release")
+endif()
 add_subdirectory(gcn-recomp)
 gcn_enable_languages()
 
