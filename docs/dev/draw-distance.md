@@ -181,10 +181,17 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
   - 20% more than the room for 0.5 s, while the guest thread works 95% of the frame or a limit
     (Lateness, below) is less than what is drawn.
   - More than twice the room plus 0.5 ms, for 3 frames.
-  - 5 frames in a row in which the guest thread worked longer than 1/rate.
+  - The guest thread is a whole frame behind. Each frame that works longer than 1/rate adds the
+    difference, at most half a frame, and each shorter one takes it off. The screen has 2 to 3 frames in
+    reserve, so a few frames that are a little too long do no harm. (Before, 5 frames in a row over 1/rate
+    were enough, also when they were only 3 ms late in all.)
+
+  A large model (0.3 or more) goes only in the last two cases, or while a limit is set, or while the
+  thread's smoothed time is longer than a frame. Before that no frame is late.
 - **Back.** A model held back for 4 s comes back when it is worth 25% more than the bar, now and
   smoothed over 0.5 s. At most 10% of the room comes back each 0.2 s. If the room is full, models
-  below the bar make place. While less than 75% of the room is used, 1 s and the bar are enough.
+  below the bar make place, but no large one does. While less than 75% of the room is used, 1 s and the
+  bar are enough.
 - **Fades.** A model that goes or comes while it is in view fades, over 0.35 s and 1 s. While the
   guest thread works longer than 1/rate it goes in 0.15 s, as a fading model still costs its time. One
   in view for less than 0.25 s goes at once: after a camera cut the costs are known only after a
@@ -417,6 +424,68 @@ in the others.
 
 Pictures of the opening shot (the choices of a run replayed, as above): the share of the pixels that
 differ from everything drawn is 2.7% at mark 1, and 8.1% in a run of the old build beside other games.
+
+### Versus on Corneria (issue #195)
+
+In versus on Corneria buildings still went and came back within 2 to 5 s. The game alone seemed to need
+5.6 ms of the 8.3 ms at 120, so the room was too small. But more than 1 ms of that was not the game's
+work. It was ours (`SFASSAULT_PASS_TIMES`, host time for each guest frame):
+
+| Part | Before | After |
+|---|---|---|
+| The bots' map and paths (`src/bot_nav.cpp`), three bots | 1.6 ms, up to 4.0 | 0.3-0.75 ms |
+| The second flush | 0.26-0.36 ms | 0.02-0.05 ms |
+
+Changes:
+
+- **One journal for all bots.** Each bot opened a write journal in each frame. The bots now look 60 times
+  and plan 30 times a second at 120, and their search uses a faster table (`versus-bots.md`, "When").
+- **No journal for the second flush** (`second-pass.md`, "The sort lists").
+- **A record of pages for each user of the journal.** With five journals a frame, the pass's pages fell out
+  of the shared record, and each one cost a write fault (gcn-recomp, `mem_journal_begin`).
+- **The rule.** A large model goes only when frames are late or nearly so, and never to make place for
+  another ("Too much for the room" and "Back", above). The fixed cost of a pass is 0.35 ms now, not 0.55.
+
+Recording `20261220-003536`, guest frames 20,400-22,300, paced, 3840 x 2160, 120, 8x. "Before" is main
+cc76789. The runs without load were made in turn, those with load were not. "Away" is the shortest and the longest time that a
+large model was gone before it came back. The others did not come back in the 16 s.
+
+| Load on the PC | Build | Run | Frames/s | p99 (ms) | Area | Large gone (a minute) | Away (s) | Not back |
+|---|---|---|---|---|---|---|---|---|
+| None | before | 1 | 116.5 | 9.7 | 90% | 31 (117) | 2.3-4.1 | 24 |
+| | before | 2 | 116.9 | 9.7 | 89% | 50 (189) | 1.5-4.4 | 31 |
+| | after | 1 | 116.8 | 10.3 | 100% | 0 | - | 0 |
+| | after | 2 | 116.8 | 10.0 | 100% | 0 | - | 0 |
+| 8 busy threads | before | 1 | 116.4 | 10.6 | 56% | 44 (167) | 1.4-2.6 | 36 |
+| | before | 2 | 116.6 | 10.0 | 56% | 30 (114) | 1.3-3.2 | 25 |
+| | after | 1 | 116.7 | 9.9 | 95% | 7 (27) | 3.3-4.9 | 2 |
+| | after | 2 | 116.7 | 9.9 | 95% | 10 (38) | 4.4-4.7 | 6 |
+| | after | 3 | 116.3 | 10.7 | 92% | 33 (125) | 2.2-4.5 | 12 |
+
+Pictures: the choices of each run replayed unpaced (`SFASSAULT_ADAPTIVE_REPLAY`), 32 frames from 20,430 to
+22,290, against a run that draws everything. The share of the pixels that differ by more than 24 of 255:
+
+| Load on the PC | Before | After |
+|---|---|---|
+| None (run 1 of each) | 0.9%, at most 3.0% | 0.3%, at most 1.9% |
+| 8 busy threads (runs 1 and 2 before, 1 and 3 after) | 4.6% and 4.3%, at most 11.2% | 0.4% and 0.6%, at most 2.9% |
+
+Before, the towers behind the roofs are missing in many of the frames. After, they are there.
+
+So other programs can still make large models go. In the third run with load the guest thread fell 3 frames
+behind near guest frame 21,400.
+
+Mission 7 (recording `20261222-145608`, guest frames 46,600-62,900, two runs of each build in turn): 116.6
+and 116.5 frames/s before, 116.6 and 116.5 after. p99 is 10.4 and 10.4 ms before, 10.6 and 10.6 after. No
+large model goes in any run, nor in the opening shot (45,438-45,890).
+
+Mission 9, the low flight (recording `20261218-210948`, guest frames 383,500-397,600, one run of each
+build on a quiet PC): 116.9 frames/s against 116.8 before, p99 9.6 against 9.7 ms. All of the area is drawn
+and no large model goes, in both.
+
+The picture does not change when the choice does not matter: with everything drawn, 42 frames of the
+versus recording and 58 of mission 7 (`20261222-034215`) are the same before and after, and so are all
+state hashes. Unpaced, the versus replay takes 48 s, not 59.
 
 ### Measured
 
