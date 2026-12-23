@@ -14,9 +14,15 @@ namespace game_mode {
 // the pilot aims as on foot.
 enum class Mode { None, OnFoot, Arwing, Landmaster, OnWing };
 
-// Player 0 to 3: the controller on port 1 to 4 in versus, player 0 in the story.
+// Player 0 to 3: the game's channel 1 to 4 in versus, player 0 in the story.
 Mode of_player(int player);
 const char* name(Mode m);
+
+// The player that a local controller port plays, for the functions here: the port's own number,
+// except online, where the joiner's port plays player 2 and the other ports play nobody (-1, for
+// which every function here says None or Unknown). Whatever works on a local pad asks this
+// first: without it the joiner's controls followed what the host's player was doing.
+int player_of_port(int port);
 
 // The controller setting the player's profile picked (Options > User Settings), which says
 // which stick aims on foot. Unknown with no player.

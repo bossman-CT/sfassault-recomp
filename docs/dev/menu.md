@@ -97,9 +97,11 @@ The text holds:
 - the Windows version, the CPU, and the OpenGL renderer and version;
 - the settings that differ from their defaults, with a mark on those from the command line;
 - the title screen, the main menu or what each player controls, and the game's linked modules;
-- the last message in `saves/crash.txt`.
+- the last message in `saves/crash.txt`;
+- how the last online match of the past 24 hours went ([netplay.md](netplay.md), "The report").
 
 `report::scrub` removes absolute file paths and the Windows user name from each free text.
+`netplay::redact` removes IP addresses and join codes.
 The page holds no game files, saves or pictures.
 
 The link is `issues/new?template=bug_report.yml` with the form's field ids: `commit`,

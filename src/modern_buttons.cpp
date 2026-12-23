@@ -26,6 +26,7 @@
 #include "game_mode.h"
 #include "input_ports.h"
 #include "menu.h"
+#include "netplay.h"
 #include "settings.h"
 #include "gx/render.h"
 
@@ -161,11 +162,12 @@ bool any_moved(const Scheme& s) {
 
 // The scheme in force for the player now: its mode, Dual Stick, and Modern or an action moved.
 const Scheme* in_force(int port) {
-    const game_mode::Mode m = game_mode::of_player(port);
+    const int player = game_mode::player_of_port(port);
+    const game_mode::Mode m = game_mode::of_player(player);
     for (const Scheme* s : kSchemes) {
         if (s->mode != m) continue;
         if (s->layout.get() == 0 && !any_moved(*s)) return nullptr;
-        return game_mode::controls_of(port) == game_mode::Controls::DualStick ? s : nullptr;
+        return game_mode::controls_of(player) == game_mode::Controls::DualStick ? s : nullptr;
     }
     return nullptr;
 }
@@ -287,7 +289,7 @@ void filter(int port, PadState& p) {
             s.settle--;
         }
         if (s.wait > 0) s.wait--;
-        const game_mode::Scope scope = game_mode::scope_of(port);
+        const game_mode::Scope scope = game_mode::scope_of(game_mode::player_of_port(port));
         if (own_x || (p.buttons & PAD_A)) {  // the player's own toggle or a change of weapon
             s.owned = false;
             s.goal = Goal::None;
@@ -386,12 +388,13 @@ const char* vehicle_hint() {
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     text.clear();
     for (int port = 0; port < 4; port++) {
-        const game_mode::Mode m = game_mode::of_player(port);
+        const int player = game_mode::player_of_port(port);
+        const game_mode::Mode m = game_mode::of_player(player);
         if (m == game_mode::Mode::Landmaster && last[port] != m) entered[port] = now;
         if (m != game_mode::Mode::None) last[port] = m;  // the pause screen keeps the time
         const Scheme* s = in_force(port);
         std::string line;
-        if (s == &g_foot && game_mode::vehicle_in_reach(port)) {
+        if (s == &g_foot && game_mode::vehicle_in_reach(player)) {
             const std::string b = buttons_for(port, resolve(g_foot, port), kVehicle);
             if (!b.empty()) line = b + ": get in";
         } else if (s == &g_tank && now - entered[port] < kExitHintSeconds) {
@@ -400,7 +403,7 @@ const char* vehicle_hint() {
         }
         if (line.empty()) continue;
         if (!text.empty()) text += "\n";
-        if (port > 0) text += "Player " + std::to_string(port + 1) + ": ";
+        if (player > 0 && !netplay::wanted()) text += "Player " + std::to_string(player + 1) + ": ";
         text += line;
     }
     static const bool log = getenv("SFASSAULT_HINTLOG") != nullptr;  // for tests: each change

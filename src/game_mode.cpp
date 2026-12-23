@@ -21,6 +21,7 @@
 // cursor is never flipped. Without a pilot (the title, menus) there is none either.
 #include "game_mode.h"
 #include "mmu.h"
+#include "netplay.h"
 
 #include <cstdint>
 
@@ -51,6 +52,8 @@ bool hud_shown() {
     }
     return false;
 }
+
+int player_of_port(int port) { return netplay::channel_of_port(port); }
 
 Mode of_player(int player) {
     if (player < 0 || player > 3) return Mode::None;

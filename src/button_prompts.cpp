@@ -15,7 +15,7 @@
 // - The scope's X on foot with Modern: no button is X there, and Aim holds the scope, so the
 //   badge is Aim's button (sfa_aim_button).
 // - Whose controller: in a match with a split screen, the player whose view the picture lies
-//   in (view_of); else player 1.
+//   in (view_of); else player 1. Online, the controller on this PC in every view.
 //
 // Only what the GPU samples changes: the game's memory, its textures there and the pad are as
 // they were, so replays and netplay need nothing, and with Original each draw takes the
@@ -27,6 +27,7 @@
 #include "cpu_screens.h"
 #include "input_ports.h"
 #include "mmu.h"
+#include "netplay.h"
 #include "settings.h"
 #include "gx/render_gl.h"
 
@@ -128,7 +129,7 @@ float peekf(uint32_t a) {
 }
 
 int view_of(float x, float y) {
-    if (cpu_screens::solo()) return 0;
+    if (const int own = cpu_screens::shown_player(); own >= 0) return own;
     uint32_t word = 0;
     vm_peek32(kViews & ~3u, &word);
     const int views = (int)(word >> (24 - 8 * (kViews & 3)) & 0xFF);
@@ -185,7 +186,7 @@ uint32_t pick(const gx::TextureSwapDraw& d) {
     int port = 0;
     if (p) {
         const float x = 0.5f * (d.x0 + d.x1), y = 0.5f * (d.y0 + d.y1);
-        port = p->whose == Whose::View ? view_of(x, y) : 0;
+        port = netplay::port_of_channel(p->whose == Whose::View ? view_of(x, y) : 0);
         if (on)
             for (int s = 0; s < p->count; s++) n.push_back(name_now(port, p->spots[s].control));
     }

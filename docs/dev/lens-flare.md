@@ -28,6 +28,6 @@ flare's brightness, and the peeks only occur while the sun is near the screen.
   lingers about three after it is covered.
 - The result lands in game memory, and only for a frame or two: it is not carried into later
   frames. Replays at internal scales 1 and 4 hash identically through all of the above; at
-  different aspect ratios one state hash differs while the flare fades. For netplay that means
-  peers should use the same aspect ratio, or run with `GCN_EFB_PEEK=0` (depth reads give 0, as
-  before).
+  different aspect ratios one state hash differs while the flare fades. In versus on Sauria it
+  parted two players with different scales for good (#276). So in an online session every depth
+  read gives 0, as before #85, and the sun has no flare there ([netplay.md](netplay.md)).

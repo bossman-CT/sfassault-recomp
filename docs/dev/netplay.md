@@ -6,7 +6,7 @@ instances fed the same inputs stay identical. Phase 1 checks this on one PC. Thi
 results, what has to match at the start, the risks, the design for phase 2, what phases 2
 and 3 built, and how they tested.
 
-## Where it stands (2026-12-13)
+## Where it stands (2026-12-23)
 
 - **Phase 1 is done.** Two instances fed the same inputs stay identical (below). The regression
   check that was left is done too: `tools\regress.ps1 -Route fortuna,title-short -Every 600` is
@@ -15,9 +15,12 @@ and 3 built, and how they tested.
   with no desync, also under simulated packet loss and lag. See "Phase 2: what was built" and
   "Phase 2 results" at the end.
 - **Phase 3 is built and tested on one PC.** Two PCs play by direct address or a join code
-  (`FOX-XXXX-XXXX`), and the clock keeps real time at 120 fps with shared catch-up jumps. See "Phase 3: two PCs by direct address". A real test on two PCs
+  (`FOX-XXXX-XXXX-XXXX-XXXX`), and the clock keeps real time at 120 fps with shared catch-up jumps. See "Phase 3: two PCs by direct address". A real test on two PCs
   and two networks is still to do: "What needs a real two-PC test" has the steps.
-- **Phase 4** (a menu with host and join) is still to do. The user chose direct address
+- **Retested on main on 2026-12-23** for the public test version (#276): all 12 stages at 60 and
+  120 fps, with different settings on the two sides. One desync was found and fixed. See "Retest on
+  main".
+- **Phase 4 is built** (#276): the menu hosts and joins. See "The menu". The user chose direct address
   with a join code first, and no server. Room codes through a hosted server wait until
   blocked ports prove common.
 
@@ -67,11 +70,12 @@ The renderer has three ways to write into guest memory. This game uses none of t
 - **EFB copies to RAM.** A copy reaches RAM only if the game installs a write-back filter
   (`gx::set_copy_writeback`, landed on the guest thread two display copies later). This game
   doesn't, so texture copies stay on the GPU. Display (XFB) copies never land in RAM either.
-- **EFB peeks.** CPU reads of the EFB go to `efb_peek`. Only the runtime's weak default exists,
-  which returns 0, so every PC reads the same 0. That isn't what a console returns. If this game
-  turns out to need real peeks, a real implementation would read the GPU's EFB at the
-  player's resolution. Netplay would then need the peek answered from a 1x copy (a small
-  native-resolution readback of just that pixel's block) so every player reads the same value.
+- **EFB peeks.** The game reads the depth of the picture to find whether the sun is hidden
+  ([lens-flare.md](lens-flare.md)). Since #85 the runtime answers with the depth that the GPU
+  drew. That value depends on the internal resolution, the aspect ratio, the GPU and the draw
+  distance. So a session answers each depth read with 0 on both sides (`neutral_host` in the
+  fork's `runtime/runtime.h`), as on phase 1's builds. The sun then has no lens flare in online
+  play. See "Retest on main" below for the desync that this fixes.
 - **Frame pacing.** The guest waits at a frame's end for the front end to catch up
   (`kFeMaxFrames`). Virtual time doesn't move during that wait, so a slower renderer
   (`--scale=4`) changes nothing the guest can see.
@@ -80,6 +84,8 @@ The audio device thread doesn't touch guest memory either. It only drains a host
 ring. AX mixing runs when the guest's DSP mail asks for it, on the guest's timeline.
 
 ### What the test does not cover
+
+This was the state at phase 1. The later sections cover the first two points.
 
 - **Versus mode itself.** No versus route exists yet. Recording one needs two players (or a
   `GCN_INPUT` script with `2/` presses) through the versus menus. Then
@@ -103,7 +109,8 @@ boot together and see the same world from the first instruction.
 | RTC | The calendar the game reads; it may seed randomness | The host's start time in the handshake, given to `rtc_set_base()` before boot, as a replay does with its log's `# epoch` |
 | Pads plugged in | The game reads which ports have a controller | Set by the session (one channel per player), not by each PC's USB devices. A replay already ignores live pads completely |
 | Guest-affecting settings | Settings flagged `AffectsGuest` and the `GCN_*` variables that change the guest: `GCN_VI_RATE`, `GCN_CPU_SCALE`, `GCN_CATCHUP`, `GCN_CLOCK=host` (never allowed), step scaling | The host's values in the handshake, applied on both sides. This game has no `AffectsGuest` settings yet. Its 120 fps work (#12) would add some |
-| System fonts | `OSInitFont` reads them into RAM | They come from a player's IPL dump or one of the fork's two substitutes (`fonts/rounded/`, `fonts/`), by the System font setting. The handshake compares a hash of them (`exi_font_digest()`) and stops with a message that names the setting when they differ (#135) |
+| System fonts | `OSInitFont` reads them into RAM | A session uses the Rounded substitute on both sides, whatever the System font setting and the player's IPL dump are (`neutral_host`). The handshake still compares a hash of them (`exi_font_digest()`) |
+| Time zone | The RTC gives local time, so two players in two zones would read two times | A session's RTC runs in UTC on both sides (`neutral_host`) |
 | SRAM | Language, sound mode | A constant in the runtime (`hw/exi.cpp`), so it's the same for everyone |
 
 ### Unlock state
@@ -305,11 +312,11 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   test never makes the firewall ask. The delay the joiner takes from the host is clamped to 1
   to 30 ticks, as `--netplay-delay` is.
 - **Game checks.** `netplay::add_check(name, fn)` adds a value that both sides must share. This
-  game adds the aspect ratio (#115: the wide culling and the second pass run guest code for a
-  wide picture) and the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
+  game adds the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
   and `SFASSAULT_FPS_MULT`. The fork adds `GCN_CPU_SCALE`, `GCN_VI_RATE` and `GCN_FONT_DIR`.
   The checks run in the handshake, and their digest goes with every state hash. A change during
-  a match (a new aspect ratio from the F1 menu) stops the match with a message.
+  a match stops the match with a message. The aspect ratio was a check until 2026-12-23. The
+  players can now have different aspect ratios (see "Retest on main").
 - **Re-anchoring.** The pacer re-anchors only after a wait of more than 50 ms. After a shorter
   wait, the pacer runs the guest without sleep until it is level with the host's clock again.
   The guest cannot see this, and the match keeps real time. A re-anchor after every short wait
@@ -371,7 +378,7 @@ at every frame (`state_hash_diff.py`).
   next check with `desync at frame 600` and the block `RAM 80C00000-80CFFFFF`.
 - **Replays.** The host's and the joiner's input logs of the 120 fps run each replay the session
   exactly: the replays' state-hash logs are SAME as the session's at all 150 frames.
-- **Refusal.** A joiner at 16:9 against a host at 4:3 gets exit code 5 and `the host refused: a
+- **Refusal** (this check is gone since 2026-12-23). A joiner at 16:9 against a host at 4:3 gets exit code 5 and `the host refused: a
   setting both players must share differs: the host has aspect ratio=1.3333, the joiner aspect
   ratio=1.7778`.
 - **Netplay off.** `tools\regress.ps1 -Route fortuna,title-short -Every 600` is SAME against a
@@ -407,8 +414,8 @@ share the jumps between peers (risk 1) if slow PCs need it.
 ## Phase 3: two PCs by direct address (2026-12-13)
 
 Two players on different PCs and networks play a versus match. The joiner types the host's
-join code (`FOX-XXXX-XXXX`) or address. There is no server. The code holds only the host's
-public address and port, so nothing is looked up. Room codes through a hosted server stay out
+join code (`FOX-XXXX-XXXX-XXXX-XXXX`) or address. There is no server. The code holds the host's
+public address, its port and the session's secret, so nothing is looked up. Room codes through a hosted server stay out
 of scope; the user may plan them later if blocked ports prove common. The generic parts are in the fork (`runtime/netplay.cpp`, `runtime/portmap.cpp`,
 `tools/build_id.py`, `tools/fake_router.py`, and "Netplay" in its `docs/diagnostics.md`).
 
@@ -419,6 +426,8 @@ it refuses `--netplay-online`, a join code with a remote address and `--netplay-
 over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for example
 `cmake -B build -DGCN_NETPLAY_ONLINE=ON`, then build again.
 
+The menu does all of this with one code: see "The menu". These are the same steps with switches:
+
 1. Both players build the same version of this repo (the same commit), each from their own
    disc, with `-DGCN_NETPLAY_ONLINE=ON`. The disc can be a .iso or a .ciso.
 2. The host starts the game with `--netplay-host=7000 --netplay-online`. Any free UDP port
@@ -426,21 +435,22 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
 3. Windows Defender Firewall shows a "Windows Security Alert" window. The game says first, in
    its console, what Windows asks and why. The host allows the game on Private networks.
 4. The game asks the router to forward the port (UPnP, then NAT-PMP). It prints one of these:
-   - `give player 2 this code:  FOX-XXXX-XXXX`. The host sends the code to player 2 (by
-     chat, for example). The code is the host's public address in another form. It is not a
-     secret, so the host gives it only to player 2.
+   - `give player 2 this code:  FOX-XXXX-XXXX-XXXX-XXXX`. The host sends the code to player 2 in a
+     private message. Whoever has the code can join, and can read the host's public address from
+     it. So the host does not post it or show it in a stream. Each session has a new code.
    - `the router did not forward the port`. The host forwards UDP port 7000 to the PC address
      that the message names, in the router's settings.
    - `the code for player 2 needs your public address`. The router did not give it. The host
      looks up the public address (the router's status page shows it) and starts again with
      `--netplay-public=<that address>`. The game then prints the code. The game never asks an
      outside "what is my IP" service.
-5. Player 2 starts the game with `--netplay-join=FOX-XXXX-XXXX`. The code implies
+5. Player 2 starts the game with `--netplay-join=FOX-XXXX-XXXX-XXXX-XXXX`. The code implies
    `--netplay-online`. A typo stops the game at once with a clear message, before anything is
    sent. The firewall asks player 2 too; player 2 allows it.
 6. The host measures the round trip and picks the input delay. Both consoles print
    `ping <ms>; input delay <n> ticks`, and both windows show it for 8 seconds.
-7. On the same home network, player 2 uses the host's local address (the host prints it too).
+7. On the same home network, player 2 uses the second code that the host prints. It holds the
+   host's local address.
 
 ### What was built
 
@@ -476,8 +486,9 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
   IPv6. Without it, both sides bind 127.0.0.1, as in phase 2. `--netplay-join` takes an IPv4
   address, a host name or `[IPv6]:port`. A joiner given an address that is not on this PC
   without `--netplay-online` stops and says to add it.
-- **Join code.** `FOX-XXXX-XXXX` holds the host's public IPv4 address with port 7000. Another
-  port makes it longer: `FOX-XXXX-XXXX-XXX`. The characters are base-31 digits with no
+- **Join code.** `FOX-XXXX-XXXX-XXXX-XXXX` holds the host's public IPv4 address with port 7000
+  and the session's secret (see "The secret in the code"). Another port makes it 3 characters
+  longer. The characters are base-31 digits with no
   look-alikes (no 0, O, 1, I or L), and the last one is a check character. A wrong
   character, a swap of two neighbours or a wrong length is refused with a message that says
   to check the code with the host. Case and dashes do not matter, and the `FOX-` can be left
@@ -487,8 +498,8 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
   a message that says to check its public address. A code that reads as 127.x (a test on one
   PC) keeps the joiner on loopback. The prefix comes from
   `CODE_PREFIX FOX` in `CMakeLists.txt`; the fork's default is `GC`. There is no IPv6 code:
-  a player with IPv6 joins by `[address]:port`. `--netplay-code-test` checks 20,000 codes,
-  every one-character typo and every swap of neighbours.
+  a player with IPv6 or a host name joins by `[address]:port/<key>`. `--netplay-code-test` checks
+  3,000 codes, every one-character typo and every swap of neighbours.
 - **Port mapping** (`runtime/portmap.cpp`, our own code, no library). The host asks the
   router with UPnP IGD (an SSDP search, the device description, then `AddPortMapping` on its
   WANIPConnection or WANPPPConnection service) and then with NAT-PMP (RFC 6886, to the default
@@ -515,8 +526,8 @@ over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for 
   - text from the other side (a refusal, a version) is printed as printable ASCII only;
   - from the host's settings the joiner takes only its own `AffectsGuest` keys, clamped
     (`apply_logged`, unchanged);
-  - strangers' hellos get at most five refusals a second, and a repeated hello gets the
-    welcome again at most every 100 ms;
+  - a stranger without the code gets no welcome (see "The secret in the code"), and a repeated
+    proof gets the welcome again at most every 100 ms;
   - a forged hello cannot hold the host or make it send much (see "Trust rules" below).
   The other player can still stop a match (a goodbye, a false desync) or send bad inputs for
   its own player. That is the same as leaving the match.
@@ -582,12 +593,53 @@ join code.
 - The public address comes from the gateway alone. A join code is made only from a public
   address.
 
-**Not done: a secret in the code.** Anyone who finds the host's port, with the same build and
-disc, can still join first, because nothing in the hello is secret. The host prints the
-address of each player who joins. A short token in the join code, which the hello must echo,
-would let only the person with the code join. It is not built: a join by `address:port` (on
-a home network, or by host name) would need the token too, and the code would be longer.
-It is a possible follow-up if squatting turns out to be a real problem.
+### The secret in the code (2026-12-23)
+
+Before this, anyone who found the host's port and had the same build and disc could join first.
+The public test makes that likely enough to close it (#276).
+
+**What the code holds.** Each online session makes a new secret: 8 random characters of the
+code, about 850 thousand million values. The system's random generator makes it.
+
+**How the joiner proves it.** The secret never goes over the network.
+
+1. HELLO: the joiner sends a random nonce, padded to 1400 bytes.
+2. CHALLENGE: the host answers with a salt and a cookie. The host stores nothing. The cookie
+   depends on the joiner's address, so a forged address never sees it.
+3. PROOF: the joiner sends its build, disc and settings checks with the cookie. A tag
+   (HMAC-SHA-256) proves that it has the secret. The tag's key comes from the secret through
+   100,000 rounds of PBKDF2.
+4. WELCOME: the host answers with a tag of its own, so the joiner knows that the host has the
+   secret too. After this, each side has a key for the packets that it sends. Every packet ends
+   in a 16-byte tag.
+
+**Limits on guesses.** Five wrong codes from one address make that address wait for a minute. For
+IPv6 the limit counts for a /48 network. A joiner sends its proof again until it gets an answer. The
+same proof again is not a new try. A hundred thousand wrong codes in all close the session. The
+chance that a stranger guesses the code before that is about 1 in 8.5 million. A lower limit would let a
+stranger with many addresses close the session quickly.
+
+**Joins by plain address.** A host that the network can reach always has a secret. So a plain
+`<address>:<port>` gets the answer that the host wants a code. `<address>:<port>/<key>` joins by
+host name or IPv6. The host prints the key. Only a host on 127.0.0.1 (a test on one PC) takes
+a player without a secret.
+
+**What a stranger learns.** Without the code: that a host is there, its protocol number and that
+it wants a code. The build, the settings and the mods go only to a player who has the code.
+
+| Threat | What happens |
+|---|---|
+| A stranger finds the port | They cannot join. They learn no build, setting or address |
+| A stranger tries codes | 5 tries per address and minute, 100,000 per session |
+| Packets with a forged sender address | No proof is possible. The host never sends more than it gets |
+| Someone else answers at the host's address | They do not have the secret, so their welcome has a wrong tag. The joiner does not take it |
+| A packet that ends or changes the match | It has no right tag, so it is ignored |
+| A stranger floods the host's connection | Not stopped. The match can lag or end. The next session has a new code, but the address stays the same |
+| Someone listens on the network between the players | They can read the inputs, the settings and the memory card: packets have tags but no encryption. They can also try secrets against a recording. The secret is worth nothing after the session |
+| The friend passes the code on | Whoever comes first joins. The host can see only that a player joined |
+| The friend is hostile | They have the host's address, and they can end the match or send bad inputs for their own player. They cannot run code or change files: every field is checked (see "Untrusted peer") |
+
+So an invite is for a person that the host trusts with their internet address.
 
 ### Clock jumps (risk 1)
 
@@ -646,7 +698,8 @@ identical and the two state-hash logs are SAME at every frame.
 - **Replays.** An unpaced `--hidden` replay of the shared-jump run's host log is SAME at all
   300 frames. A `--headless` replay of the same log parts from frame 5,220. A `--headless`
   replay of the run without shared jumps parts at the same frame, so the shared jumps are not
-  the cause; the headless renderer stub gives the guest something the renderer does not.
+  the cause; the headless renderer stub gives the guest something the renderer does not. (Found in
+  the retest below: the depth reads.)
 - **Build ID.** A copy of the exe with its build ID changed to `00000000deadbeef` joins and
   stops with exit code 5 and a message that names both builds.
 - **Disc.** A .iso and a scrubbed .ciso of it (63 blocks of filler dropped) give the same
@@ -665,60 +718,214 @@ identical and the two state-hash logs are SAME at every frame.
 - **Join codes.** `--netplay-code-test`: 20,000 codes read back, and 5,864,436 typos, swaps
   and bad codes are all refused.
 
+### Retest on main (2026-12-23)
+
+The port changed much since phase 3, so all of it was tested again before the public test (#276).
+Main at 2eadd81 had one fault that ends matches, and some things that could become one.
+
+**The desync on main.** On Sauria, a host at the default scale and a joiner with `--scale=4`
+part at frame 3,360. The first blocks that differ are RAM 80500000 to 806FFFFF. The cause is the
+depth read of the lens flare (#85): the game reads the depth that the GPU drew, and that value
+depends on the resolution. Corneria and Titania stay in sync with the same settings.
+
+**What changed.** The fork's `neutral_host` is on during a session and during a replay of its log:
+
+| What | Before | Now |
+|---|---|---|
+| Depth reads | The GPU's depth, which differs with scale, aspect ratio, draw distance and GPU | 0 on both sides. The sun has no lens flare online |
+| Clock | Each player's local time | UTC on both sides |
+| System fonts | The player's setting or IPL dump; the handshake refused a difference | The Rounded substitute on both sides |
+| Aspect ratio | The handshake refused a difference | Each player has their own |
+
+Also:
+
+- The joiner's local controls did not follow their player. The joiner plays as player 2 on local
+  port 1, so the control scheme, the rumble, the button names and the free aim now ask
+  `netplay::channel_of_port` which player a local port plays.
+- Every other setting is flagged `AffectsGuest` (the host's value counts for both), or changes
+  only the picture, the sound or the local controller.
+
+**How it was tested.** `tools\netplay.ps1 -Stage <name>` starts a versus match on any of the 12
+stages. It uses a scratch card with every stage unlocked and random presses for both players.
+`-HostSet`, `-JoinSet`, `-HostEnv` and `-JoinEnv` give each side its own settings. In the runs
+marked "mixed" the two sides differ as much as they can:
+
+- Host: aspect ratio 4:3, draw distance 8.
+- Joiner: `--scale=4`, 21:9, adaptive draw distance off, modern controls and buttons, button
+  pictures for the controller, faster menus, HUD at 1.5, the other system font, and the time zone
+  UTC+9.
+
+| Run | Network | State checks | Result |
+|---|---|---|---|
+| Main, Sauria, joiner at 4x scale | localhost | 55 | **Desync at frame 3,360** |
+| All 12 stages at 120 fps, mixed | localhost | 198 to 227 each, 2,552 in all | in sync, 12 of 12 |
+| All 12 stages at 60 fps, mixed | localhost | 99 to 113 each, 1,272 in all | in sync, 12 of 12 |
+| Corneria, 120 fps, real time, 5 s pause | 10% loss, 30 + 20 ms lag | 211 | in sync |
+| Corneria, 60 fps, real time, 5 s pause | 10% loss, 30 + 20 ms lag | 105 | in sync |
+| Zoness, 120 fps, real time | 10% loss, 30 + 20 ms lag | 199 | in sync |
+| Titania, 60 fps, real time | 10% loss, 30 + 20 ms lag | 101 | in sync |
+| Three full matches to their results, 60 fps (71,600 frames) | localhost | 1,193 | in sync |
+
+- "Mixed" is the list above. The 24 runs go as fast as the PC allows, with 2,400 frames of random
+  play. "Real time" runs are paced. In every run the two input logs are the same too.
+- The host dumped frames in the 24 runs. All 12 stages show the right place with both players in play.
+- **Clock.** At 120 fps with the bad network, both sides made the same 608 shared jumps (4.1 s) on
+  Corneria.
+- **Replays.** A replay of a session's log is SAME as the live session, with `--hidden` and with
+  `--headless` (Sauria at 120 fps, Titania at 60 fps). In phase 3 the headless replay parted. The depth
+  reads caused that too.
+- **Without netplay nothing changed.** The routes `title-short` and `fortuna` give the same state
+  hashes on main and on this change, one every 60 frames to the end (50,322 frames).
+
+**What the host sends.** The host sends its whole memory card (512 KB) to the joiner. The card
+can hold saves of other games and names that the host typed. The joiner plays on a scratch copy
+in `saves/netplay/`, and the file stays there. Option 2 of "Unlock state" (a fresh card for both,
+with the versus unlocks set) would end this. It is not built.
+
+### Each player's own screen (2026-12-23)
+
+Online, each PC shows only its own player's view, on the full screen (#276). The code is
+`src/cpu_screens.cpp`, with the renderer's solo view that the CPU players' screens use
+([versus-bots.md](versus-bots.md)).
+
+- **Setting:** Game > Versus > **Online screen**: **Full screen** (default) or **Split screen**
+  (the original). In `settings.txt`: `game.online_screen`. Each player sets it for their own
+  picture. The menu shows it only in a build with online play.
+- **Which view:** the host's PC shows player 1, and the joiner's PC shows player 2. The view is
+  the one around the centre of that player's camera viewport.
+- **What it changes:** only how the frame is drawn. The guest runs the split screen on both PCs,
+  so one player can use Full screen and the other Split screen.
+- **Speed:** the other view is not shown. The second pass, the widescreen culling and the adaptive
+  draw distance leave that view out (`view_hidden()`), and they ask which view is drawn now, not
+  which player it is.
+- **Button names on the HUD** follow the player whose view is shown.
+
+**The sight.** In this view the small sight on foot stood at the wrong place, with its pieces apart.
+Matches against CPU players had the same fault. Each piece went to the side of the screen that
+it lay on. Now everything between 10% and 77% of the view's height stays with the scene
+(`render_set_solo_scene_band`), and the sight's textures are on the list in `src/widescreen.cpp`.
+
+| Match, with random presses | State checks | Result |
+|---|---|---|
+| Corneria, 120 fps, both on Full screen | 191 | in sync |
+| Titania, 60 fps, both on Full screen, joiner at 16:9 | 101 | in sync |
+| Katina, 60 fps, host on Split screen, joiner on Full screen at 16:9 | 89 | in sync |
+
+The frames of both sides show the right player's view, with the HUD at the sides of the screen.
+
+### The menu (2026-12-23)
+
+**Online > Play with a friend** is in the menu (F1) of a build with `-DGCN_NETPLAY_ONLINE=ON`. A
+normal build has no Online menu at all. The page and the screens are generic
+(`runtime/netplay_screens.cpp` in the fork). `src/online.cpp` gives the invite its version and its
+download page.
+
+- **The game starts again.** Both guests must run the same frames from the boot. So Host and Join
+  ask first, then start the program again. What was not saved is lost, and the page says so.
+- **Host a match** opens a screen with the connection check, the code, **Copy invite** and the
+  progress. The window answers all the time, and Cancel stops the wait. A host waits for one hour.
+- **Copy invite** copies a text for a private message: the exact version, where to get it, that the
+  friend needs their own disc image, the code, and a request not to pass the code on. The screen says that
+  the code contains the host's internet address.
+- **Join:** the friend pastes the code, or the whole invite. A typo shows at once, before the game
+  starts again. A joiner stops after 90 seconds without an answer.
+- **During the match** the page shows the ping and the delay, and Leave the match.
+- **The end:** when the other player leaves, the connection is lost or the two games part, the
+  screen says what happened and what to do. It has Play offline and Quit. After an error the
+  host has Try again, and after a match either player can host the next one.
+- **Errors are sentences.** Different versions, discs, mods or settings, a wrong code, a host that
+  does not answer and a port in use each have their own text.
+
+`python gcn-recomp/tools/netplay_menu_test.py build/sfassault.exe build/netplay/menu` tests it with two
+hidden instances on 127.0.0.1 and a fake router.
+
+The test's cases are: a match to its end, the other player leaves, a desync, a second match hosted
+on the same port, settings that differ, a wrong code, a typo, no router, a provider's NAT, and a PC with
+a public address. All pass. A build without `GCN_NETPLAY_ONLINE` has no Online menu.
+
+### The connection check (2026-12-23)
+
+The host's screen checks the connection before the host sends the invite. It asks only the home
+router, and no outside service.
+
+| What the router says | What the screen says |
+|---|---|
+| It forwards the port, and its address is public | OK twice, and the code |
+| It does not forward the port | Turn on UPnP, forward the port by hand (the port and the PC's address are there), or let the friend host |
+| Its own address is private (another router, or the provider's NAT) | The friend cannot reach this PC. Let the friend host, or ask the provider for a public IPv4 address |
+| No address | The host reads it from the router's status page and types it. Then the code appears |
+| No router: the PC has a public address of its own | OK. No port needs to be opened |
+
+**What the check cannot prove:** that packets from the internet arrive. The PC's firewall, the
+provider, or a router that reports a mapping but does not make it can still stop them. The screen
+says this. Only the friend's try shows that it works. When both players are behind a provider's NAT,
+no direct connection is possible.
+
+### The report (2026-12-23)
+
+**Help > Report a problem** has the last online match of the past 24 hours. The end screen of a match has
+**Copy a report** with the same text. An example:
+
+```
+Last online match:
+  Player 2 (joined)
+  Ping: 74 ms at the start, 71 ms at the end
+  Input delay: 6 ticks (50 ms), chosen by the host
+  Lost packets: 9.8% of the other player's 5120
+  Time: 41 s, 0 s of it paused; 2400 frames, 59.9 frames/s on average
+  Waits for the other player: 31, 212 ms in all, the longest 24 ms
+  State checks passed: 40
+  How it ended: desync at frame 2460
+```
+
+- **How it ended** is one of: finished, connection lost, desync with its frame, or why the match
+  did not start. "The program stopped without an end" means a crash or a killed process.
+- **What is not in it:** no IP address, no join code, no game data. `netplay::redact` replaces
+  addresses and codes in every text of the report and in everything netplay prints. The test
+  `--netplay-code-test` checks it with 300 random addresses and codes.
+- **The log** (`saves/last-run.log`, or the console) says "a player on the internet (IPv4)" in place
+  of the address. A session from the menu prints no code. A session with `--netplay-host` still
+  prints the code in the console, because the host has no other way to get it.
+
+### Results of the secret (2026-12-23)
+
+| Test | Result |
+|---|---|
+| `--netplay-code-test`: 3,000 codes, 2.4 million typos | each code reads back, each typo is found |
+| `--netplay-squat-test`: a stranger, forged packets, wrong codes, a host without the secret | passed. The stranger sent 321,040 bytes and got 14,430 back. The joiner refused the false host |
+| `--netplay-fuzz=1000000`, both sides | passed |
+| `--portmap-fuzz=300000` | passed |
+| `gcn-recomp/tools/fake_router.py` | 46 of 46 cases passed |
+| A real joiner with the code of another session | refused, with a sentence that says why |
+
+| Match with the secret | Network | State checks | Result |
+|---|---|---|---|
+| Corneria, 120 fps | localhost | 191 | in sync |
+| Katina, 60 fps | localhost | 89 | in sync |
+| Titania, 120 fps, real time | 10% loss, 30 + 20 ms lag | 202 | in sync |
+| Sauria, 60 fps, real time | 20% loss, 50 + 30 ms lag | 84 | in sync |
+
 ### What needs a real two-PC test
 
-The tests above ran on one PC over 127.0.0.1. These parts need two PCs on two networks:
+All tests above ran on one PC over 127.0.0.1, with a fake router. [online-test.md](../online-test.md)
+is the guide for the testers. Only a test on two real networks can prove these points:
 
-- Port mapping on a real router (UPnP or NAT-PMP), the public address it reports, and the
-  removal of the mapping at exit.
-- The fallback message, when the router does not map, and a port forwarded by hand.
-- The Windows Security Alert on both PCs, and the notice before it.
-- Joining by public address, by host name, and (if both have it) by IPv6.
-- The delay chosen from a real round trip, and how the match feels at that delay.
-- Two PCs with different CPUs (Intel and AMD), and builds from two compilers if possible.
-- The pause from each side, and the banner on both screens.
-- A long match on a real network: losses, a short drop of the connection, a 2-hour lease.
+| Point | How to see it |
+|---|---|
+| A real router opens the port (UPnP or NAT-PMP), and gives its true public address | The check is green, and the friend's join works |
+| The mapping goes when the game closes | The router's UPnP page has no `GameCube netplay (gcn-recomp)` after the match |
+| The advice helps when the router does not open the port | A port forwarded by hand and a typed address make a code that works |
+| A provider's NAT is found | A player on such a connection gets the red line, and the match works when the other one hosts |
+| Windows asks about the firewall once, and play works after Allow | On both PCs, on a Private and on a Public network |
+| A PC with no Allow gives a clear result | The joiner's screen says that the host did not answer |
+| The delay fits a real ping, and the controls feel right | Ping and delay from the report, and what the players say: same city, same country, another continent |
+| Real packet loss and jitter, on Wi-Fi too | Lost packets and waits from the report |
+| Two different processors (Intel and AMD) and graphics cards stay in sync | Matches to the end, with state checks passed and no desync |
+| A long match, over an hour | It goes on. The router's mapping has a limit of 2 hours, and nothing renews it |
+| A short loss of the connection | Wi-Fi off for 5 seconds: the match waits, then goes on. After 20 seconds it ends with its reason |
+| Joining by IPv6 or by host name | `--netplay-join=[<address>]:<port>/<key>` from the command line |
+| The code on the same home network | The second code on the host's screen works for a friend on the same router |
 
-#### Steps for the test (a player and a friend)
-
-Before the day:
-
-1. Both players check out the same commit of this repo and build it (`build.bat`), each from
-   their own disc.
-2. Both run `build\sfassault.exe --netplay-disc-digest=rom\<your image>` and compare the
-   16-digit digests by chat. They must be the same. If not, the discs differ.
-3. Both set the same System font (Graphics > Text) and the same aspect ratio.
-
-On the day (the player hosts, the friend joins):
-
-1. The host runs `build\sfassault.exe --netplay-host=7000 --netplay-online` from a console in
-   the project folder.
-2. The host reads the firewall notice and allows the game on Private networks.
-3. The host reads the router lines:
-   - With `give player 2 this code: FOX-...`, the host sends the code to the friend.
-   - With `the router did not forward the port`, the host forwards UDP port 7000 to the
-     address that the message names, in the router's settings. Then the host restarts step
-     1 with `--netplay-public=<the public address from the router's status page>` added,
-     and sends the friend the code it prints.
-4. The friend runs `build\sfassault.exe --netplay-join=FOX-XXXX-XXXX` with the host's code,
-   and allows the firewall. Each player plays with the controller in port 1 of their own PC
-   (the default `--netplay-pad=1`). Once, the friend first types the code with one wrong
-   character: the game must stop at once with `the code has a typo`.
-5. Both read `ping <ms>; input delay <n> ticks` in the console. Write them down.
-6. Play a versus match to its end. Then each player opens the F1 menu once in a match:
-   - The other screen must show `Player <n> paused the game`.
-   - The other player must not be able to resume it.
-   - Closing the menu must resume both.
-7. Play two more matches. One player turns off Wi-Fi for 5 seconds once during a match. The
-   game must wait and then go on (or stop after 20 s with exit code 4).
-8. Close the game on the host. The friend's game must stop too.
-9. The host checks the router's UPnP or port-forwarding page: the mapping named
-   `GameCube netplay (gcn-recomp)` must be gone.
-10. Swap roles and repeat steps 1 to 6 once.
-
-Send these back in the issue (#36), without any files from `saves\` or `build\`:
-
-- The two consoles' `[netplay]` lines, both PCs (copy them as text).
-- The ping and delay, and how the controls felt (lag, stutter).
-- Whether the router mapped the port, and which method (UPnP or NAT-PMP).
-- Any `desync at frame N` line, and the two PCs' CPUs and Windows versions.
+**The first test.** One player hosts, and the other joins with the invite only. They get no other help. Then
+they change roles. They play a match to its end each time, pause once from each side, and send both
+reports.

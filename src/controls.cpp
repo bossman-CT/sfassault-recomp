@@ -111,18 +111,19 @@ void aim(int port, PadState& p) {
         r.gy = g_gyro_test.y;
         input_ports::set_raw(0, r);
     }
-    const Mode m = game_mode::of_player(port);
+    const int player = game_mode::player_of_port(port);
+    const Mode m = game_mode::of_player(player);
     if (g_modelog) {
-        const Controls c = game_mode::controls_of(port);
+        const Controls c = game_mode::controls_of(player);
         if (m != g_last[port] || c != g_last_controls[port])
-            fprintf(stderr, "[sfassault] player %d: %s, %s (frame %u)\n", port + 1, game_mode::name(m), game_mode::name(c),
+            fprintf(stderr, "[sfassault] player %d: %s, %s (frame %u)\n", player + 1, game_mode::name(m), game_mode::name(c),
                     (unsigned)gx::g_frames_submitted.load());
         g_last[port] = m;
         g_last_controls[port] = c;
     }
     // Modern (onfoot_modern.cpp) rebuilds the C-stick first, up on the right stick being up on
     // the C-stick, so the flip below means the same with either scheme.
-    const Controls c = m == Mode::OnFoot || m == Mode::Landmaster || m == Mode::OnWing ? game_mode::controls_of(port)
+    const Controls c = m == Mode::OnFoot || m == Mode::Landmaster || m == Mode::OnWing ? game_mode::controls_of(player)
                                                                                          : Controls::Unknown;
     unsigned want = onfoot_modern::apply(port, p, m == Mode::OnFoot && c == Controls::DualStick);
     // The mouse in the Arwing and the Landmaster, and each mode's gyro (vehicle_aim.cpp), onto

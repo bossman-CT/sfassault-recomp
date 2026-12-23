@@ -185,14 +185,16 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       ([overlays.md](dev/overlays.md), #228). The object viewer and the free camera are not.
 - [ ] Online versus, delay-based lockstep (#36). Phase 1 found that two instances fed the same
       inputs stay identical, at any internal resolution and aspect ratio
-      ([netplay.md](dev/netplay.md)). Phase 2 is done: two instances on one PC play versus
+      ([netplay.md](dev/netplay.md)). Retested on all 12 stages for a public test version, with
+      one desync found and fixed (#276). Phase 2 is done: two instances on one PC play versus
       matches in lockstep over localhost, with no desync, also under simulated packet loss and
       lag (`--netplay-host`, `--netplay-join`, `tools\netplay.ps1`). Phase 3 is built: two PCs
-      play by direct address or a join code (`FOX-XXXX-XXXX`, no server), with a build ID
+      play by a join code that holds a secret (no server), with a build ID
       from the source, a disc digest that matches .iso and .ciso, router port mapping (UPnP,
       NAT-PMP), a delay from the measured ping, a shared pause, shared catch-up jumps that keep
-      120 fps in real time, and checks on every packet. It waits for a real two-PC test (steps
-      in [netplay.md](dev/netplay.md)). Phase 4 (a menu with host and join) is still to do
+      120 fps in real time, and checks on every packet. It waits for a real test on two networks
+      ([guide for testers](online-test.md), and what to prove in [netplay.md](dev/netplay.md)). Phase 4, a menu to host and join with
+      one code, is built. A normal build hides it until the test version is approved (#276)
 
 ## Milestone 6: Other versions
 

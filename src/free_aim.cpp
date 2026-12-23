@@ -215,8 +215,8 @@ void mouse_buttons(Host& h, const input_ports::Raw& r, PadState& p) {
 void apply(int port, PadState& p, uint8_t cstick_x, uint8_t cstick_y) {
     if (port < 0 || port > 3) return;
     Host& h = g_host[port];
-    const bool on = camera_free_now() && p.connected && game_mode::of_player(port) == game_mode::Mode::OnFoot &&
-                    game_mode::controls_of(port) == game_mode::Controls::DualStick;
+    const bool on = camera_free_now() && p.connected && game_mode::of_player(game_mode::player_of_port(port)) == game_mode::Mode::OnFoot &&
+                    game_mode::controls_of(game_mode::player_of_port(port)) == game_mode::Controls::DualStick;
     const auto now = std::chrono::steady_clock::now();
     const float dt = h.on ? std::clamp(std::chrono::duration<float>(now - h.last).count(), 0.0f, 0.1f) : 0.0f;
     h.last = now;
