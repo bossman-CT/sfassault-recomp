@@ -950,12 +950,17 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     const float reach3 = target >= 0 ? std::sqrt((aim.x - pos.x) * (aim.x - pos.x) + (aim.y - pos.y) * (aim.y - pos.y) +
                                                  (aim.z - pos.z) * (aim.z - pos.z))
                                      : 1e9f;
+    // Some rules (Homing Launcher Clash) give every player one weapon with no limit in place of the blaster.
+    const bool only = hand != 0 && ammo(me, hand) < 0;
     auto usable = [&](int id) {
         if (id <= 0 || target < 0 || !b.sight) return false;
         const Weapon w = weapon_of(id);
-        // The better skills use a weapon that does not blast at any range, but one with a scope not close by (#274). At
-        // an Arwing in the air nothing blasts near the bot. What is thrown does not get there.
-        if (hunts && w.blast == 0.0f && !w.thrown) return reach3 < w.range && (!w.scoped || reach3 > 25.0f);
+        if (only && id == hand) return reach3 < w.range && (w.blast == 0.0f || reach3 > w.blast + 4.0f);
+        // A weapon with a scope fires only through it, and the bot does not use scopes.
+        if (w.scoped) return false;
+        // The better skills use a weapon that does not blast at any range (#274). At an Arwing in the air nothing
+        // blasts near the bot. What is thrown does not get there.
+        if (hunts && w.blast == 0.0f && !w.thrown) return reach3 < w.range;
         if (hunts && air) return !w.thrown && reach3 > w.blast + 10.0f && reach3 < w.range;
         return reach3 > 25.0f && reach3 < 60.0f && std::fabs(aim.y - pos.y) < 3.0f;
     };
@@ -967,11 +972,11 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         for (int w = 1; w < kWeapons; w++) {
             if (ammo(me, w) <= 0 || !usable(w)) continue;
             const Weapon g = weapon_of(w);
-            const float value = (g.rapid ? 3.0f : g.scoped ? 1.0f : g.thrown ? 1.5f : air ? 4.0f : 2.0f) + (w == hand ? 0.5f : 0.0f);
+            const float value = (g.rapid ? 3.0f : g.thrown ? 1.5f : air ? 4.0f : 2.0f) + (w == hand ? 0.5f : 0.0f);
             if (value > top) top = value, want = w;
         }
         const bool harm = !hunts || gun.blast > 0.0f || gun.thrown || gun.scoped;
-        if (want < 0 && hand != 0 && harm && (reach3 < 20.0f || std::fabs(aim.y - pos.y) > 5.0f)) want = 0;
+        if (want < 0 && hand != 0 && !only && harm && (gun.scoped || reach3 < 20.0f || std::fabs(aim.y - pos.y) > 5.0f)) want = 0;
     }
     if (hand != 0 && !usable(hand)) fire = false;
     if (changes_weapon(me)) fire = false;

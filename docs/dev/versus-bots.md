@@ -91,9 +91,11 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
       60 units away and within 3 units of its height. Some picked weapons blast: in the tests
       the bot hurt itself with them at 12 units, and with shots that hit a slope or a wall near it.
     - Hard and Expert follow that rule for weapons that blast or that are thrown. They use a
-      weapon that does not blast at every range up to its own, but one with a scope only from 25 units.
+      weapon that does not blast at every range up to its own.
+    - A weapon with a scope fires only through its scope (X). The bots do not use scopes, so they
+      leave such a weapon and go back to the blaster.
     - The choice: weapons that fire while the button is held first, then homing and other shots,
-      then thrown ones, then scoped ones. The bot holds the button for the first kind.
+      then thrown ones. The bot holds the button for the first kind.
     - On Single Stick a push of the C-stick goes to the next weapon. The bot pushes until the
       weapon that it wants is in hand. It goes back to the blaster when the opponent is closer
       than 20 units or more than 5 units above or below, if the weapon in hand can hurt it there.
@@ -567,6 +569,8 @@ Normal bot as player 1, which fights back.
 | Katina, bot | before | 155, 206, 149 | 170 | 2.0 | 27 % | 50 % | 46 % |
 | | after | 368, 881, 435 | 562 | 3.0 | 55 % | 10 % | 47 % |
 
+- These matches come from before the last change: the bots leave scope weapons alone. One more match each with it gave
+  290 hits on Corneria (recorded) and 489 on Katina.
 - The matches are short (17 to 89 s of play on foot), so the spread is large. On Corneria with the recorded player and on
   Katina, the worst match after the change has more hits than the best match before it.
 - A match on Katina is over sooner: 51 s on average, 68 s before.
@@ -613,7 +617,9 @@ Corneria (0.47 before).
 - **Items:** the bot knows only what each item type did when a bot took it before (heals,
   arms, other). An item more than 6 units above or below is left. It does not know which
   weapon an item gives, so it values every item that arms the same.
-- **Scope:** the bot does not look through a weapon's scope (X).
+- **Scope:** the bot does not look through a weapon's scope (X), and such a weapon does not fire
+  without it. So with the Sniper Showdown rules, where the rifle is the only weapon, the bots move but
+  do no harm.
 - **Weapon change:** only with Single Stick (the Guest's). Dual Stick uses the C-stick to aim.
 - **Vehicles:** the bot does not enter vehicles. In a vehicle it holds the pad neutral.
 - **Teams:** the bot attacks any other player, also a team mate.
