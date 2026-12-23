@@ -50,6 +50,15 @@ frame's display-list buffer is running low. The game's stores are untouched, so 
 always hold its own value. At Original nothing more runs. Unlimited multiplies by 1000, which
 puts every range past the far plane (50,000 units), so nothing is cut or faded by distance.
 
+At 8x a model of the scenery also stays while the player can see it (issue #195, "Three marks in
+versus", below). Its range is then at least the distance at which its radius is 0.02 of half the view
+across (`kSeenSize`, 19 pixels at 1080p). The rule does not apply to the sea, whose grid of cells ends
+by the distance itself. It also does not apply to a model that the game draws only from some distance on.
+
+The share that the game computes is distance / (range + radius). This holds to 0.1% for all the scenery's
+drawers but the sea's (measured on 123,000 shares). So a share changes less than the range does when the
+radius is large next to it: a tower of radius 126 has a range of 17 at the game's distance in a match.
+
 ## The display-list buffer
 
 The game builds each frame's draws in a display-list buffer: 3 MB, split into two halves of
@@ -160,7 +169,8 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
 - **The bar.** The models in view, the one worth the most first, fit in 90% of the room down to some
   worth. That is the bar. A model that comes into view above it is drawn from its first frame; one
   below it is held back from its first frame. So a camera turn changes nothing on the screen but what
-  the turn itself brings. After a camera cut the bar of the last view says nothing about the new one.
+  the turn itself brings. If the room is full, a large model still comes in if the models that are
+  not large can make place for it, and the next frame they do. After a camera cut the bar of the last view says nothing about the new one.
   So for 3 frames after much came into view at once the choice is made anew, without a fade.
 - **A new scene.** Most of the view, by its cost, came in one frame: a mission starts, or the camera
   cuts. The room and the costs are then measured afresh, from the frames of this scene only. After 12
@@ -172,6 +182,17 @@ slider's whole distance. Widescreen culling, the other user of the second pass, 
     half a second later the room is about double.
   - For 5 s after the choice the models from 0.1 on stay. Until then late frames are not lateness. This
     ends if the guest thread or the frames take more than 1.25 times the frame.
+- **Past the slider's range.** A model that is there only because the player can still see it
+  (`longer_range`) counts for half its worth, and never as large. So it goes before the models within
+  the slider's range.
+- **The last to come.** The models past the slider's range, and those worth 0.025 or less, come only
+  while all that is worth more fits in 60% of the room. The rest of the room takes up a slow moment.
+- **A little too much.** More than the room, but less than the 20% of the next rule: the models worth
+  the least go a few at a time. That is 3% of the room each 0.2 s, only models worth less than 0.1, and
+  each fades over 1 s. Before, they all went in one step.
+- **Large and behind.** When the thread is behind, a step takes large models only down to 1.2 times the
+  room. The room is an estimate, and one slow moment does not take a building away. If the frames stay
+  late, the limit (below) still takes them.
 - **Large and cheap.** A model of 0.3 or more on the screen that costs 0.12 ms or less is always
   drawn when it comes into view, up to 0.4 ms for all of them. In a versus match the game alone
   fills the frame, and 1 ms made it slower.
@@ -253,10 +274,18 @@ For testing:
   and the extra drawing's time. Then `bar` the bar, the time of the walk and of the models that fade
   (ms); `view` the models in view, those drawn, the area of both, and the large ones in view and
   drawn; `gone` and `back` those that went and came while in view (count, then
-  `object.key:size:us:frames in view`); and `models` those whose fade changed (count, then `object.key:fade`).
+  `object.key:size:us:frames in view`, with `:far` after a model past the slider's range); and `models` those whose fade changed (count, then `object.key:fade`).
 - `SFASSAULT_ADAPTIVE_REPLAY=<such a log>` uses the log's factors and the fades of its objects and
   models for each guest frame, whatever the option or the pace. An unpaced run of the same replay
   then dumps a paced run's frames, without the dumps' cost changing what was chosen.
+- `SFASSAULT_SHARE_LOG=<from>:<to>:<every>:<file>` writes a line for each share that the second pass
+  asks for, in every so many guest frames of that range. It shows why a model is not drawn, and what two
+  rules draw. The fields: the record's factor, its share for a simpler model, its least share and its
+  flags; the frame, the object, the key (FFFFFFFF for a group) and the caller; x, y, z, the radius, the
+  distance and the size on the screen; the range at the game's distance; the game's own share, the
+  share at the setting, and the share used (-1: not drawn).
+- `SFASSAULT_SEEN_SIZE=<size>` replaces the 0.02 at which a model may go at 8x. 0 turns the rule off,
+  and 0.001 draws nearly everything, as a reference.
 - `SFASSAULT_ADAPTIVE_ACTORS=<hex callbacks, comma-separated>` replaces the list of actor
   callbacks, to see what a callback draws.
 - gcn-recomp's `GCN_FAST_UNTIL=<seconds>` runs unpaced up to that virtual time and paced
@@ -486,6 +515,75 @@ and no large model goes, in both.
 The picture does not change when the choice does not matter: with everything drawn, 42 frames of the
 versus recording and 58 of mission 7 (`20261222-034215`) are the same before and after, and so are all
 state hashes. Unpaced, the versus replay takes 48 s, not 59.
+
+### Three marks in versus (issue #195)
+
+The player marked pop-in three times in a match on Corneria (recording `20261223-083646`): in the overview
+before the start (guest frame 8,373), and twice in the Arwing (13,172 and 15,256). Settings: 120, 8x,
+Adaptive on, internal scale 4, 16:9. Causes, with `SFASSAULT_SHARE_LOG` and `SFASSAULT_ADAPTIVE_LOG`:
+
+| Cause | Marks | What the player sees |
+|---|---|---|
+| **Groups.** The game first tests a group of places with one sphere (`fn_80068ABC`), and then each place. When the camera came near the sphere, the second pass took the whole group as drawn by the game. The game draws only its near places. | 1, 2, 3 | 18 of the 26 trees of an object go in one frame (8,248). Models of 1.27, 0.74 and 0.59 of half the view go and come. |
+| **The end of the 8x range.** The range is the scene's distance times a factor of the model, and in a match with four views the distance is short. | 1, 2, 3 | Models of up to 0.63 come at its end. |
+| **The budget, all at once.** Adaptive did nothing until 20% too much was drawn, and then took all of it away. | 1 | 103 to 135 small models go within 1/8 s, 1 to 4 s before the mark. |
+| **The budget, too late.** A model that came into view while the room was full was held back for 1 to 3 s, however large it was. | 2, 3 | A building comes at 1.05 to 1.22 of half the view. |
+
+No model on Corneria changes to a simpler one, or is drawn only from some distance on: those fields of the
+records are 0 there. The game draws the overview as one view, so its range is longer than in the match.
+
+Fixes: a near group no longer counts as drawn by the game, so each place is asked for by itself. At 8x a model
+stays while it can be seen ("What the setting does"). And Adaptive has the rules "Past the slider's range",
+"The last to come", "A little too much", "Large and behind" and the one for large models in "The bar".
+
+At a fixed 8x (Adaptive off), against a run that draws nearly everything (`SFASSAULT_SEEN_SIZE=0.001`),
+models of 0.02 or more:
+
+| Window (guest frames) | Missing a frame, before | after | Area missing, before | after | Go or come, before | after |
+|---|---|---|---|---|---|---|
+| 1: 8,000-8,400 | 35 | 0 | 2.1% | 0% | 18 | 0 |
+| 2: 12,600-13,260 | 53 | 14 | 7.0% | 0.03% | 50 | 11 |
+| 3: 14,650-15,300 | 63 | 11 | 4.2% | 0.02% | 15 | 16 |
+
+What is left after the fix are cells of the sea, and trees at the size of 0.02 itself.
+
+**Adaptive, at the same speed of the PC.** The PC's speed changes from run to run: the game's own time a frame
+in a match is 4.2 to 5.9 ms. So two paced runs do not compare the rules. For this table a test build took
+the game's own time of each guest frame from the log of a paced run, and a fixed cost for each model. Then
+only the rule differs. Models of 0.012 or more that the range or Adaptive leaves out:
+
+| | Area missing, before | after | Models of 0.2+ that go or come, before | after |
+|---|---|---|---|---|
+| Fast PC (4.3 ms), mark 1 | 1.0% | 0.6% | 2 | 0 |
+| mark 2 | 3.8% | 0.9% | 14 | 1 |
+| mark 3 | 4.8% | 1.7% | 10 | 5 |
+| Slow PC (4.9 ms), mark 1 | 2.1% | 1.0% | 3 | 1 |
+| mark 2 | 7.1% | 2.5% | 28 | 10 |
+| mark 3 | 10.2% | 7.2% | 40 | 43 |
+
+At mark 1 the most models that go within 1/8 s are 96 and 98 before, 13 and 10 after. In the slow run at mark
+3 the models of 0.5+ that go or come are 7 before and 0 after. On the versus recording `20261220-003536` in
+a slow run, 12 large models go before (up to 0.53, back at up to 1.88), and 6 after (up to 0.35).
+
+**Paced runs**, 120, internal scale 4, 16:9, before and after in turn:
+
+| | Before | After |
+|---|---|---|
+| Versus `20261220-003536`, 20,400-22,300 (5 runs each) | 115.8-116.5 fps, p99 10.2-12.3 ms | 116.2-116.7 fps, p99 9.7-11.0 ms |
+| Large models within the slider's range that go there, a minute | 114, 0, 19, 212, 129 | 0, 0, 4, 38, 0 |
+| Mission 7 `20261222-210136`, 30,600-39,600 (1 run, 2 runs) | 116.1 fps, p99 11.5 ms, 2 a minute | 116.2 and 116.4 fps, p99 11.4 and 11.0 ms, 0 a minute |
+| Mark 1 (4 runs each) | 112.1-116.9 fps, 95 to 122 models in 1/8 s | 112.8-116.7 fps, 20, 21, 60 and 103 in 1/8 s |
+
+The mission 7 runs, three of the versus runs and two of the runs at mark 1 are from the build with `kSmall`
+at 0.05. It is 0.025 now, because at 0.05 the top of a tower stayed away.
+
+Limits: the time for all of this is what the game leaves of the frame. At mark 1 the trees need about 1.8 ms more
+than there is at 120, so the smallest still go, but a few at a time and with a fade. If the PC has a
+slow moment (5.9 ms and more for the game alone), large models still go, before and after alike: 21% of the area
+was missing at mark 2 in such a run.
+
+The game's state is the same: `GCN_STATE_HASH` at 8x and at Original (51 lines, to frame 15,300), and the
+regression routes at Original (607 frames).
 
 ### Measured
 
