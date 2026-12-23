@@ -13,6 +13,7 @@ namespace bot_nav {
 struct Vec3 {
     float x = 0, y = 0, z = 0;
 };
+constexpr int kFeelers = 6;
 
 // What a bot asks for, set each update.
 struct Request {
@@ -21,6 +22,12 @@ struct Request {
     Vec3 goal;           // a point to walk to: an opponent's or an item's position
     bool has_look = false;
     Vec3 look;           // a point to test the line of sight to (an opponent's chest)
+    uint32_t vehicle = 0;  // the vehicle that the pilot rides: the way and the rays start there (issue #275)
+    float height = 0.0f;   // in a vehicle: its position is this far above the floor
+    bool wide = false;     // a way for a vehicle on the ground: no jumps, and room at the sides
+    int feelers = 0;       // rays from the vehicle: a unit direction and a length each
+    Vec3 feel[kFeelers];
+    float feel_len[kFeelers] = {};
 };
 
 // The answer, from the bot's last pilot update.
@@ -34,6 +41,7 @@ struct Route {
     bool drop = false;    // the step to `next` drops off a ledge
     float left = 0.0f;    // path length to the goal (or to the end of the partial path)
     bool sight = false;   // the ray to `look` reaches it
+    float feel[kFeelers] = {};  // how far each feeler gets: its length when it hits nothing
     int cells = 0;        // cells in the map, for the log
     int rays = 0;         // rays cast in the last update
 };

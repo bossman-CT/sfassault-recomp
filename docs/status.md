@@ -152,8 +152,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       a charged shot, the target and the items by value (#184). The bots press START
       themselves on the result screen between rounds (#212). Step 5 is done: Hard and Expert
       attack more: they close in, keep after an opponent, shoot on their way and shoot at
-      vehicles (#274). Still to do: driving vehicles, netplay, teams, scope weapons and the
-      CPU's character
+      vehicles (#274). Step 6 is done: the bots get into a free Arwing or Landmaster near
+      them and fight with it (#275). Still to do: netplay, teams, scope weapons and the CPU's
+      character
 - [x] Cheats: infinite health, ammo, bombs, boost and lives (Cheats > Gameplay, #227), and
       unlock everything: missions, medals, bonus extras and versus content (Cheats > Unlocks,
       #203 and #227)

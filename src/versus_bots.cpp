@@ -30,8 +30,8 @@
 //   it pitches its aim at the opponent, closes in to the skill's range, dodges to the side,
 //   and shoots when its aim is close. When it does not move, or gets no closer on its path,
 //   it tells bot_nav, which closes that step. It changes to a picked weapon that suits the range
-//   (on Single Stick a push of the C-stick goes to the next one). In a vehicle, paused, or with no
-//   pilot it holds the pad neutral. It plays with the controller setting of its profile (Guest:
+//   (on Single Stick a push of the C-stick goes to the next one). Paused, or with no
+//   pilot, it holds the pad neutral. It plays with the controller setting of its profile (Guest:
 //   Single Stick).
 // - The attack (Hard and Expert; issue #274). Before, the bots went for items in more than half of
 //   a match, stood still in range, and on a path shot only when the path happened to point at
@@ -39,6 +39,10 @@
 //   straight at one in sight, move to and fro in range, and turn to it for a few shots on a path.
 // - An opponent in a vehicle (#274) is where the vehicle is: the pilot's own position stays where the
 //   pilot got in. The better skills stop and aim up at an Arwing, with the whole lead.
+// - Vehicles (#275). A free vehicle that is near enough for the skill comes before the opponent and the items
+//   (choose_ride). The bot walks to it, faces it and presses Z when the game offers it. bot_vehicle.cpp drives:
+//   the Arwing by rays about it, the Landmaster on bot_nav's map. The bot gets out when the vehicle is nearly
+//   destroyed (its pilot goes down with it) and when a Landmaster stays stuck.
 // - Skill (Easy, Normal, Hard, Expert; issue #184) changes the reaction delay (how old the
 //   opponent positions it acts on are) and how much of it the bot makes up for, the aim error,
 //   the fire rate, the lead, how often it rolls and whether a hit or a lock on it makes it roll,
@@ -55,6 +59,7 @@
 // docs/dev/free-aim.md. See docs/dev/versus-bots.md.
 // SFASSAULT_BOT_LOG=1 prints what each bot sees and does, twice a second.
 #include "bot_nav.h"
+#include "bot_vehicle.h"
 #include "frame_rate.h"
 #include "game_mode.h"
 #include "gx/render.h"
@@ -84,15 +89,16 @@ auto& s_count = settings::slider("game.versus_bots", "Game/Versus", "Versus bots
                     .help("Computer players for versus, on empty controller ports from port 2. The original game "
                           "has none. This is the number at the start of each versus session; on Select Player, "
                           "player 1's R adds one and L removes one, until the title or the main menu. Each bot "
-                          "joins Select Player by itself. Bots fight on foot only: they find their way round the "
-                          "stage and pick up weapons, but do not use vehicles. Off in online play. 0 plays as the "
-                          "original until you add one.");
+                          "joins Select Player by itself. Bots find their way round the stage, pick up weapons, and "
+                          "get into an Arwing or a Landmaster that is free and near. Off in online play. 0 plays as "
+                          "the original until you add one.");
 auto& s_skill = settings::choice("game.bot_skill", "Game/Versus", "Bot skill", {"Easy", "Normal", "Hard", "Expert"}, 2)
-                    .help("How well the bots aim, move and choose. Easy reacts late, misses often and shoots "
-                          "slowly. Hard reacts quickly, aims well, closes in, keeps after an opponent that it saw "
-                          "and rolls away when hit. Expert reacts at once, comes closer still, rolls when hit or "
-                          "locked on and goes for the weakest opponent. When you are the only person in the match, "
-                          "Hard and Expert go for you first, also when you are in a vehicle.");
+                    .help("How well the bots aim, move and choose. Easy reacts late, misses often, shoots slowly and "
+                          "seldom takes a vehicle. Hard reacts quickly, aims well, closes in, keeps after an opponent "
+                          "that it saw, rolls away when hit and takes a vehicle when one is near. Expert reacts at "
+                          "once, comes closer still, rolls when hit or locked on and goes for the weakest opponent. "
+                          "When you are the only person in the match, Hard and Expert go for you first, also when "
+                          "you are in a vehicle.");
 
 const bool g_log = getenv("SFASSAULT_BOT_LOG") != nullptr;
 // For the measures (docs/dev/versus-bots.md, "Measures"), not for play:
@@ -235,14 +241,16 @@ struct Skill {
     float lead;        // 0 to 1: how much it aims ahead of a moving opponent, for a shot without a lock
     float prefer;      // units: how much nearer player 1 seems when player 1 is the only person in the match (#205)
     float press;       // units: with the opponent in sight it closes in to this distance (#274)
+    float ride_range;  // units: the farthest free vehicle that it goes for (#275)
+    float ride_want;   // 0 to 1: the chance that it wants one, drawn again every 20 s
     float chase;       // 0 or 1: on a path with the opponent in sight it turns to it for a few shots, then walks on (#274)
 };
 // Append new skills at the end: game.bot_skill keeps the index, so a saved value keeps its meaning.
 constexpr Skill kSkills[] = {
-    {0.50f, 10.0f, 1.10f, 14.0f, 2.0f, 25.0f, 0.25f, 0.0f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 45.0f, 0.0f},   // Easy
-    {0.25f, 5.0f, 0.55f, 10.0f, 3.0f, 40.0f, 0.4f, 0.0f, 6.0f, 0.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 35.0f, 0.0f},    // Normal
-    {0.08f, 1.2f, 0.22f, 10.0f, 5.0f, 70.0f, 0.5f, 0.5f, 4.0f, 0.5f, 10.0f, 0.5f, 0.0f, 0.6f, 60.0f, 16.0f, 1.0f},    // Hard
-    {0.04f, 0.5f, 0.14f, 10.0f, 6.0f, 90.0f, 0.6f, 1.0f, 4.0f, 0.9f, 20.0f, 1.0f, 1.0f, 1.0f, 100.0f, 12.0f, 1.0f},    // Expert
+    {0.50f, 10.0f, 1.10f, 14.0f, 2.0f, 25.0f, 0.25f, 0.0f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 45.0f, 20.0f, 0.1f, 0.0f},   // Easy
+    {0.25f, 5.0f, 0.55f, 10.0f, 3.0f, 40.0f, 0.4f, 0.0f, 6.0f, 0.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 35.0f, 40.0f, 0.4f, 0.0f},    // Normal
+    {0.08f, 1.2f, 0.22f, 10.0f, 5.0f, 70.0f, 0.5f, 0.5f, 4.0f, 0.5f, 10.0f, 0.5f, 0.0f, 0.6f, 60.0f, 16.0f, 90.0f, 1.0f, 1.0f},    // Hard
+    {0.04f, 0.5f, 0.14f, 10.0f, 6.0f, 90.0f, 0.6f, 1.0f, 4.0f, 0.9f, 20.0f, 1.0f, 1.0f, 1.0f, 100.0f, 12.0f, 120.0f, 1.0f, 1.0f},    // Expert
 };
 constexpr const char* kSkillNames[] = {"Easy", "Normal", "Hard", "Expert"};
 constexpr int kSkillCount = (int)(sizeof(kSkills) / sizeof(kSkills[0]));
@@ -266,6 +274,7 @@ struct Stats {
     int walk_sight = 0;                   // updates on a path with its target in sight within 80 units
     int off_aim = 0, rolling = 0;         // of in_sight: its aim is too far off to shoot, it rolls
     int near_p1 = 0;                      // updates within 80 units of player 1
+    int ride_shots = 0;  // its shots in a vehicle
     int ride = 0, ride_taken = 0, ride_damage = 0, ride_lost = 0;  // updates in a vehicle, and the hits on it
     int ride_hp = 0;
     uint32_t ride_obj = 0;
@@ -342,6 +351,14 @@ struct Bot {
     int their_lock = 0;        // updates that its target has held a lock
     int seen_wait = 0;  // the time that it goes on after an opponent that it saw, before it looks for items
     int burst = 0, burst_shots = 0, burst_wait = 0;  // on a path: turned to its opponent for a few shots
+    uint32_t ride_goal = 0;    // the free vehicle that it goes for (#275)
+    Vec ride_at;
+    int ride_look = 0, ride_time = 0, ride_near = 0, ride_noway = 0;  // to the next look for one; how long on its way, beside it, without a way
+    int ride_throw = 0, ride_press = 0, ride_pause = 0;
+    bool ride_wants = false;
+    bot_vehicle::Driver driver;  // in a vehicle
+    uint32_t ride_off = 0;     // one that it gave up on, and for how long it leaves it
+    int ride_off_wait = 0;
     bool charging = false;     // holds fire to charge the blaster
     int charge_time = 0;
 };
@@ -369,6 +386,8 @@ Vec pilot_pos(uint32_t pilot) { return {peekf(pilot + kPilotPos), peekf(pilot + 
 // Landmaster (game_mode.h). Its position is at +0x70, as a pilot's.
 constexpr uint32_t kPilotRide = 0x100, kRideHealth = 0xE8;  // the vehicle, and its health (the s16 at +0xEA)
 constexpr uint8_t kKindArwing = 6;
+constexpr float kArwingShot = 555.6f, kArwingRange = 100.0f;  // units a second, units
+constexpr int kLandmasterLevel = 20;                         // its shell in the table of shots
 uint32_t ride_of(uint32_t pilot) {
     const uint32_t v = peek(pilot + kPilotRide);
     return v >= 0x80000000u && v < 0x81800000u && (v & 3) == 0 ? v : 0;
@@ -376,9 +395,9 @@ uint32_t ride_of(uint32_t pilot) {
 int kind_of(uint32_t obj) { return obj ? (int)(peek(obj + 4) >> 24) : 0; }
 int ride_health(uint32_t ride) { return (int)(int16_t)(peek(ride + kRideHealth) & 0xFFFF); }
 
-// Where the bot goes: to its opponent, or to an item.
+// Where the bot goes: to its opponent, an item or a free vehicle.
 struct Goal {
-    enum Kind { None, Opponent, Item } kind = None;
+    enum Kind { None, Opponent, Item, Vehicle } kind = None;
     Vec at;
 };
 // The items: game objects of kind 9 whose update function is fn_80023498. The type is the u16
@@ -448,14 +467,19 @@ struct Weapon {
     bool rapid = false, scoped = false;  // fires while the button is held; has a scope
     bool thrown = false;
 };
-Weapon weapon_of(int id) {
+Weapon shot_of(uint32_t level) {
     Weapon w;
-    if (id <= 0 || id >= kWeapons) return w;
-    const uint32_t e = 0x8022BB20 + 36u * (uint32_t)id, shot = 0x802A3050 + 40u * (peek(e + 8) >> 8 & 0xFF);
+    const uint32_t shot = 0x802A3050 + 40u * level;
     const float speed = (float)half(shot) / 3.6f, range = (float)half(shot + 2);
     if (speed > 1.0f) w.speed = speed;
     if (range > 1.0f) w.range = range;
     w.blast = (float)half(shot + 6);
+    return w;
+}
+Weapon weapon_of(int id) {
+    if (id <= 0 || id >= kWeapons) return Weapon();
+    const uint32_t e = 0x8022BB20 + 36u * (uint32_t)id;
+    Weapon w = shot_of(peek(e + 8) >> 8 & 0xFF);
     w.rapid = (peek(e + 32) & 0x02) != 0, w.scoped = (peek(e + 32) & 0x10) != 0;
     w.thrown = (peek(e + 8) & 0xFF) != 0;
     return w;
@@ -578,8 +602,125 @@ Goal choose_goal(int port, Bot& b, const Skill& k, uint32_t me, const Vec& pos, 
     return g;
 }
 
+// The free vehicle to go for (#275), if one is near enough for the skill. A vehicle comes before an opponent and items, but
+// not before an opponent close by. It gives up on one after 20 s, after 5 s
+// beside it, or after 4 s without a way to it.
+bool choose_ride(int port, Bot& b, const Skill& k, const Vec& pos, float best, bool way, int dt, float fps) {
+    b.ride_look = std::max(0, b.ride_look - dt), b.ride_throw = std::max(0, b.ride_throw - dt);
+    b.ride_off_wait = std::max(0, b.ride_off_wait - dt);
+    if (!b.moved) return false;
+    if (b.ride_throw == 0) b.ride_throw = (int)(20.0f * fps), b.ride_wants = rnd(b) < k.ride_want;
+    if (b.ride_look == 0) {
+        b.ride_look = std::max(1, (int)(0.2f * fps));
+        bot_vehicle::Vehicle list[16];
+        const int n = bot_vehicle::free_ones(list, 16);
+        uint32_t pick = 0;
+        float top = 1e9f;
+        for (int i = 0; i < n; i++) {
+            const bot_vehicle::Vehicle& v = list[i];
+            if (v.obj == b.ride_off && b.ride_off_wait > 0) continue;
+            if (v.health * 4 < v.full) continue;  // nearly destroyed
+            const float d = std::hypot(v.x - pos.x, v.z - pos.z) + 2.0f * std::fabs(v.y - pos.y);
+            // Another bot is nearer to it on its way there.
+            bool other = false;
+            for (int j = 0; j < 4; j++)
+                if (j != port && g_bots[j].started && g_bots[j].ride_goal == v.obj) other = true;
+            if (other && v.obj != b.ride_goal) continue;
+            const bool same = v.obj == b.ride_goal;
+            if (!same && (!b.ride_wants || d > k.ride_range || (best < kNear && d > best))) continue;
+            const float cost = same ? 0.6f * d : d;
+            if (cost < top) top = cost, pick = v.obj, b.ride_at = {v.x, v.y, v.z};
+        }
+        if (pick != b.ride_goal) {
+            b.ride_time = 0, b.ride_near = 0, b.ride_noway = 0;
+            if (g_log) fprintf(stderr, "[bots] port %d: goes for vehicle %08X (%.0f units) at %.1f %.1f %.1f\n", port + 1, pick, top, b.ride_at.x, b.ride_at.y, b.ride_at.z);
+        }
+        b.ride_goal = pick;
+    }
+    if (!b.ride_goal) return false;
+    b.ride_time += dt;
+    b.ride_noway = way ? 0 : b.ride_noway + dt;
+    if (b.ride_time > (int)(20.0f * fps) || b.ride_near > (int)(5.0f * fps) || b.ride_noway > (int)(4.0f * fps)) {
+        if (g_log) fprintf(stderr, "[bots] port %d: gives up on vehicle %08X\n", port + 1, b.ride_goal);
+        b.ride_off = b.ride_goal, b.ride_off_wait = (int)(30.0f * fps), b.ride_goal = 0;
+        return false;
+    }
+    return true;
+}
+
 // Ports (bits) at the last update: those a controller or a script holds, and the bots'.
 uint8_t g_taken = 0, g_taken_next = 0, g_bot_ports = 0, g_bot_ports_next = 0;
+
+// In a vehicle (#275): the driver (bot_vehicle.cpp) flies or drives it at the target. It gets out of a Landmaster that is
+// stuck, and of a vehicle that is nearly destroyed: the pilot goes down with it.
+struct Prey {
+    bool any = false, person = false;
+    Vec aim;             // with the lead, at the middle of its body
+    uint32_t ride = 0;
+    float best = 0.0f;   // units away
+    int health = 0;
+};
+void drive(int port, Bot& b, const Skill& k, uint32_t me, uint32_t own, const Vec& pos, const Prey& t, const Weapon& gun, uint32_t frame, int dt, float fps,
+           PadState& p) {
+    auto updates = [&](float s) { return std::max(1, (int)std::lround(s * fps)); };
+    bot_vehicle::View v;
+    v.me = bot_vehicle::ride(me);
+    v.fps = fps, v.dt = dt, v.chance = rnd(b), v.fire_gap = k.fire_gap;
+    v.has_target = t.any, v.range = std::min(gun.range, 2.0f * kLockRange);
+    bot_nav::Request req;
+    req.pilot = me;
+    if (t.any) {
+        // The aim wanders about the target, up to the skill's error, as on foot.
+        b.wander += 0.05f * b.wander_speed * (float)dt * (60.0f / fps);
+        if (rnd(b) < 0.01f) b.wander_speed = 0.5f + rnd(b);
+        const float turn = k.aim_error * std::sin(b.wander) / kDegrees, up = 0.5f * k.aim_error * std::cos(b.wander * 0.7f) / kDegrees;
+        const float dx = t.aim.x - pos.x, dz = t.aim.z - pos.z;
+        v.x = pos.x + dx * std::cos(turn) + dz * std::sin(turn), v.z = pos.z + dz * std::cos(turn) - dx * std::sin(turn);
+        v.y = t.aim.y + std::hypot(dx, dz) * std::tan(up);
+        v.health = t.health;
+        // The point that a bot on foot aims at (kChest) is above the head: there the game's lock corrects the shot. A
+        // Landmaster's shell has no such help. The middle of the body is this far below it (measured from the hits).
+        const float low = !t.ride && v.me.kind == bot_vehicle::kLandmaster ? 2.2f : 0.0f;
+        v.y -= low;
+        v.half = t.ride ? 2.5f : 1.2f;
+        v.flies = kind_of(t.ride) == kKindArwing;
+        // Only a Landmaster needs a way over the ground.
+        req.has_goal = v.me.kind == bot_vehicle::kLandmaster, req.goal = {t.aim.x, v.flies ? pos.y : t.aim.y - kChest, t.aim.z};
+        req.has_look = true, req.look = {t.aim.x, t.aim.y - low, t.aim.z};
+    }
+    bot_vehicle::ask(v.me, req);
+    bot_nav::request(port, req);
+    v.route = bot_nav::route(port);
+    v.sight = v.route.serial != 0 && v.route.sight;
+    b.sight = v.sight;
+    const int before = b.driver.stuck;
+    const bot_vehicle::Press d = bot_vehicle::drive(b.driver, v);
+    if (b.driver.stuck > before) bot_nav::failed(port);
+    p.stick_x = axis(d.stick_x), p.stick_y = axis(d.stick_y), p.buttons = d.buttons;
+    if (d.buttons & PAD_R) p.trig_r = 255;
+    if (d.shot) {
+        g_stat[port].shots++, g_stat[port].ride_shots++;
+        if (t.person) g_stat[port].shots_person++;
+    }
+    b.ride_press = std::max(0, b.ride_press - dt), b.ride_pause = std::max(0, b.ride_pause - dt);
+    const bool leave = v.me.health * 7 < v.me.full || b.driver.stuck >= 4;
+    if (leave && b.ride_pause == 0) {
+        b.ride_press = updates(0.1f), b.ride_pause = updates(1.0f);
+        b.ride_off = own, b.ride_off_wait = updates(40.0f);
+        if (g_log) fprintf(stderr, "[bots] frame %u port %d: leaves its vehicle (health %d, stuck %d)\n", frame, port + 1, v.me.health, b.driver.stuck);
+    }
+    if (b.ride_press) p.buttons = PAD_Z;
+    if (g_log && b.log_wait == 0) {
+        b.log_wait = updates(0.25f);
+        const bot_nav::Route& w = v.route;
+        fprintf(stderr,
+                "[ride] frame %u port %d kind %d pos %.1f %.1f %.1f yaw %.0f climb %.0f health %d/%d %s target %d ride %d at %.1f %.1f %.1f dist %.1f "
+                "sight %d pad %04X %02X %02X feel %.0f %.0f %.0f %.0f %.0f %.0f next %.1f %.1f %.1f left %.0f found %d stuck %d serial %u turret %.1f rate %.0f\n",
+                frame, port + 1, v.me.kind, pos.x, pos.y, pos.z, v.me.yaw, v.me.climb, v.me.health, v.me.full, d.doing, b.target + 1, kind_of(t.ride),
+                t.aim.x, t.aim.y, t.aim.z, t.best, v.sight, p.buttons, p.stick_x, p.stick_y, w.feel[0], w.feel[1], w.feel[2], w.feel[3], w.feel[4],
+                w.feel[5], w.next.x, w.next.y, w.next.z, w.left, w.found, b.driver.stuck, w.serial, v.me.turret, b.driver.rate);
+    }
+}
 
 // One decision, once a game update: the pad it holds until the next.
 void decide(int port, Bot& b, uint32_t frame, int dt) {
@@ -611,7 +752,8 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     b.burst_wait = std::max(0, b.burst_wait - dt);
 
     const Mode mode = game_mode::of_player(port);
-    if (mode != Mode::OnFoot) {
+    const uint32_t own = mode == Mode::Arwing || mode == Mode::Landmaster ? ride_of(peek(kPlayers + kPlayerStride * port)) : 0;
+    if (mode != Mode::OnFoot && !own) {
         // Select Player: A now and then confirms the profile, the character and the handicap.
         if (mode == Mode::None && g_menu.select_player) {
             if (b.join_wait == 0) b.join_wait = updates(0.8f);
@@ -651,7 +793,8 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     }
 
     const uint32_t me = peek(kPlayers + kPlayerStride * port);
-    const Vec pos = pilot_pos(me);
+    // In a vehicle the pilot's own position stays where the pilot got in: the vehicle's centre.
+    const Vec pos = own ? Vec{peekf(own + 0x80), peekf(own + 0x84), peekf(own + 0x88)} : pilot_pos(me);
     if (me != b.spawn_pilot) b.spawn_pilot = me, b.spawn = pos, b.moved = false;
     if (!b.moved && std::hypot(pos.x - b.spawn.x, pos.z - b.spawn.z) > 0.5f) b.moved = true;
     const float yaw = (float)(int16_t)(peek(me + kPilotAngles) & 0xFFFF) * (360.0f / 65536.0f);
@@ -705,7 +848,9 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     }
     b.target = target;
     const int hand = weapon_in_hand(me);
-    const Weapon gun = weapon_of(hand);
+    Weapon gun = weapon_of(hand);
+    if (own && kind_of(own) == kKindArwing) gun.speed = kArwingShot, gun.range = kArwingRange;
+    else if (own) gun = shot_of(kLandmasterLevel);
     const uint32_t their_ride = target >= 0 ? ride_of(peek(kPlayers + kPlayerStride * target)) : 0;
     const bool air = kind_of(their_ride) == kKindArwing && aim.y - pos.y > 5.0f;  // an Arwing that flies
     const float body_half = their_ride ? 2.5f : 1.2f;                               // units: half of the target's width
@@ -734,6 +879,17 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         aim.x += lead.x, aim.y += lead.y, aim.z += lead.z;
     }
 
+    if (own) {
+        Prey t;
+        t.any = target >= 0, t.person = person, t.ride = their_ride, t.best = best;
+        if (t.any) t.health = their_ride ? ride_health(their_ride) : health(peek(kPlayers + kPlayerStride * target));
+        t.aim = {aim.x, aim.y + kChest, aim.z};
+        drive(port, b, k, me, own, pos, t, gun, frame, dt, fps, p);
+        b.ride_goal = 0;
+        b.out = p;
+        return;
+    }
+
     const bool hunts = k.chase > 0.0f;
     float turn = 0.0f, forward = 0.0f, side = 0.0f;
     const float reach_air = air ? std::sqrt((aim.x - pos.x) * (aim.x - pos.x) + (aim.y - pos.y) * (aim.y - pos.y) +
@@ -747,6 +903,8 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     const bot_nav::Route last_route = bot_nav::route(port);
     Goal goal = choose_goal(port, b, k, me, pos, target >= 0, aim, best, last_route, dt, fps);
     if (goal.kind == Goal::Opponent && air) goal.at.y = pos.y;  // the ground under it
+    const bool to_ride = choose_ride(port, b, k, pos, target >= 0 ? best : 1e9f, last_route.found, dt, fps);
+    if (to_ride) goal.kind = Goal::Vehicle, goal.at = b.ride_at, b.item_goal = 0;
     {
         bot_nav::Request req;
         req.pilot = me;
@@ -923,6 +1081,22 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         }
     }
 
+    // Beside the vehicle: straight at it, and Z once the game offers it (only while it is in the view).
+    bool get_in = false, beside = false;
+    b.ride_press = std::max(0, b.ride_press - dt), b.ride_pause = std::max(0, b.ride_pause - dt);
+    if (to_ride) {
+        const float d = std::hypot(b.ride_at.x - pos.x, b.ride_at.z - pos.z);
+        if (d < 11.0f) {
+            beside = true, b.ride_near += dt;
+            const float steer = wrap180(std::atan2(b.ride_at.x - pos.x, b.ride_at.z - pos.z) * kDegrees - yaw);
+            turn = std::fabs(steer) > 1.5f ? (steer > 0 ? -1.0f : 1.0f) * std::min(100.0f, 12.0f + std::fabs(steer) * 3.0f) : 0.0f;
+            forward = std::fabs(steer) < 40.0f && d > 3.0f ? 80.0f : 0.0f;
+            side = 0.0f, fire = false, b.burst = 0, b.aim_hold = 0;
+            if (game_mode::vehicle_in_reach(port) && b.ride_pause == 0) b.ride_press = updates(0.1f), b.ride_pause = updates(0.6f);
+            get_in = b.ride_press > 0;
+        }
+    }
+
     // Stuck: walking but not moving for half a second -> jump and turn away for a while.
     const bool walking = std::fabs(forward) > 40.0f && b.dodge_hold == 0 && b.aim_hold == 0;
     if (walking && std::hypot(pos.x - b.still_from.x, pos.z - b.still_from.z) < 1.0f) {
@@ -1096,7 +1270,7 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
         break;
     default:  // Single Stick, the Guest's: the stick turns and walks, R + the stick aims, L + the stick rolls, A shoots
         // In range with the pitch off: hold R a moment and aim with the stick (it stops walking).
-        if (target >= 0 && b.aim_hold == 0 && b.unstick == 0 && b.dodge_hold == 0 && forward <= 40.0f &&
+        if (target >= 0 && b.aim_hold == 0 && b.unstick == 0 && b.dodge_hold == 0 && forward <= 40.0f && !beside &&
             std::fabs(pitch_err) > (air ? 1.0f : 4.0f) && std::fabs(err) < 30.0f)
             b.aim_hold = updates(0.35f);
         if (b.aim_hold) {
@@ -1129,6 +1303,7 @@ void decide(int port, Bot& b, uint32_t frame, int dt) {
     if (game_mode::controls_of(port) != Controls::SingleStick && game_mode::controls_of(port) != Controls::Unknown)
         b.last_lift = lift;
     if (b.jump_hold) p.buttons |= PAD_Y;
+    if (get_in) p.buttons = PAD_Z, b.jump_hold = 0;
     // Change weapons: to a picked weapon with ammo left when it may use it, back toward the
     // blaster when it should not (each push goes to the next weapon). Only Single Stick has the
     // C-stick free for that.
@@ -1204,11 +1379,11 @@ void stats_print(const char* when) {
         fprintf(stderr,
                 "[botstats] %s frame %u player %d %s skill %d shots %d blind %d near %d locked %d hits %d damage %d kills %d "
                 "deaths %d ttk %.1f taken %d taken_damage %d updates %d at_person %d shots_person %d in_sight %d on_body %d "
-                "fight %d item %d still %d walk_sight %d off_aim %d rolling %d near_p1 %d ride %d ride_taken %d ride_damage %d ride_lost %d\n",
+                "fight %d item %d still %d walk_sight %d off_aim %d rolling %d near_p1 %d ride %d ride_taken %d ride_damage %d ride_lost %d ride_shots %d\n",
                 when, frame, i + 1, bot ? "bot" : "person", skill_index(i), s.shots, s.blind, s.near, s.locked, s.hits, s.damage, s.kills,
                 s.deaths, s.kills ? (float)s.kill_frames / (float)s.kills / 60.0f : 0.0f, s.taken, s.taken_damage, s.updates, s.at_person,
                 s.shots_person, s.in_sight, s.on_body, s.fight, s.item, s.still, s.walk_sight, s.off_aim, s.rolling, s.near_p1, s.ride,
-                s.ride_taken, s.ride_damage, s.ride_lost);
+                s.ride_taken, s.ride_damage, s.ride_lost, s.ride_shots);
     }
     fflush(stderr);
 }
