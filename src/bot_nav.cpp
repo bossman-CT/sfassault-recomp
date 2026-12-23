@@ -228,7 +228,7 @@ public:
     bool can(int n = 1) const { return left_ >= n; }
     int used() const { return used_; }
     // The distance to the first hit along `d` (a unit vector) within `len`, or -1.
-    float ray(Vec3 o, Vec3 d, float len, float* normal_y = nullptr) {
+    float ray(Vec3 o, Vec3 d, float len, float* normal_y = nullptr, uint32_t leave_out = 0) {
         if (left_ <= 0) return -1.0f;
         left_--, used_++;
         if (!open_) {
@@ -248,7 +248,7 @@ public:
         cpu_.r[3] = block_;
         cpu_.r[4] = block_ + 16;
         cpu_.r[5] = block_ + 32;
-        cpu_.r[6] = 0;
+        cpu_.r[6] = leave_out;
         cpu_.r[7] = kRayMask;
         cpu_.f[1].d = 0.0, cpu_.ps1[1] = 0.0;
         cpu_.f[2].d = len, cpu_.ps1[2] = len;
@@ -422,13 +422,26 @@ struct Visit {
     bool closed;
 };
 std::vector<Visit> g_visits;  // of one plan
+
+// How many of the 8 columns around `n` a wide body cannot stand over. A column not scanned yet counts as open.
+constexpr float kNarrowCost = 3.0f;
+int narrow(const Node& n) {
+    int bad = 0;
+    for (int d = 0; d < 8; d++) {
+        const Column* b = find(n.ix + kDx[d], n.iz + kDz[d]);
+        if (!b) continue;
+        Kind how = None;
+        if (reach(*b, n.y, &how) < 0 || how != Walk) bad++;
+    }
+    return bad;
+}
 Index g_visit;                // by id: the place in g_visits
 
 // Plans from `start` to the goal column (gx, gz), floor `gf` (or any floor if -1), at height gy.
 // Returns the path from the start (the start included); `found` says whether it ends at the
 // goal. With no way to the goal, the path ends where the goal is closest in 3D, less a part of
 // the way there: not on a floor under the goal that is a long way round.
-std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, const std::vector<uint64_t>& keep, bool* found) {
+std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, const std::vector<uint64_t>& keep, bool wide, bool* found) {
     g_visit.clear();
     g_visits.clear();
     const auto visited = [](uint64_t node) -> Visit& { return g_visits[*g_visit.find(node)]; };
@@ -486,6 +499,12 @@ std::vector<Step> plan(const Node& start, int gx, int gz, int gf, float gy, cons
             if (!known) cost *= kUnknownCost;
             if (std::binary_search(keep.begin(), keep.end(), key(m.ix, m.iz))) cost *= kKeepCost;
             if (m.fi != kAssumed) cost += b->penalty;
+            if (wide) {
+                // A tank does not jump. It is wider than a cell: a cell with a wall, a hole or a high step next to it
+                // costs more, so that it keeps away from them where it can.
+                if (how == Jump) continue;
+                cost += kNarrowCost * (float)narrow(m);
+            }
             if (how == Jump) cost += 1.5f * kCell;
             if (how == Drop) cost += 0.5f * kCell;
             const uint64_t mid = id(m);
@@ -521,20 +540,26 @@ void update(int port, Caster& k, const Request& req, int looks, int every, bool 
     if (!plans) r = last.route;
     r.serial = ++last.serial;
 
-    const Vec3 pos{peekf(req.pilot + kPilotPos), peekf(req.pilot + kPilotPos + 4), peekf(req.pilot + kPilotPos + 8)};
-    const float feet = pos.y - kFeet;
+    // In a vehicle the pilot's own position stays where the pilot got in.
+    const uint32_t body = req.vehicle ? req.vehicle : req.pilot;
+    const Vec3 pos{peekf(body + kPilotPos), peekf(body + kPilotPos + 4), peekf(body + kPilotPos + 8)};
+    const float feet = pos.y - (req.vehicle ? req.height : kFeet);
 
     if (req.has_look) {
         const float dx = req.look.x - pos.x, dy = req.look.y - (pos.y + 1.6f), dz = req.look.z - pos.z;
         const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (len > 0.5f) {
-            const float hit = k.ray({pos.x, pos.y + 1.6f, pos.z}, {dx / len, dy / len, dz / len}, len);
+            const float hit = k.ray({pos.x, pos.y + 1.6f, pos.z}, {dx / len, dy / len, dz / len}, len, nullptr, req.vehicle);
             r.sight = hit < 0.0f || hit > len - 1.0f;
         } else {
             r.sight = true;
         }
     } else {
         r.sight = false;
+    }
+    for (int i = 0; i < req.feelers && i < kFeelers; i++) {
+        const float hit = k.ray(pos, req.feel[i], req.feel_len[i], nullptr, req.vehicle);
+        r.feel[i] = hit < 0.0f ? req.feel_len[i] : hit;
     }
     if (!plans) {
         // The way of the last plan. Next to the goal it goes to where the goal is now.
@@ -589,7 +614,7 @@ void update(int port, Caster& k, const Request& req, int looks, int every, bool 
         bool found = false;
         int checked = 0;
         for (int tries = 0; tries < 3; tries++) {
-            path = plan(start, gx, gz, gf, gfeet, last.path, &found);
+            path = plan(start, gx, gz, gf, gfeet, last.path, req.wide, &found);
             // Check the first steps: scan the columns, then ray the steps.
             bool ok = true;
             checked = 0;

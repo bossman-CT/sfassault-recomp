@@ -1,6 +1,6 @@
 # Versus sparring bots
 
-Issues #153, #155, #159, #184, #212 and #274, the first steps of #50. The original game has no computer players:
+Issues #153, #155, #159, #184, #212, #274 and #275, the first steps of #50. The original game has no computer players:
 versus needs two to four people. This adds an optional sparring bot that fights on foot,
 finds its way round the stage and picks up weapons. The code is `src/versus_bots.cpp` (the
 bot) and `src/bot_nav.cpp` (the map and the paths).
@@ -99,17 +99,19 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
     - On Single Stick a push of the C-stick goes to the next weapon. The bot pushes until the
       weapon that it wants is in hand. It goes back to the blaster when the opponent is closer
       than 20 units or more than 5 units above or below, if the weapon in hand can hurt it there.
-- **Elsewhere:** in a vehicle, while paused and with no pilot, the bot holds the pad neutral.
+- **In a vehicle** (#275): the bot gets into a free Arwing or Landmaster and fights with it. See
+  "Vehicles".
+- **Elsewhere:** while paused and with no pilot, the bot holds the pad neutral.
 - **Controls:** the bot plays with its profile's controller setting. The Guest profile is
   Single Stick. Dual Stick and R Button Run work too, but only Single Stick was tested.
 - **Skill:**
 
-  | Skill | Reaction delay | Made up for | Aim error | Time between shots | Lead | Rolls | Roll when hit | Focus | Prefer player 1 | Item range | Greed | Charge | Closes in to | Attack (#274) |
-  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-  | Easy | 0.5 s | none | 10 degrees | 1.1 s | none | every 10 s | never | 0 | 0 | 25 units | 0 | no | 45 units | no |
-  | Normal | 0.25 s | none | 5 degrees | 0.55 s | none | every 6 s | 15 % | 0 | 0 | 40 units | 0 | no | 35 units | no |
-  | Hard | 0.08 s | half | 1.2 degrees | 0.22 s | 60 % | every 4 s | 50 % | 10 units | 60 units | 70 units | 0.5 | no | 16 units | yes |
-  | Expert | 0.04 s | all | 0.5 degrees | 0.14 s | full | every 4 s | 90 % | 20 units | 100 units | 90 units | 1 | yes | 12 units | yes |
+  | Skill | Reaction delay | Made up for | Aim error | Time between shots | Lead | Rolls | Roll when hit | Focus | Prefer player 1 | Item range | Greed | Charge | Closes in to | Attack (#274) | Goes for a vehicle (#275) |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | Easy | 0.5 s | none | 10 degrees | 1.1 s | none | every 10 s | never | 0 | 0 | 25 units | 0 | no | 45 units | no | 10 %, within 20 units |
+  | Normal | 0.25 s | none | 5 degrees | 0.55 s | none | every 6 s | 15 % | 0 | 0 | 40 units | 0 | no | 35 units | no | 40 %, within 40 units |
+  | Hard | 0.08 s | half | 1.2 degrees | 0.22 s | 60 % | every 4 s | 50 % | 10 units | 60 units | 70 units | 0.5 | no | 16 units | yes | always, within 90 units |
+  | Expert | 0.04 s | all | 0.5 degrees | 0.14 s | full | every 4 s | 90 % | 20 units | 100 units | 90 units | 1 | yes | 12 units | yes | always, within 120 units |
 
   - **Reaction delay:** the age of the opponent positions that the bot acts on. **Made up
     for:** the part of that delay that it makes up for, from the opponent's velocity then.
@@ -121,6 +123,8 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
     the match (#205). #274 raised it (before: 15 units for Hard and 25 for Expert).
   - **Closes in to:** the distance to an opponent in sight that it walks up to (#274; before, 45
     units for every skill). **Attack:** what Hard and Expert do under "The attack".
+  - **Goes for a vehicle:** the chance that it wants one, drawn again every 20 s, and the farthest one
+    that it goes for.
   - **Focus:** how much nearer an opponent with no health left seems (it goes for the
     weakest). **Greed:** how much it wants items that it does not need now (see "Items").
   - Weak below (health, as a part of full, below which it goes for items that heal): 25 %,
@@ -130,6 +134,80 @@ bot) and `src/bot_nav.cpp` (the map and the paths).
 
 With 0 bots the input filter does nothing, so Original play stays exact. It only reads guest
 memory, to see the versus menus, so that R on Select Player can add a bot.
+
+## Vehicles
+
+Issue #275. The code is in `choose_ride()` and `drive()` of `src/versus_bots.cpp`, and in
+`src/bot_vehicle.cpp`.
+
+- **Which vehicle:** a free vehicle comes before the opponent and the items when it is near enough
+  for the skill (see the table). Height counts double in the distance. The bot looks for one 5 times a second.
+  - An opponent within 18 units who is nearer than the vehicle comes first.
+  - Two bots do not go for the same vehicle.
+  - A vehicle with less than a quarter of its health is left.
+  - The bot gives up after 20 s on the way, after 4 s without a way on the map, or after 5 s beside
+    it. It then leaves that vehicle for 30 s.
+- **Getting in:** the bot walks to the vehicle on the map. Within 11 units it faces the vehicle and goes
+  straight at it. It presses Z when the game offers the ride (`game_mode::vehicle_in_reach`).
+- **The match's rules:** the bot uses only what the game offers. A match without vehicles has none
+  to find: in a match with the Sniper Showdown rules, no bot looked for one.
+- **Getting out:** the bot presses Z when the vehicle has less than a seventh of its health, because the pilot
+  goes down with it. It also gets out of a Landmaster that fails 4 times in a row to drive on.
+- **Aim:** the reaction delay, the aim error, the time between shots and the choice of target are
+  those of the skill on foot. It shoots only at an opponent in sight, with the nose or the turret on the target.
+- **The Landmaster** drives on the bots' own map (see "Navigation").
+  - It does not jump. A cell with a wall, a hole or a high step beside it costs more, because the Landmaster is
+    wider than a cell.
+  - With the opponent in sight within 80 units it turns to the opponent. It drives closer until 30 units, and backs off
+    under 14 units.
+  - It holds R and pitches the turret when the shell would pass above or below the opponent. The
+    turret rests at -0.8 degrees.
+  - The game does not turn the shell to a target. So the shell hits only when the turret is on the body. The bot
+    aims 2.2 units lower than on foot, at the middle of the body, and shoots only when the turret is on it.
+  - After 12 shots in a row without effect it drives on along the way on the map for 4 s. The edge of a
+    platform can stop shells that the ray to the opponent does not hit.
+  - When it does not move for 1.5 s, it backs for 0.9 s with a turn, and the map tries another way.
+- **The Arwing** has no map. It looks along 6 rays, 60 times a second at 120: ahead, 35 degrees to each side,
+  35 degrees up, 25 degrees down, and straight down.
+  - It flies 36 units above its target. It dives at a target in sight within 125 units and shoots when its nose is on it or a
+    few units beside it: in a test about half of the shots up to 3 units beside the target hit.
+  - Its circle is about 27 units wide, so it cannot turn to a target inside that. It flies on for up to 2.4 s
+    or 105 units, then it turns back. So it also stays over the stage.
+  - A wall nearer than 38 units ahead (22 in a dive) or 18 units beside it makes it turn to the side with more
+    room and climb.
+  - It boosts (Y) when the target is more than 170 units ahead.
+- **Up and down:** what the stick does depends on the profile's Invert Y. The bot starts from the Guest's setting
+  and learns the other one from how the nose or the turret answers.
+
+What the vehicles do on the Guest's profile (Single Stick), measured with scripted pads:
+
+| | Arwing | Landmaster |
+|---|---|---|
+| Speed | 43 units a second, 82 with the boost (Y); it does not stop | 22 units a second forward, less in reverse |
+| Turn | 90 degrees a second | 80 degrees a second; it turns on for about 0.3 s |
+| Aim | the nose, up to 44 degrees up and down | R + stick: the turret, -15 to 45 degrees; it does not drive then |
+| Shot | A, 556 units a second, about 100 units | A, 556 units a second |
+| Health | 1200 | 1600 |
+| Other | it takes off by itself, about 1 s | Y hovers, L + stick rolls, B or X boosts a little |
+| Z | the pilot gets out in the air, and the Arwing flies on | the pilot gets out |
+
+Addresses (all from guest memory at run time):
+
+| Address | What |
+|---|---|
+| `0x802A2CB4` | Byte: 0 in a match without vehicles |
+| `0x802A2CE8` | Word: the task that owns the vehicles. u16 at +8 how many; +0x18 the first, and each one's +0x18 the next in the task tree |
+| pilot +0x100 | The vehicle that the pilot rides |
+| vehicle +4, +5 | Bytes: the kind (6 an Arwing, 7 a Landmaster), and flags (0x10: a pilot can get in) |
+| vehicle +0x80 | Its centre, 3 floats |
+| vehicle +0x92, +0x96 | s16: the pitch (nose up is negative) and the heading, 65536 a turn |
+| vehicle +0xE6 | Byte: the rider's number, 4 or more when nobody rides it |
+| vehicle +0xEA, +0xEC | s16: its health, and its full health |
+| vehicle +0xF8, +0xF9 | Bytes: not 0 while nobody can get in |
+| Landmaster +0x2E4 | Word: the turret's pitch, 65536 a turn, up is positive |
+
+The game offers a vehicle within 10 units of the pilot (height counts double), with nothing between them,
+and only while it is in the view of the player's camera (fn_8003ACC4, fn_80082DA0).
 
 ## CPU players on Select Player
 
@@ -456,8 +534,8 @@ settings):
   on_body (of them, updates with its aim on the target's body where it is now).
   Also (#274): fight, item and still (updates that it fights, goes for an item, or moves at under
   3 units a second), walk_sight, off_aim and rolling (of in_sight: on a path, with its aim too far
-  off to shoot, in a roll), near_p1 (within 80 units of player 1), and ride, ride_taken, ride_damage
-  and ride_lost (updates in a vehicle, the hits on it, their damage, and the vehicles lost). Since #274 the
+  off to shoot, in a roll), near_p1 (within 80 units of player 1), and ride, ride_taken, ride_damage,
+  ride_lost and ride_shots (updates in a vehicle, the hits on it, their damage, the vehicles lost, and its shots). Since #274 the
   updates leave out the countdown and the time while the bot is down.
 
 The match is the default one: the first to 3 kills wins. Ports 2 and 3 have different
@@ -608,6 +686,63 @@ Corneria (0.47 before).
 (one in 100) are the same.
 
 
+### Vehicles (#275)
+
+Three Hard bots at the 120 setting, unpaced. "Recorded" and "Bot" as in "More aggressive (#274)". The rows compare
+the bots before #274, with #274 (on foot only) and with vehicles. Each number is for 10 minutes of play: damage to player 1 on
+foot and knock-outs of player 1.
+
+| Stage, player 1 | Bots | Damage: each match | Mean | Knock-outs (mean) | Bots' time in a vehicle |
+|---|---|---|---|---|---|
+| Corneria, recorded | before #274 | 2817, 6811, 0 | 3209 | 3 | 0 |
+| | #274, on foot | 13009, 10688, 17674 | 13790 | 19 | 0 |
+| | vehicles | 12207, 9471, 20078 | 13919 | 15 | 80 % |
+| Corneria, bot | #274, on foot | 24855, 27754, 24903 | 25837 | 36 | 0 |
+| | vehicles | 15399 | 15399 | 20 | 75 % |
+| Katina, bot | before #274 | 9325, 12379, 8920 | 10208 | 17 | 0 |
+| | #274, on foot | 22093, 17625, 26129 | 21949 | 37 | 0 |
+| | vehicles | 14760, 9143, 15920 | 13274 | 22 | 63 % |
+
+- On foot, the recorded player takes about the same damage from bots in vehicles as from bots on foot. A Normal bot
+  as player 1 takes less, but still more than before #274 on Katina. A shell takes 180 health and knocks the player down
+  for about 3 s, in which nothing else hits. On foot the bots hit more often with less.
+- The bots go down less often: 2 times in a match, 3 to 4 on foot.
+
+**A person in an Arwing** (Corneria, recorded, two matches each, three with vehicles):
+
+| Bots | Hits on the Arwing | Damage | Arwing destroyed |
+|---|---|---|---|
+| before #274 | 6, 7 | 420, 490 | 0 of 2 |
+| #274, on foot | 1, 8 | 1200, 630 | 1 of 2 |
+| vehicles | 20, 15, 11 | 1200, 1200, 700 | 2 of 3 |
+
+The third match with vehicles is from the final build. One more match of the other kinds with that build gave 12817 (Corneria,
+recorded) and 15665 (Katina) damage to player 1 on foot in 10 minutes, so the same range as the table.
+
+**Crashes and stuck vehicles**, in twelve matches with vehicles:
+
+- The bots went for a vehicle 4 to 9 times in a match. In four matches they lost one vehicle, in eight none.
+- No bot left a vehicle because it was stuck. They left 0 to 4 vehicles in a match that were nearly destroyed.
+
+**The Landmaster's aim** was measured with shots that aim beside the target by a known offset. Before the fix the bot aimed at the
+same point as on foot, which is above the pilot's head. About 3 % of the shells hit (11 of 378). In three
+matches after the fix 12 % hit (10 of 84). Four in a row hit a player who stood in the open.
+
+**The other levels** (one match each: Corneria recorded, Katina bot):
+
+| Level | Damage to player 1 in 10 minutes | Bots' time in a vehicle |
+|---|---|---|
+| Easy | 2433, 4825 | 13 %, 18 % |
+| Normal | 4843, 5206 | 39 %, 13 % |
+| Hard (means of three) | 13919, 13274 | 80 %, 63 % |
+| Expert | 11254, 18155 | 94 %, 74 % |
+
+**Cost:** 0.60 ms a frame on average with three bots on Corneria (0.45 on foot), 0.67 ms with player 1 as a fourth bot on Katina
+(0.59 on foot). The Arwing's rays and the wider way of the Landmaster are the difference.
+
+**Replay:** a match with three bots in vehicles was recorded and played back with 0 bots set. All 124 frames compared (one in
+100) are the same.
+
 ## Limits
 
 - **Map:** the map starts empty in each match, so the first paths are guesses. Ledges with
@@ -622,7 +757,10 @@ Corneria (0.47 before).
   without it. So with the Sniper Showdown rules, where the rifle is the only weapon, the bots move but
   do no harm.
 - **Weapon change:** only with Single Stick (the Guest's). Dual Stick uses the C-stick to aim.
-- **Vehicles:** the bot does not enter vehicles. In a vehicle it holds the pad neutral.
+- **Vehicles:** the bot uses only the plain shot: no bombs, no charged shot and no lock of the Arwing. It does not
+  roll away from shots in a vehicle.
+- **Vehicles and profiles:** the bot was tested with the Guest's profile only (Single Stick, Invert Y on). In the
+  Landmaster the Dual Stick setting is different.
 - **Teams:** the bot attacks any other player, also a team mate.
 - **Health:** the bot reads each opponent's health (pilot +0xDE) for its target choice. Full
   health is not the same for each character, so the focus counts health up to 600.
@@ -635,7 +773,8 @@ Corneria (0.47 before).
 
 ## Follow-ups (#50)
 
-- Vehicles: Arwing and Landmaster bots, and leaving a vehicle
+- Vehicles: bombs, the charged shot and the lock of the Arwing, its roll against shots, and the
+  Landmaster's roll and hover
 - Bots in netplay: the host runs them and sends their input like a remote player's
 - Teams
 - Item types: which weapon an item gives, and a choice of items by the strength of the weapon
