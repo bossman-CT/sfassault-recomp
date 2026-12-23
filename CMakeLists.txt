@@ -7,9 +7,19 @@ endif()
 # Everything that is not specific to Star Fox Assault lives in gcn-recomp (a submodule):
 # the recompiler, the GameCube runtime, the renderer and the frontends. See its README.
 # Netplay over the network is not in a release yet (#36): builds play netplay on this PC only.
-# Testers turn it on with -DGCN_NETPLAY_ONLINE=ON (see docs/dev/netplay.md).
-# A build folder keeps its value, so a release is built in a clean one.
+# In the folder of a release ZIP, VERSION.txt decides: only an online test version has it on
+# (tools/make_release_zip.py --online-test), whatever an earlier build left in the cache.
+# In a clone, -DGCN_NETPLAY_ONLINE=ON turns it on (see docs/dev/netplay.md).
 set(GCN_NETPLAY_ONLINE OFF CACHE BOOL "Allow netplay over the network, not only on this PC")
+if(EXISTS "${CMAKE_SOURCE_DIR}/VERSION.txt" AND NOT EXISTS "${CMAKE_SOURCE_DIR}/.git")
+  file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION.txt" _version LIMIT_COUNT 1)
+  if(_version MATCHES "^sfassault-recomp online-test-[0-9]+ ")
+    set_property(CACHE GCN_NETPLAY_ONLINE PROPERTY VALUE ON)
+  else()
+    set_property(CACHE GCN_NETPLAY_ONLINE PROPERTY VALUE OFF)
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION.txt")
+endif()
 if(GCN_NETPLAY_ONLINE)
   message(STATUS "Online play (GCN_NETPLAY_ONLINE) is ON in this build folder: a test build, not a release")
 endif()

@@ -117,13 +117,17 @@ folder outside the repository, build it once (`Play.bat -NoUpdateCheck -NoLaunch
 update it with the stand-in:
 
 ```powershell
-$env:SFASSAULT_UPDATE_API = 'http://127.0.0.1:8765/releases-new'   # also: -bad -play -same -digest -nodigest -missing
+$env:SFASSAULT_UPDATE_API = 'http://127.0.0.1:8765/releases-new'   # also: -bad -play -same -digest -nodigest -missing -test -test-new -test-only -wrong
 .\Play.bat
 ```
 
 `SFASSAULT_UPDATE_API` makes the launcher read that list and accept a download from any
 address. `SFASSAULT_PLAY_ARGS='--hidden'` with `SDL_AUDIODRIVER=dummy` starts the game
 hidden and silent. The launcher never reads these in a normal run.
+
+The lists with `test` in the name also hold online test versions
+([netplay.md](netplay.md), "The online test version"). A normal version must pass over them. For the
+other side, extract `sfassault-recomp-online-test-1.zip`.
 
 ## Versus without four controllers
 

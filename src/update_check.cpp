@@ -9,7 +9,9 @@
 //
 // No check, as with Play.bat:
 //   - launcher.txt says check_updates = false (or no, off, 0);
-//   - the folder is a Git clone, or has no VERSION.txt (only a release ZIP has one).
+//   - the folder is a Git clone, or has no VERSION.txt (only a release ZIP has one);
+//   - the folder is an online test version (VERSION.txt says online-test-<n>). Its tag is not a
+//     vX.Y.Z name, so a normal version never sees one. Play.bat looks for a newer test version.
 // The player can also turn it off in the menu: Game > Menu > Check for a newer release.
 //
 // Update now asks first, then starts "Play.bat -Update -WaitPid <this process>" from the
@@ -62,19 +64,19 @@ std::string launcher_value(const char* key) {
     return found;
 }
 
-// "v0.2.0" from VERSION.txt's first line, "sfassault-recomp v0.2.0 (<commit>)"; a build made
-// after a release ("v0.2.0-3-gabc1234") counts as that release, as in play.ps1.
-std::string release_version() {
+// "v0.2.0" from VERSION.txt's first line, "sfassault-recomp v0.2.0 (<commit>)".
+std::string version_name() {
     std::ifstream f("VERSION.txt");
     std::string line;
     if (!std::getline(f, line)) return "";
     const std::string prefix = "sfassault-recomp ";
     if (line.compare(0, prefix.size(), prefix) != 0) return "";
     std::string v = line.substr(prefix.size());
-    v = v.substr(0, v.find_first_of(" \t\r"));
-    const size_t dash = v.find('-');
-    return dash == std::string::npos ? v : v.substr(0, dash);
+    return v.substr(0, v.find_first_of(" \t\r"));
 }
+
+// A build made after a release ("v0.2.0-3-gabc1234") counts as that release, as in play.ps1.
+std::string release_of(const std::string& name) { return name.substr(0, name.find('-')); }
 
 #ifdef _WIN32
 // UTF-8 whether u8string() gives std::string (C++17) or std::u8string (C++20).
@@ -113,8 +115,15 @@ void configure(update::Config& c) {
     }
     std::error_code ec;
     const bool clone = std::filesystem::exists(".git", ec) || !std::filesystem::exists("VERSION.txt", ec);
-    std::string version = clone ? "" : release_version();
+    const std::string name = clone ? "" : version_name();
+    std::string version = release_of(name);
     if (test_api && *test_api && test_version && *test_version) version = test_version;
+    else if (name.rfind("online-test-", 0) == 0) {
+        c.off_reason = "This is " + name + ", an online test version. The game does not look for other versions, "
+                       "because you and your friend need the same one. Play.bat says when a newer test version exists. "
+                       "For the normal version, download its release ZIP into a new folder.";
+        return;
+    }
     if (version.empty()) {
         c.off_reason = "This folder is a Git clone or has no VERSION.txt, so the game does not look for new "
                        "releases. Run git pull, or download a release ZIP.";

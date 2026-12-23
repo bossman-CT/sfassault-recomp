@@ -40,6 +40,11 @@ jobs:
           LC_ALL=C sort FILES.txt > "$RUNNER_TEMP/listed"
           tr '\0' '\n' < "$RUNNER_TEMP/files" | grep -vx FILES.txt | LC_ALL=C sort > "$RUNNER_TEMP/present"
           diff "$RUNNER_TEMP/listed" "$RUNNER_TEMP/present"
+      - name: Check that only an online test ZIP has the online test's marker
+        run: |
+          python tools/make_release_zip.py --out "$RUNNER_TEMP/test" --online-test 1
+          unzip -p "$RUNNER_TEMP/test/sfassault-recomp-online-test-1.zip" sfassault-recomp/VERSION.txt | grep -E '^sfassault-recomp online-test-1 '
+          ! grep online-test "$RUNNER_TEMP/unzipped/sfassault-recomp/VERSION.txt"
       - name: List its contents
         run: |
           {

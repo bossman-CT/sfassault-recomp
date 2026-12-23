@@ -15,6 +15,9 @@ The releases (the ZIPs differ only in the way that each test needs):
   v0.1.6  has a different Play.bat, with a line after the block (tests that cmd does not
           read the new file while the old one runs).
 
+  online-test-1, online-test-2  online test versions (docs/dev/netplay.md).
+  v9.0.0  a newer normal release than any other here.
+
 The lists, one file each; each is a JSON array like GitHub's API answer:
   releases-new       v0.1.4 and v0.1.3
   releases-bad       v0.1.5 and v0.1.3
@@ -23,6 +26,10 @@ The lists, one file each; each is a JSON array like GitHub's API answer:
   releases-digest    v0.1.4 with a wrong SHA-256 digest
   releases-nodigest  v0.1.4 without a digest
   releases-missing   v0.1.4 with a download address that gives 404
+  releases-test      online-test-1 and v0.1.3: a normal version must pass over the first
+  releases-test-new  online-test-2, v9.0.0, online-test-1 and v0.1.3
+  releases-test-only online-test-2 alone
+  releases-wrong     v9.0.0 whose ZIP is really online-test-2 (the launcher must refuse it)
 
 To test: extract sfassault-recomp-v0.1.3.zip from DIR/srv, build it once (Play.bat
 -NoUpdateCheck), then run Play.bat with the environment variable SFASSAULT_UPDATE_API set to
@@ -44,8 +51,9 @@ TOP = "sfassault-recomp/"
 
 
 def make_base(version, out, ref):
+    name = ["--online-test", version.rpartition("-")[2]] if version.startswith("online-test-") else ["--version", version]
     subprocess.run([sys.executable, str(ROOT / "tools/make_release_zip.py"), "--out", str(out),
-                    "--ref", ref, "--version", version], check=True, stdout=subprocess.DEVNULL)
+                    "--ref", ref, *name], check=True, stdout=subprocess.DEVNULL)
     return out / f"sfassault-recomp-{version}.zip"
 
 
@@ -103,6 +111,11 @@ def build(directory, ref, port):
         return (text + "echo GARBAGE-AFTER-THE-BLOCK\r\n").encode()
 
     play = rewrite(make_base("v0.1.6", directory / "base", ref), zipname("v0.1.6"), modify={"Play.bat": new_bat})
+    test1, test2, normal = (make_base(v, srv, ref) for v in ("online-test-1", "online-test-2", "v9.0.0"))
+    test_notes = "An early test of online versus.\r\n\r\n- One change (test).\r\n"
+    tests = [release("online-test-2", test2, test_notes, port), release("v9.0.0", normal, "A newer normal release.", port),
+             release("online-test-1", test1, test_notes, port), release("v0.1.3", old, "old", port)]
+    wrong = rewrite(test2, srv / "wrong.zip")
     notes = ("A small update to v0.1.3. It adds a test line and a test file.\r\n\r\n"
              "> [!IMPORTANT]\r\n> **This release contains no game code or data.**\r\n\r\n"
              "## Changes\r\n\r\n- One change that is easy to read (test).\r\n- Another change.\r\n")
@@ -114,6 +127,10 @@ def build(directory, ref, port):
         "releases-digest": [release("v0.1.4", new, notes, port, digest="0" * 64)],
         "releases-nodigest": [release("v0.1.4", new, notes, port, with_digest=False)],
         "releases-missing": [release("v0.1.4", new, notes, port, url=f"http://127.0.0.1:{port}/does-not-exist.zip")],
+        "releases-test": tests[2:],
+        "releases-test-new": tests,
+        "releases-test-only": tests[:1],
+        "releases-wrong": [release("v9.0.0", wrong, "A wrong file.", port, url=f"http://127.0.0.1:{port}/wrong.zip")],
     }
     for name, data in lists.items():
         (srv / name).write_text(json.dumps(data), encoding="utf-8")
