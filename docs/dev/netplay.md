@@ -714,7 +714,7 @@ marked "mixed" the two sides differ as much as they can:
 |---|---|---|---|
 | Main, Sauria, joiner at 4x scale | localhost | 55 | **Desync at frame 3,360** |
 | All 12 stages at 120 fps, mixed | localhost | 198 to 227 each, 2,552 in all | in sync, 12 of 12 |
-| All 12 stages at 60 fps, mixed | localhost | 99 to 114 each, 1,274 in all | in sync, 12 of 12 |
+| All 12 stages at 60 fps, mixed | localhost | 99 to 113 each, 1,272 in all | in sync, 12 of 12 |
 | Corneria, 120 fps, real time, 5 s pause | 10% loss, 30 + 20 ms lag | 211 | in sync |
 | Corneria, 60 fps, real time, 5 s pause | 10% loss, 30 + 20 ms lag | 105 | in sync |
 | Zoness, 120 fps, real time | 10% loss, 30 + 20 ms lag | 199 | in sync |

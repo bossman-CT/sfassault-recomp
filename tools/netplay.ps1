@@ -35,7 +35,7 @@ param(
     [int] $PlayFrames = 3600,
     [int] $Seed = 1,
     [int] $Fps = 0,           # game.frame_rate for both sides (the host's counts); 0: the default
-    [string] $HostSet = '',   # settings for one side only: 'section.key=value;section.key=value'
+    [string] $HostSet = '',   # settings for one side only: 'section.key=value;section.key=value', a choice by its name
     [string] $JoinSet = '',
     [string] $HostInput = '',
     [string] $JoinInput = '',
@@ -169,7 +169,7 @@ foreach ($side in 'host', 'join') {
         New-Item -ItemType Directory -Force "$out\frames" | Out-Null
         $a += @("--dump-dir=$out\frames", "--dump-every=$DumpEvery")
     }
-    $a += ($(if ($side -eq 'host') { $HostSet } else { $JoinSet }) -split ';' | Where-Object { $_ } | ForEach-Object { "--set=$_" })
+    $a += ($(if ($side -eq 'host') { $HostSet } else { $JoinSet }) -split ';' | Where-Object { $_ } | ForEach-Object { "`"--set=$_`"" })
     $extra = if ($side -eq 'host') { $HostArgs } else { $JoinArgs }
     $a += ($extra -split ' ' | Where-Object { $_ })
     $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru -WindowStyle Hidden `
@@ -196,6 +196,9 @@ foreach ($i in 0, 1) {
     $code = $procs[$i].ExitCode
     Write-Host "[$side] exit code $code"
     if ($code -ne 0) { $ok = $false }
+    # A setting the game refused would make the test say more than it did.
+    Select-String -Path "$out\$side-stderr.txt" -Pattern '^\[settings\] .*(cannot be|there is no setting)' -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "  $($_.Line)"; $ok = $false }
     Select-String -Path "$out\$side-stderr.txt" -Pattern '^\[netplay\] ping' -ErrorAction SilentlyContinue |
         Select-Object -First 1 | ForEach-Object { Write-Host "  $($_.Line)" }
     Select-String -Path "$out\$side-stderr.txt" -Pattern '^\[netplay\]|fatal|desync' -ErrorAction SilentlyContinue |
