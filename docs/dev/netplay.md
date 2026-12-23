@@ -861,6 +861,32 @@ provider, or a router that reports a mapping but does not make it can still stop
 says this. Only the friend's try shows that it works. When both players are behind a provider's NAT,
 no direct connection is possible.
 
+### The report (2026-12-23)
+
+**Help > Report a problem** has the last online match of the past 24 hours. The end screen of a match has
+**Copy a report** with the same text. An example:
+
+```
+Last online match:
+  Player 2 (joined)
+  Ping: 74 ms at the start, 71 ms at the end
+  Input delay: 6 ticks (50 ms), chosen by the host
+  Lost packets: 9.8% of the other player's 5120
+  Time: 41 s, 0 s of it paused; 2400 frames, 59.9 frames/s on average
+  Waits for the other player: 31, 212 ms in all, the longest 24 ms
+  State checks passed: 40
+  How it ended: desync at frame 2460
+```
+
+- **How it ended** is one of: finished, connection lost, desync with its frame, or why the match
+  did not start. "The program stopped without an end" means a crash or a killed process.
+- **What is not in it:** no IP address, no join code, no game data. `netplay::redact` replaces
+  addresses and codes in every text of the report and in everything netplay prints. The test
+  `--netplay-code-test` checks it with 300 random addresses and codes.
+- **The log** (`saves/last-run.log`, or the console) says "a player on the internet (IPv4)" in place
+  of the address. A session from the menu prints no code. A session with `--netplay-host` still
+  prints the code in the console, because the host has no other way to get it.
+
 ### Results of the secret (2026-12-23)
 
 | Test | Result |
