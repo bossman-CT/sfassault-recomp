@@ -907,60 +907,25 @@ Last online match:
 
 ### What needs a real two-PC test
 
-The tests above ran on one PC over 127.0.0.1. These parts need two PCs on two networks:
+All tests above ran on one PC over 127.0.0.1, with a fake router. [online-test.md](../online-test.md)
+is the guide for the testers. Only a test on two real networks can prove these points:
 
-- Port mapping on a real router (UPnP or NAT-PMP), the public address it reports, and the
-  removal of the mapping at exit.
-- The fallback message, when the router does not map, and a port forwarded by hand.
-- The Windows Security Alert on both PCs, and the notice before it.
-- Joining by public address, by host name, and (if both have it) by IPv6.
-- The delay chosen from a real round trip, and how the match feels at that delay.
-- Two PCs with different CPUs (Intel and AMD), and builds from two compilers if possible.
-- The pause from each side, and the banner on both screens.
-- A long match on a real network: losses, a short drop of the connection, a 2-hour lease.
+| Point | How to see it |
+|---|---|
+| A real router opens the port (UPnP or NAT-PMP), and gives its true public address | The check is green, and the friend's join works |
+| The mapping goes when the game closes | The router's UPnP page has no `GameCube netplay (gcn-recomp)` after the match |
+| The advice helps when the router does not open the port | A port forwarded by hand and a typed address make a code that works |
+| A provider's NAT is found | A player on such a connection gets the red line, and the match works when the other one hosts |
+| Windows asks about the firewall once, and play works after Allow | On both PCs, on a Private and on a Public network |
+| A PC with no Allow gives a clear result | The joiner's screen says that the host did not answer |
+| The delay fits a real ping, and the controls feel right | Ping and delay from the report, and what the players say: same city, same country, another continent |
+| Real packet loss and jitter, on Wi-Fi too | Lost packets and waits from the report |
+| Two different processors (Intel and AMD) and graphics cards stay in sync | Matches to the end, with state checks passed and no desync |
+| A long match, over an hour | It goes on. The router's mapping has a limit of 2 hours, and nothing renews it |
+| A short loss of the connection | Wi-Fi off for 5 seconds: the match waits, then goes on. After 20 seconds it ends with its reason |
+| Joining by IPv6 or by host name | `--netplay-join=[<address>]:<port>/<key>` from the command line |
+| The code on the same home network | The second code on the host's screen works for a friend on the same router |
 
-#### Steps for the test (a player and a friend)
-
-Before the day:
-
-1. Both players check out the same commit of this repo and build it (`build.bat`), each from
-   their own disc.
-2. Both run `build\sfassault.exe --netplay-disc-digest=rom\<your image>` and compare the
-   16-digit digests by chat. They must be the same. If not, the discs differ.
-3. Graphics and controls settings can differ. The host's frame rate, draw distance and skips
-   count for both players.
-
-On the day (the player hosts, the friend joins):
-
-1. The host runs `build\sfassault.exe --netplay-host=7000 --netplay-online` from a console in
-   the project folder.
-2. The host reads the firewall notice and allows the game on Private networks.
-3. The host reads the router lines:
-   - With `give player 2 this code: FOX-...`, the host sends the code to the friend in a
-     private message.
-   - With `the router did not forward the port`, the host forwards UDP port 7000 to the
-     address that the message names, in the router's settings. Then the host restarts step
-     1 with `--netplay-public=<the public address from the router's status page>` added,
-     and sends the friend the code it prints.
-4. The friend runs `build\sfassault.exe --netplay-join=FOX-...` with the host's code,
-   and allows the firewall. Each player plays with the controller in port 1 of their own PC
-   (the default `--netplay-pad=1`). Once, the friend first types the code with one wrong
-   character: the game must stop at once with `the code has a typo`.
-5. Both read `ping <ms>; input delay <n> ticks` in the console. Write them down.
-6. Play a versus match to its end. Then each player opens the F1 menu once in a match:
-   - The other screen must show `Player <n> paused the game`.
-   - The other player must not be able to resume it.
-   - Closing the menu must resume both.
-7. Play two more matches. One player turns off Wi-Fi for 5 seconds once during a match. The
-   game must wait and then go on (or stop after 20 s with exit code 4).
-8. Close the game on the host. The friend's game must stop too.
-9. The host checks the router's UPnP or port-forwarding page: the mapping named
-   `GameCube netplay (gcn-recomp)` must be gone.
-10. Swap roles and repeat steps 1 to 6 once.
-
-Send these back in the issue (#36), without any files from `saves\` or `build\`:
-
-- The two consoles' `[netplay]` lines, both PCs (copy them as text).
-- The ping and delay, and how the controls felt (lag, stutter).
-- Whether the router mapped the port, and which method (UPnP or NAT-PMP).
-- Any `desync at frame N` line, and the two PCs' CPUs and Windows versions.
+**The first test.** One player hosts, and the other joins with the invite only. They get no other help. Then
+they change roles. They play a match to its end each time, pause once from each side, and send both
+reports.
