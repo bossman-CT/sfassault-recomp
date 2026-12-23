@@ -717,6 +717,17 @@ Do not leave 20 test versions newer than the newest normal version: the launcher
 20 releases. The tag does not change the name of a later normal ZIP: `make_release_zip.py` and
 `build_stamp.cmake` read only `v*` tags.
 
+**Tested** on one PC with a stand-in for GitHub's list (`tools/update_test_server.py`):
+
+- Two new folders, each with the test ZIP and built by Play.bat, played the vs-katina script. The host
+  and the joiner started from the Online page, with the code. 9,000 frames, 149 state checks: SAME.
+- v0.3.1, built from its own ZIP: its launcher and its game pass over `online-test-1` and
+  `online-test-2`. With v9.0.0 in the same list, it offers v9.0.0, installs it, and has no online play.
+- A test version: Enter keeps it, `y` installs `online-test-2` with online play, and v9.0.0 is only a
+  message.
+- A normal ZIP by hand over a test version: online play goes off, and `--netplay-online` is refused.
+- A release v9.0.0 with a test ZIP in it: the new launcher refuses the file. v0.3.1 has no such check.
+
 ### Clock jumps (risk 1)
 
 Netplay turns the pacer's own catch-up jumps off (phase 2). The question was whether a normal
