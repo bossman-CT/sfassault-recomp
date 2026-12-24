@@ -14,7 +14,7 @@ powershell -ExecutionPolicy Bypass -File .claude\skills\verify\run.ps1 quick
 ```
 
 It runs the game data check, builds, and replays the three default routes with 0 differences allowed. It takes about
-3 minutes after a small change, and about 8 in a new worktree. A new worktree gets the routes from the main checkout.
+3 minutes after a small change, and about 4 in a new worktree. A new worktree gets the routes from the main checkout.
 
 - A route result other than `SAME` is a FAIL. Look at the pictures in `build\regress\<route>-changes`.
 - Is the change of the picture intended? Say so in the pull request, with the frames. Update the baseline only after the
