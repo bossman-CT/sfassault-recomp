@@ -351,6 +351,10 @@ default, also for new players. It works with every controller setting.
 Press a trigger a part of the way to bank. Press it all the way, or twice quickly, to roll. Each
 action can also move to another button.
 
+**Controls > Arwing > Tighter bank turns** (off by default) makes a bank to the side of the turn
+turn the ship faster in open flight, and the brake no longer slows that turn. Online, the host's
+setting counts for both players.
+
 **Button prompts** (**Controls > Button prompts**): the game paints the GameCube's buttons into
 its pictures ("Press Z", "B Back", "A OK"). **Match my controller** draws the button or key that
 you play with in their place: Xbox or PlayStation names on a controller, key names on the

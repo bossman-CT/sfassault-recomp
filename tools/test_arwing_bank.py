@@ -1,4 +1,5 @@
-"""Test: bank left and bank right on two buttons in the Arwing (issue #294, src/arwing_bank.cpp).
+"""Test: bank left and bank right on two buttons in the Arwing, and the tighter bank turns (issue
+#294, src/arwing_bank.cpp and src/arwing_turn.cpp).
 
     python tools/test_arwing_bank.py --rails REC:FRAME --range REC:FRAME[:RATE]
     python tools/test_arwing_bank.py --rails saves/routes/fortuna:5400 --only two-120
@@ -14,7 +15,9 @@ Runs, for each place:
                    (SFASSAULT_HALF_TRIGGERS), with the stick to the other side and in the middle;
                    then the brake, the other buttons, and the keyboard's Q and W.
   original-60      Layout = Original: LT banks to the side of the stick, and RT brakes.
-The last line of each place compares the turn at 60 and at 120.
+  turn-60          Turns with and without a bank and the brake, Tighter bank turns off.
+  tight-60, tight-120  The same turns with Tighter bank turns on. On rails it must change nothing.
+The last lines of each place compare the turns of its runs.
 
 Runs three games at a time, and waits while 4 or more heavy processes (sfassault, ninja) run.
 Results and logs stay in build/test-arwing-bank (ignored by git: they come from the game).
@@ -45,6 +48,11 @@ TWO = [(0.2, 0.4, 'Glt+SR'), (1.5, 1.7, 'Grt+SL'),              # all the way, a
        (6.2, 7.0, 'Grt'), (6.6, 7.4, 'Glt'),                    # the stick in the middle; both held
        (7.7, 8.2, 'Glb+SR'), (8.4, 8.5, 'Gy'), (8.7, 8.8, 'Gx'), (9.0, 9.1, 'Ga'), (9.3, 9.4, 'Gb'),
        (9.7, 9.9, 'KW'), (10.1, 10.3, 'KQ+SL'), (10.9, 11.0, 'Grb')]
+TURNS = [(1.0, 2.0, 'SR'), (3.0, 4.0, 'Grt+SR'), (5.0, 6.0, 'Glt+SR'), (7.0, 8.0, 'Glb+SR'), (9.0, 10.0, 'Glb+Grt+SR')]
+WHAT = ('no bank', 'a bank to the side of the turn', 'a bank to the other side', 'the brake', 'the brake and a bank')
+OFF, ON = (90.0, 118.8, 90.0, 45.0, 55.8), (90.0, 162.0, 90.0, 45.0, 162.0)  # degrees a second, open flight
+KINDS = {'two': ('two_bank_buttons', 'off', TWO), 'original': ('original', 'off', None),
+         'turn': ('two_bank_buttons', 'off', TURNS), 'tight': ('two_bank_buttons', 'on', TURNS)}
 ORIGINAL = [(4.2, 4.9, 'Glt+SR'), (5.2, 5.9, 'Glt+SL'), (7.7, 8.2, 'Grt+SR'), (10.9, 11.0, 'Grb')]
 START = threading.Lock()
 
@@ -53,7 +61,7 @@ def f32(m, off):
     return struct.unpack('>f', struct.pack('>I', m[off // 4]))[0]
 
 
-def run(name, route, cut, fps, native, layout, script):
+def run(name, route, cut, fps, native, layout, tight, script):
     """Plays on from `route`. Returns a row for each frame: the time, the bank, the brake, the flags
     of the buttons, the roll and the heading in degrees, and the D-pad that the game sees."""
     at = lambda s: cut + 10 + int(s * fps)  # noqa: E731
@@ -62,11 +70,11 @@ def run(name, route, cut, fps, native, layout, script):
     open(settings, 'w').close()
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', GCN_EXIT_AT_FRAME=str(at(END)), SFASSAULT_FRAMELOG=log,
                GCN_INPUT=','.join(f'{at(a)}:{keys}:{at(b) - at(a)}' for a, b, keys in script),
-               SFASSAULT_FRAMELOG_PEEK='**802A2B60+100:3A0,8029A8B0:98', SFASSAULT_HALF_TRIGGERS=str(at(HALF)),
+               SFASSAULT_FRAMELOG_PEEK='**802A2B60+100:3A0,8029A8B0:98', SFASSAULT_HALF_TRIGGERS=str(at(0 if script is TURNS else HALF)),
                SFASSAULT_FPS_MULT=str(fps // native), SFASSAULT_FPS_MULT_FROM=str(cut + 1))
     args = [os.path.join(ROOT, 'build', 'sfassault.exe'), '--hidden', '--fast', '--no-input-log', '--scale=1',
             '--replay=' + os.path.relpath(route, ROOT), '--settings=' + os.path.relpath(settings, ROOT),
-            '--set=graphics.frame_rate=120', '--set=controls.arwing.buttons=' + layout]
+            '--set=graphics.frame_rate=120', '--set=controls.arwing.buttons=' + layout, '--set=controls.arwing.tight_turns=' + tight]
     with START:
         while busy():
             time.sleep(5)
@@ -121,7 +129,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--rails', metavar='REC:FRAME[:RATE]')
     ap.add_argument('--range', metavar='REC:FRAME[:RATE]')
-    ap.add_argument('--only', default='two-60,two-120,original-60', help='which runs, of two-60,two-120,original-60')
+    ap.add_argument('--only', default='two-60,two-120,original-60,turn-60,tight-60,tight-120', help='which runs')
     a = ap.parse_args()
     if not (a.rails or a.range):
         ap.error('give --rails or --range')
@@ -142,13 +150,21 @@ def main():
             shutil.rmtree(route, ignore_errors=True)
             cut_route.cut(rec, route, cut)
             for kind in a.only.split(','):
-                layout, fps = kind.split('-')
-                jobs[part, kind] = pool.submit(run, f'{part}-{kind}', route, cut, int(fps), native,
-                                               'two_bank_buttons' if layout == 'two' else 'original',
-                                               TWO if layout == 'two' else ORIGINAL)
-    turn = {}
+                what, fps = kind.split('-')
+                layout, tight, script = KINDS[what]
+                jobs[part, kind] = pool.submit(run, f'{part}-{kind}', route, cut, int(fps), native, layout, tight,
+                                               script or ORIGINAL)
+    turn, rates = {}, {}
     for (part, kind), job in jobs.items():
         rows, name = job.result(), f'{part} {kind}'
+        if kind.startswith('t') and not kind.startswith('two'):
+            # The rate of each turn, after the stick and the triggers are all the way over.
+            rates[part, kind] = got = [-turned(rows, 5, a + 0.3, b - 0.05) / (b - a - 0.35 - 1 / int(kind.split('-')[1]))
+                                       for a, b, _ in TURNS]
+            for what, rate, want in zip(WHAT, got, ON if kind.startswith('tight') else OFF):
+                if part == 'range':
+                    check(abs(rate / want - 1) < 0.05, f'{name}: {what} turns at {rate:.1f} deg/s ({want} expected)')
+            continue
 
         def banks(a, b, side, what):
             sel = between(rows, a + 0.1, b)
@@ -193,6 +209,10 @@ def main():
             check(abs(r120 / r60 - 1) < 0.1 and abs(h120 - h60) < 5,
                   f'{part}: LT half for 0.7 s, the stick right: roll {r60:.1f} deg at 60 and {r120:.1f} at 120, '
                   f'turn {h60:.1f} and {h120:.1f}')
+    if ('rails', 'turn-60') in rates and ('rails', 'tight-60') in rates:
+        off, on = rates['rails', 'turn-60'], rates['rails', 'tight-60']
+        check(all(abs(x - y) < 3 for x, y in zip(off, on)), 'rails: Tighter bank turns changes nothing: '
+              + ', '.join(f'{x:.1f} and {y:.1f}' for x, y in zip(off, on)) + ' deg/s')
     print(f'{failed} failed' if failed else 'all passed')
     return 1 if failed else 0
 

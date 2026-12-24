@@ -416,6 +416,35 @@ held, the player's own D-pad left and right do nothing. The D-pad's up and down 
 `tools/test_arwing_bank.py` plays on from a recording with a scripted controller, on rails and in
 open flight, at 60 and at 120. Its header has the commands. Not tested: a real controller.
 
+### Tighter bank turns
+
+**Controls > Arwing > Tighter bank turns** (`controls.arwing.tight_turns`, `src/arwing_turn.cpp`) is off
+by default. It changes open flight only. The turn at full stick, the same at 60 and at 120:
+
+| Turn | Original | Tighter bank turns |
+|---|---|---|
+| no bank | 90 deg/s | 90 deg/s |
+| a bank to the side of the turn | 118.8 deg/s | 162 deg/s |
+| a bank to the other side | 90 deg/s | 90 deg/s |
+| the brake | 45 deg/s | 45 deg/s |
+| the brake, and a bank to the side of the turn | 55.8 deg/s | 162 deg/s |
+
+At the speeds of Outer Sargasso, the radius of a bank turn goes from 32.2 to 23.6 units. With the brake it
+goes from 42.0 to 14.5 units.
+
+- The game adds 0.4 times the stick's travel past 0.2 when the bank and the stick agree (`0x8004DB24`).
+  The patches at `0x8004DC14` and `0x8004DC3C` make it 1.0 times.
+- The game halves the stick while the brake is on (`0x8004AE38`). The patch at `0x8004B058` keeps the
+  stick to the side whole when the bank agrees with it. Up and down stay halved.
+- A roll turns at 90 deg/s, as in the original.
+
+**Rails stay as they are.** A bank there already raises the turn rate from 72 to 108 deg/s, and the brake
+does not slow the turn (`0x80054C98`). The game stops the turn at 40 degrees from the path. A bank gets
+there after about 0.6 s, so a faster turn gives almost nothing.
+
+The setting is `AffectsGuest`: a replay keeps the value of its recording, and online the host's value
+counts for both players. The CPU players' pads never bank in an Arwing, so they get no advantage.
+
 ## The vehicle's button (#162)
 
 The game's prompt over a vehicle says "Press Z / Ride", and the game does not say how to get
