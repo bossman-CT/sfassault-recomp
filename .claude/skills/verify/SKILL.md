@@ -14,12 +14,13 @@ powershell -ExecutionPolicy Bypass -File .claude\skills\verify\run.ps1 quick
 ```
 
 It runs the game data check, builds, and replays the three default routes with 0 differences allowed. It takes about
-2 minutes after a small change, and about 5 in a new worktree. A new worktree gets the routes from the main checkout.
+3 minutes after a small change, and about 8 in a new worktree. A new worktree gets the routes from the main checkout.
 
 - A route result other than `SAME` is a FAIL. Look at the pictures in `build\regress\<route>-changes`.
 - Is the change of the picture intended? Say so in the pull request, with the frames. Update the baseline only after the
   merge.
 - `BASELINE` compared nothing, so it is not a pass.
+- The game data check does not see files that git ignores, because they cannot go into a commit by mistake.
 
 ## 2. The tests near your change
 
@@ -29,7 +30,7 @@ It runs the game data check, builds, and replays the three default routes with 0
 | Texture packs or texture upload | `tools/test_texture_pack.py` in `gcn-recomp` makes a pack. Run it on NVIDIA **and** on AMD (part 4) |
 | Mods | `python tools\test_mods.py` |
 | 3D models | `python tools\model_files.py check` |
-| Controls | `tools\test-dual-stick.ps1`, `python tools\test_vehicle_mouse.py` |
+| Controls | `tools\test-dual-stick.ps1`, `tools\test_vehicle_mouse.py` (its header has the commands) |
 | Anything that the game's logic reads: patches, frame rate, threads, memory | `tools\determinism.ps1 -Route fortuna` |
 | CPU players | A match with bots ([versus-bots.md](../../../docs/dev/versus-bots.md), `SFASSAULT_BOT_STATS`). Use 3 matches or more, because one match says little |
 | Online play | `tools\netplay.ps1 -Stage corneria -Fps 120 -Fast`, once clean and once with `-Drop 10 -Lag 10 -Jitter 10 -Delay 4` |
