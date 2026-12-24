@@ -303,3 +303,10 @@
 8001690C ~87A3 { extern uint32_t sfa_pad_held(uint32_t, uint32_t, int32_t); c->r[11] = sfa_pad_held(c->r[28], LD32((c->r[3] + (uint32_t)16)), (int32_t)(int16_t)LD16((c->r[3] + (uint32_t)48))); }
 # and where the game reads the side that it keeps for L's bank, the marked side is stored first.
 800479AC ~84C1 { extern uint32_t sfa_bank_side(uint32_t); uint32_t s = sfa_bank_side(LD8((c->r[3] + (uint32_t)230))); if (s) ST8((c->r[3] + (uint32_t)303), s); c->r[5] = LD8((c->r[3] + (uint32_t)303)); }
+
+# Tighter bank turns in open flight (issue #294, src/arwing_turn.cpp): how much a bank to the side of
+# the turn adds, to the right and to the left (fn_8004DB24),
+8004DC14 ~F707 { extern void sfa_arwing_bank_gain(CPU*); sfa_arwing_bank_gain(c); }
+8004DC3C ~78FF { extern void sfa_arwing_bank_gain(CPU*); sfa_arwing_bank_gain(c); }
+# and the stick to the side while the ship brakes, halved by the game (fn_8004AE38).
+8004B058 ~46F2 { extern void sfa_arwing_brake_stick(CPU*); sfa_arwing_brake_stick(c); }
