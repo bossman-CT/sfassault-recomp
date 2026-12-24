@@ -143,7 +143,7 @@ part of each push.
 **Controls > On foot > Buttons** (`src/modern_buttons.cpp`) picks the controller's buttons
 while the player is on foot with the game's Dual Stick controller setting. **Controls >
 Landmaster > Buttons** does the same in the Landmaster ([below](#buttons-in-the-landmaster-141)).
-The Arwing keeps the game's buttons.
+The Arwing has its own layout ([below](#buttons-in-the-arwing-294)).
 
 ### The game's on-foot actions
 
@@ -343,6 +343,78 @@ helper, not committed, steered the pilot there. From its end (frame 8500):
   plays on from `vs-katina-tank`, itself a play-on, parts from its recording at a clock jump:
   that is #52 (the route's clock jumps are not all carried into the new recording), not the
   button mapping.
+
+## Buttons in the Arwing (#294)
+
+**Controls > Arwing > Buttons** (`src/modern_buttons.cpp`, `src/arwing_bank.cpp`). Original is the
+default, for new players too. It works with every controller setting, since the Arwing flies the
+same with all three.
+
+### The game's Arwing actions
+
+One function, `0x800474F0`, reads the pad for every Arwing, on rails and in open flight. The
+bytes and words are offsets in the vehicle (the pilot's +0x100).
+
+| GameCube button | Action | What the game keeps |
+|---|---|---|
+| A | shoots | flag 0x1 of the half word at +0x132 |
+| B | drops a bomb | flag 0x10 |
+| Y | boosts | flag 0x20 |
+| L, from 0.2 of its travel | banks | +0x13C: -1 left, 1 right (never in between) |
+| L, the click at the end | rolls | flag 0x800 left, 0x1000 right |
+| R | brakes | +0x140: 0 to 1 |
+| C-stick up, down | loop, turn back (on rails only the loop) | flags 0x40, 0x80 |
+| X, held | lands, in open flight over ground where the ship can land | flag 0x2000 |
+| Z | gets out, in open flight | flag 0x4000 |
+
+So X and the C-stick are not free for the brake. Only LB / L1 is free on a controller.
+
+**The side of a bank.** When L goes down, the game takes the side from the stick: right if the stick
+was last to the right of the middle, left if it was last to the left. The side stays until L comes up. So
+L alone cannot bank against the stick, and a change of the stick while L is held does not change
+the bank.
+
+### The layout Two bank buttons
+
+| Action | Two bank buttons | Original (positional layout) |
+|---|---|---|
+| Bank left (half), roll left (full, or twice quickly) | LT / L2 | none |
+| Bank right (half), roll right (full, or twice quickly) | RT / R2 | none |
+| Bank and roll to the side of the stick | none | LT / L2 |
+| Brake | LB / L1 | RT / R2 |
+| Shoot | A / Cross | A / Cross |
+| Bomb | X / Square | X / Square |
+| Boost | Y / Triangle | Y / Triangle |
+| Land | B / Circle | B / Circle |
+| Get out | RB / R1 | RB / R1 |
+
+With the modern face-button layout, Bomb and Land change places in both. Each action can move to
+another button, as on foot: `controls.arwing.button.<action>` (`shoot`, `bomb`, `boost`, `brake`,
+`bank_left`, `bank_right`, `bank`, `land`, `exit`).
+
+- A trigger banks from 0.25 of its travel, until 0.15. Its click is at 0.9.
+- A second press within 0.35 s of the first rolls. This also works on a button that is not a trigger.
+- With both held, the last one pressed counts. When it comes up, the other one counts again.
+- The keyboard keeps the game's scheme: L banks to the side of the stick, and R brakes.
+
+### How the side gets to the game
+
+The port's filter changes the pad only. It marks the side with a pad that a controller cannot make:
+D-pad left and right together, and an L value of 120 (left) or 140 (right). Two patches use the mark:
+
+- `0x8001690C`, where the game reads its four pads: the patch takes the mark out of the buttons, and
+  keeps the side for that pad. Nothing else in the game sees the D-pad.
+- `0x800479AC`, where the game reads the side of the bank (+0x12F): the patch stores the marked
+  side first. So a bank also changes from one side to the other with no gap.
+
+With no mark, both do what the game did. The input log and netplay carry pads. So a replay is exact,
+no setting is `AffectsGuest`, and each player online can have their own layout. While a bank button is
+held, the player's own D-pad left and right do nothing. The D-pad's up and down still work.
+
+### Tests
+
+`tools/test_arwing_bank.py` plays on from a recording with a scripted controller, on rails and in
+open flight, at 60 and at 120. Its header has the commands. Not tested: a real controller.
 
 ## The vehicle's button (#162)
 

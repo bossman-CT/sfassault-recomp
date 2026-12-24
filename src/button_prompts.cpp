@@ -13,7 +13,8 @@
 //   the device the player used last, with the remapping and the Modern layouts in force. A
 //   control that nothing presses keeps the game's button.
 // - The scope's X on foot with Modern: no button is X there, and Aim holds the scope, so the
-//   badge is Aim's button (sfa_aim_button).
+//   badge is Aim's button (sfa_aim_button). In the same way, L in the Arwing with Two bank
+//   buttons is the button that banks left (sfa_bank_button).
 // - Whose controller: in a match with a split screen, the player whose view the picture lies
 //   in (view_of); else player 1. Online, the controller on this PC in every view.
 //
@@ -39,7 +40,8 @@
 #include <string>
 #include <vector>
 
-std::string sfa_aim_button(int port);  // modern_buttons.cpp
+std::string sfa_aim_button(int port);   // modern_buttons.cpp
+std::string sfa_bank_button(int port);  // modern_buttons.cpp
 
 namespace {
 
@@ -87,13 +89,14 @@ Name name_of(int port, const char* control) {
     if (strstr(control, "stick") || !strcmp(control, "dpad")) return stick_name(port, control);
     Name n;
     n.text = input_ports::prompt(port, control, &n.key);
-    if (!strcmp(control, "X")) {
+    const bool x = !strcmp(control, "X");
+    if (x || !strcmp(control, "L")) {
         // Start is on both devices whatever the mapping, so it says which one the player uses.
         bool keys = false;
         input_ports::prompt(port, "start", &keys);
         if (!keys && input_ports::controller_type(port) >= 0 && (n.text.empty() || n.key)) {
-            const std::string aim = sfa_aim_button(port);
-            if (!aim.empty()) n.text = aim, n.key = false;
+            const std::string other = x ? sfa_aim_button(port) : sfa_bank_button(port);
+            if (!other.empty()) n.text = other, n.key = false;
         }
     }
     if (n.text.empty()) n.key = false;

@@ -55,7 +55,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/game_mode.cpp ${CMAKE_SOURCE_DIR}/src/controls.cpp
           ${CMAKE_SOURCE_DIR}/src/onfoot_modern.cpp ${CMAKE_SOURCE_DIR}/src/vehicle_aim.cpp
           ${CMAKE_SOURCE_DIR}/src/modern_default.cpp
-          ${CMAKE_SOURCE_DIR}/src/modern_buttons.cpp
+          ${CMAKE_SOURCE_DIR}/src/modern_buttons.cpp ${CMAKE_SOURCE_DIR}/src/arwing_bank.cpp
           ${CMAKE_SOURCE_DIR}/src/button_prompts.cpp ${CMAKE_SOURCE_DIR}/src/button_art.cpp
           ${CMAKE_SOURCE_DIR}/src/landmaster_aim.cpp
           ${CMAKE_SOURCE_DIR}/src/skip_intro.cpp

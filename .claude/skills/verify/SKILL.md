@@ -30,7 +30,7 @@ It runs the game data check, builds, and replays the three default routes with 0
 | Texture packs or texture upload | `tools/test_texture_pack.py` in `gcn-recomp` makes a pack. Run it on NVIDIA **and** on AMD (part 4) |
 | Mods | `python tools\test_mods.py` |
 | 3D models | `python tools\model_files.py check` |
-| Controls | `tools\test-dual-stick.ps1`, `tools\test_vehicle_mouse.py` (its header has the commands) |
+| Controls | `tools\test-dual-stick.ps1`, `tools\test_vehicle_mouse.py` and `tools\test_arwing_bank.py` (their headers have the commands) |
 | Anything that the game's logic reads: patches, frame rate, threads, memory | `tools\determinism.ps1 -Route fortuna` |
 | CPU players | A match with bots ([versus-bots.md](../../../docs/dev/versus-bots.md), `SFASSAULT_BOT_STATS`). Use 3 matches or more, because one match says little |
 | Online play | `tools\netplay.ps1 -Stage corneria -Fps 120 -Fast`, once clean and once with `-Drop 10 -Lag 10 -Jitter 10 -Delay 4` |

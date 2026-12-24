@@ -333,8 +333,23 @@ on the same buttons:
 
 Below each layout, each action has its own choice, so you can move one action to another
 button. Both work with the game's **Dual Stick** controller setting (Options > User Settings >
-your player > Controller Setting). The Arwing, the pause screen and the menus keep their
-buttons, and the keyboard keeps its keys.
+your player > Controller Setting). The pause screen and the menus keep their buttons, and the
+keyboard keeps its keys.
+
+**In the Arwing** (**Controls > Arwing > Buttons**), **Layout = Two bank buttons** puts each side of
+a bank on its own trigger. You can bank to one side while you steer to the other. Original is the
+default, also for new players. It works with every controller setting.
+
+| Action | Two bank buttons (Xbox / PlayStation) | Original (positional layout) |
+|---|---|---|
+| Bank left; roll left | LT / L2 | none |
+| Bank right; roll right | RT / R2 | none |
+| Bank and roll to the side of the stick | none | LT / L2 |
+| Brake | LB / L1 | RT / R2 |
+| Shoot, bomb, boost, land, get out | as in Original | A, X, Y, B, RB |
+
+Press a trigger a part of the way to bank. Press it all the way, or twice quickly, to roll. Each
+action can also move to another button.
 
 **Button prompts** (**Controls > Button prompts**): the game paints the GameCube's buttons into
 its pictures ("Press Z", "B Back", "A OK"). **Match my controller** draws the button or key that

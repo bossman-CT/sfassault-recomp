@@ -129,6 +129,9 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [x] On foot and in the Landmaster: a Modern button layout (triggers shoot and aim or boost,
       Y / Triangle changes weapons on foot) and a button choice for each action, off by default,
       with Dual Stick (#141, [onfoot-controls.md](dev/onfoot-controls.md))
+- [x] In the Arwing: a layout with bank left and bank right on the two triggers and the brake on
+      LB / L1, and a button choice for each action, off by default (#294,
+      [onfoot-controls.md](dev/onfoot-controls.md))
 - [x] With a Modern layout or a moved vehicle action, a hint names the real button to get into
       and out of a vehicle (#162, [onfoot-controls.md](dev/onfoot-controls.md))
 - [x] The game's own button prompts show the player's buttons: Xbox, PlayStation or keyboard,

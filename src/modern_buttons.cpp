@@ -1,12 +1,15 @@
-// Modern button layouts on foot and in the Landmaster, and a button for each action (issue #141).
+// Button layouts on foot, in the Landmaster and in the Arwing, and a button for each action
+// (issues #141 and #294).
 //
 // Controls > On foot > Buttons and Controls > Landmaster > Buttons each pick a layout for the
 // controller's buttons in that mode, with the game's Dual Stick controller setting: Original
 // (the game's, through the port's face-button layout and controls.txt, as everywhere else) or
 // Modern (the triggers shoot, the bottom face button jumps or hovers, the right one rolls, as
 // in current third-person games). Below each, one choice for each action moves that action to
-// another button, on top of either layout. The Arwing, the pause screen and the menus keep the
-// usual mapping, since the game's mode (game_mode.h) is neither of these there.
+// another button, on top of either layout. Controls > Arwing > Buttons has the game's layout and
+// one with bank left and bank right on the two triggers, with every controller setting. The pause
+// screen and the menus keep the usual mapping, since the game's mode (game_mode.h) is none of
+// these there.
 //
 // The game's actions with Dual Stick, from its Controller Details screens
 // (docs/dev/onfoot-controls.md):
@@ -14,15 +17,20 @@
 //   and off, Z enters a vehicle, L resets the view and, pushed with the stick, rolls.
 // - In the Landmaster: R shoots, X, A and B boost, Y hovers, Z gets out, L fixes the alignment
 //   and, pushed hard with the stick to a side, rolls.
-// The D-pad changes maps and Start pauses in both. Modern on foot adds one action of its own,
+// - In the Arwing, the same with every controller setting: A shoots, B drops a bomb, Y boosts, R
+//   brakes, L banks to the side of the stick and rolls at its click, X lands where the ship can,
+//   Z gets out, and the C-stick up and down loops and turns back.
+// The D-pad changes maps and Start pauses in all. Modern on foot adds one action of its own,
 // Aim: the scope while the button is held, made from X pressed when the button goes down with
-// the scope off and when it comes up with the scope on (issue #178).
+// the scope off and when it comes up with the scope on (issue #178). The Arwing's layout adds
+// Bank left and Bank right, which arwing_bank.cpp puts on the pad.
 //
 // How it reaches the game: the mapping is given to the controller's buttons through
 // input_ports::set_gamepad_map, and Aim's presses of X are added in a pad filter. Both only
 // change the pad on its way to the game, so the input log records the result and replays and
 // netplay (which exchanges pads) need nothing more. With Original and no action moved,
 // nothing here is in force, and the pad is exactly what it was.
+#include "arwing_bank.h"
 #include "game_mode.h"
 #include "input_ports.h"
 #include "menu.h"
@@ -30,6 +38,7 @@
 #include "settings.h"
 #include "gx/render.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -47,7 +56,7 @@ const int kMapIndex[kControls] = {-1, 0, 1, 2, 3, 9, 10, input_ports::kMapLT, in
 // SDL's other buttons the mapping keeps: Start, then the D-pad (up, down, left, right).
 constexpr int kStart = 6, kDpad = 11;
 
-constexpr int kMaxActions = 8, kMaxOn = 3;
+constexpr int kMaxActions = 9, kMaxOn = 3;
 // The controls each action is on in a layout.
 struct Layout { Control on[kMaxActions][kMaxOn]; };
 
@@ -59,6 +68,8 @@ struct Scheme {
     uint16_t bit[kMaxActions];  // the pad's button each action presses (0: the action presses its own)
     settings::Typed<int>* action[kMaxActions];
     Layout modern, original, original_modern_face;  // the last with the modern face-button layout
+    bool dual_stick = true;             // only with the game's Dual Stick controller setting
+    const Layout* modern_modern_face = nullptr;  // `modern` with the modern face-button layout, if it differs
 };
 
 settings::Typed<int>& action(const char* key, const char* path, const char* label, const char* help) {
@@ -141,7 +152,53 @@ Scheme g_tank = {
     {{{kRT}, {kSouth, kEast, kWest}, {kNorth}, {kLT}, {kRB}}},
 };
 
-Scheme* const kSchemes[] = {&g_foot, &g_tank};
+// ---- The Arwing ----
+
+const char* const kShip = "Controls/Arwing/Buttons";
+enum ShipAction { kLaser, kBomb, kBoost, kBrake, kBankLeft, kBankRight, kBank, kLand, kExit, kShipActions };
+
+// The two triggers bank, and LB brakes. The rest stays where the player has it.
+const Layout kTwoBanksModernFace = {{{kSouth}, {kEast}, {kNorth}, {kLB}, {kLT}, {kRT}, {kNone}, {kWest}, {kRB}}};
+
+Scheme g_ship = {
+    game_mode::Mode::Arwing,
+    settings::choice("controls.arwing.buttons", kShip, "Layout", {"Original", "Two bank buttons"}, 0)
+        .help("The controller's buttons in the Arwing. Original: the game's own. LT / L2 banks to the side of the "
+              "stick, pressed all the way it rolls, and RT / R2 brakes. Two bank buttons: LT / L2 banks left and RT / "
+              "R2 banks right, also against the stick. Pressed all the way, or twice quickly, each rolls to its side. "
+              "LB / L1 brakes. Shoot, bomb, boost, land and get out stay where they are. For every player, on rails "
+              "and in open flight. The keyboard keeps its keys."),
+    kShipActions,
+    {PAD_A, PAD_B, PAD_Y, PAD_R, 0, 0, PAD_L, PAD_X, PAD_Z},
+    {
+        &action("controls.arwing.button.shoot", kShip, "Shoot", "The game's A. Layout: A / Cross in both layouts."),
+        &action("controls.arwing.button.bomb", kShip, "Bomb",
+                "The game's B. Layout: X / Square in both layouts (B / Circle with the modern face-button layout)."),
+        &action("controls.arwing.button.boost", kShip, "Boost", "The game's Y. Layout: Y / Triangle in both layouts."),
+        &action("controls.arwing.button.brake", kShip, "Brake",
+                "The game's R. Layout: LB / L1 in Two bank buttons, RT / R2 in Original."),
+        &action("controls.arwing.button.bank_left", kShip, "Bank left",
+                "Banks to the left while held, wherever the stick points. A second quick press rolls to the left, and "
+                "so does a trigger pressed all the way. Layout: LT / L2 in Two bank buttons, none in Original."),
+        &action("controls.arwing.button.bank_right", kShip, "Bank right",
+                "Banks to the right while held, wherever the stick points. A second quick press rolls to the right, "
+                "and so does a trigger pressed all the way. Layout: RT / R2 in Two bank buttons, none in Original."),
+        &action("controls.arwing.button.bank", kShip, "Bank to the stick's side",
+                "The game's L: banks to the side of the stick, and rolls when it is pressed all the way (a button "
+                "always rolls). Layout: LT / L2 in Original, none in Two bank buttons."),
+        &action("controls.arwing.button.land", kShip, "Land",
+                "The game's X, in open flight over ground where the ship can land. Layout: B / Circle in both layouts "
+                "(X / Square with the modern face-button layout)."),
+        &action("controls.arwing.button.exit", kShip, "Get out", "The game's Z. Layout: RB / R1 in both layouts."),
+    },
+    {{{kSouth}, {kWest}, {kNorth}, {kLB}, {kLT}, {kRT}, {kNone}, {kEast}, {kRB}}},
+    {{{kSouth}, {kWest}, {kNorth}, {kRT}, {kNone}, {kNone}, {kLT}, {kEast}, {kRB}}},
+    {{{kSouth}, {kEast}, {kNorth}, {kRT}, {kNone}, {kNone}, {kLT}, {kWest}, {kRB}}},
+    false,
+    &kTwoBanksModernFace,
+};
+
+Scheme* const kSchemes[] = {&g_foot, &g_tank, &g_ship};
 
 const bool g_notes = (menu::note(kFoot,
                                  "Layout: the layout's button for each action. Choosing a button that another action "
@@ -152,6 +209,11 @@ const bool g_notes = (menu::note(kFoot,
                                  "has in the layout takes it from that action. With Modern or a moved action, Controls "
                                  "> Remap's controller buttons do not apply in the Landmaster; the keyboard keeps its "
                                  "own keys."),
+                      menu::note(kShip,
+                                 "Layout: the layout's button for each action. Choosing a button that another action "
+                                 "has in the layout takes it from that action. With Two bank buttons or a moved "
+                                 "action, Controls > Remap's controller buttons do not apply in the Arwing; the "
+                                 "keyboard keeps its own keys."),
                       true);
 
 bool any_moved(const Scheme& s) {
@@ -160,14 +222,15 @@ bool any_moved(const Scheme& s) {
     return false;
 }
 
-// The scheme in force for the player now: its mode, Dual Stick, and Modern or an action moved.
+// The scheme in force for the player now: its mode, Dual Stick if it needs that, and its other
+// layout or an action moved.
 const Scheme* in_force(int port) {
     const int player = game_mode::player_of_port(port);
     const game_mode::Mode m = game_mode::of_player(player);
     for (const Scheme* s : kSchemes) {
         if (s->mode != m) continue;
         if (s->layout.get() == 0 && !any_moved(*s)) return nullptr;
-        return game_mode::controls_of(player) == game_mode::Controls::DualStick ? s : nullptr;
+        return !s->dual_stick || game_mode::controls_of(player) == game_mode::Controls::DualStick ? s : nullptr;
     }
     return nullptr;
 }
@@ -178,7 +241,8 @@ Resolved resolve(const Scheme& s, int port) {
     input_ports::Raw r;
     input_ports::raw(port, r);
     Resolved out{};
-    const Layout& base = s.layout.get() == 1 ? s.modern : r.modern_layout ? s.original_modern_face : s.original;
+    const Layout& modern = r.modern_layout && s.modern_modern_face ? *s.modern_modern_face : s.modern;
+    const Layout& base = s.layout.get() == 1 ? modern : r.modern_layout ? s.original_modern_face : s.original;
     bool taken[kControls] = {};
     for (int a = 0; a < s.actions; a++) {
         const int choice = s.action[a]->get();  // 0 the layout's, 1 none, then the controls
@@ -327,7 +391,45 @@ void filter(int port, PadState& p) {
     if (s.pulse > 0) p.buttons |= PAD_X;
 }
 
-const bool g_filtered = (input_ports::add_filter(filter), true);
+// SFASSAULT_HALF_TRIGGERS=FRAME, for tests with no controller: from that submitted frame, a scripted
+// L, R, LT or RT (GCN_INPUT) is a trigger pressed to its middle, without the click at its end.
+const char* const g_half_from = getenv("SFASSAULT_HALF_TRIGGERS");
+void half_triggers(int port, PadState& p) {
+    if (!g_half_from || gx::g_frames_submitted.load() < (uint32_t)atoi(g_half_from)) return;
+    input_ports::Raw r;
+    input_ports::raw(port, r);
+    r.lt = std::min(r.lt, 0.5f);
+    r.rt = std::min(r.rt, 0.5f);
+    input_ports::set_raw(port, r);
+    p.trig_l = std::min<uint8_t>(p.trig_l, 128);
+    p.trig_r = std::min<uint8_t>(p.trig_r, 128);
+    p.buttons &= (uint16_t)~(PAD_L | PAD_R);
+}
+
+// ---- Bank left and right, in the Arwing (arwing_bank.cpp) ----
+
+void bank_filter(int port, PadState& p) {
+    if (port < 0 || port > 3) return;
+    if (!p.connected || in_force(port) != &g_ship) {
+        arwing_bank::reset(port);
+        return;
+    }
+    input_ports::Raw r;
+    input_ports::raw(port, r);
+    const Resolved res = resolve(g_ship, port);
+    auto press = [&](int action) {
+        arwing_bank::Press out;
+        for (Control c : res.on[action]) {
+            if (c == kLT || c == kRT) out = {c == kLT ? r.lt : r.rt, true};
+            else if (held(r, c)) out = {1.0f, false};
+        }
+        return out;
+    };
+    arwing_bank::apply(port, p, press(kBankLeft), press(kBankRight));
+}
+
+const bool g_filtered = (input_ports::add_filter(half_triggers), input_ports::add_filter(filter),
+                         input_ports::add_filter(bank_filter), true);
 
 // ---- The vehicle's button, shown (issue #162) ----
 //
@@ -374,6 +476,14 @@ std::string buttons_for(int port, const Resolved& res, int action) {
 std::string sfa_aim_button(int port) {
     if (in_force(port) != &g_foot) return "";
     const Control c = resolve(g_foot, port).on[kAim][0];
+    return c == kNone ? "" : input_ports::source_label(port, std::string("gamepad ") + kSourceName[c]);
+}
+
+// The button that banks left, for the game's pictures that name L: with Two bank buttons no button
+// is L. "" when Bank left is on nothing or no scheme is in force in the Arwing.
+std::string sfa_bank_button(int port) {
+    if (in_force(port) != &g_ship) return "";
+    const Control c = resolve(g_ship, port).on[kBankLeft][0];
     return c == kNone ? "" : input_ports::source_label(port, std::string("gamepad ") + kSourceName[c]);
 }
 

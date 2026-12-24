@@ -52,6 +52,9 @@ A whole stick shows as "L" or "R" in a ring, or as the four arrow keys, or as fo
 key ("IJKL"). The D-pad and the arrows stay as they are on a controller. The C stick has no
 default key, so it stays as it is on the keyboard.
 
+In the Arwing with **Two bank buttons**, no button is the game's L. L shows as the button that banks
+left (`sfa_bank_button`), and R as the button that brakes.
+
 ### The pause screens
 
 | Picture | Size | GameCube button | Where it shows | What the button does | Hash |
