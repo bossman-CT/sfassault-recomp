@@ -4,6 +4,9 @@ Every run of the game records its controller input, and gcn-recomp replays a rec
 exactly: the same inputs land on the same frames, so the game does exactly what it did. That
 makes three things cheap.
 
+Which checks fit which change: the [verify skill](../../.claude/skills/verify/SKILL.md). Its script runs the
+standard ones with one command.
+
 ## Routes: come back to a point in the game
 
 Save a run you want to return to as a named route:
@@ -128,6 +131,18 @@ hidden and silent. The launcher never reads these in a normal run.
 The lists with `test` in the name also hold online test versions
 ([netplay.md](netplay.md), "The online test version"). A normal version must pass over them. For the
 other side, extract `sfassault-recomp-online-test-1.zip`.
+
+## A release ZIP, as a player uses it
+
+`tools/test_release.ps1` installs a ZIP in a new folder, starts the game and starts `Play.bat` again
+(`-Part new`). With `-Part update` it builds an older release first and updates it, and checks that
+the saves and settings stay. It publishes nothing.
+
+```powershell
+python tools\make_release_zip.py --version v1.2.3 --out build\release\pre
+.\tools\test_release.ps1 -Part new -Version v1.2.3
+.\tools\test_release.ps1 -Part update -Version v1.2.3 -From v1.2.2
+```
 
 ## Versus without four controllers
 
