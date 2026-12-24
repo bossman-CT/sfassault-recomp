@@ -62,6 +62,15 @@ const char* const kActions[] = {
     "controls.landmaster.button.exit",
 };
 
+// The Arwing's layout and moved actions (issue #294). Modern leaves them as they are: a new player
+// starts with the game's own. Original puts them back.
+const char* const kArwing[] = {
+    "controls.arwing.buttons",           "controls.arwing.button.shoot",     "controls.arwing.button.bomb",
+    "controls.arwing.button.boost",      "controls.arwing.button.brake",     "controls.arwing.button.bank_left",
+    "controls.arwing.button.bank_right", "controls.arwing.button.bank",      "controls.arwing.button.land",
+    "controls.arwing.button.exit",
+};
+
 const char* const kPath = "Controls/Presets";
 
 enum Hint { kNone, kPending, kShown };
@@ -93,6 +102,8 @@ void set(const char* key, double v) {
 void apply(bool modern) {
     for (const Value& v : kModern) set(v.key, modern ? v.modern : 0);
     for (const char* key : kActions) set(key, 0);
+    if (!modern)
+        for (const char* key : kArwing) set(key, 0);
 }
 
 bool file_exists(const std::string& path) {
@@ -190,7 +201,8 @@ const bool g_hint = (menu::hint(hint_or_press), true);
 
 const bool g_page =
     (menu::note(kPath,
-                "Sets the controls on foot and in the Landmaster together. Each setting stays on its own page "
+                "Sets the controls on foot and in the Landmaster together. Modern leaves the Arwing's buttons as they "
+                "are. Each setting stays on its own page "
                 "(Aiming, On foot, Landmaster), where you can change it after."),
      menu::button(kPath, "Modern", modern,
                   "On foot: Aiming Modern, Camera and Aim Free, the Modern button layout. In the Landmaster: the "
@@ -199,7 +211,7 @@ const bool g_page =
                   "Settings > your player > Controller Setting); this also makes Guest and new profiles start on it. New players start with these."),
      menu::button(kPath, "Original", original,
                   "The game's own controls on foot and in the Landmaster, as on the GameCube: Aiming, Camera, Aim "
-                  "and both button layouts Original, no flip of up and down, and no moved actions. Guest and new profiles start on the game's own Single Stick."),
+                  "and the button layouts Original, also in the Arwing, no flip of up and down, and no moved actions. Guest and new profiles start on the game's own Single Stick."),
      true);
 
 }  // namespace

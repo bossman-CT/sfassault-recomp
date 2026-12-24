@@ -296,3 +296,10 @@
 # not set, and the load lies past the end of the console's RAM, where the port keeps the second
 # pass's room. Past RAM it gives 0, as on the console.
 800D3400 ~0DBC { extern int sfassault_past_ram(uint32_t); uint32_t ea = c->r[3] + c->r[0]; c->r[24] = sfassault_past_ram(ea) ? 0u : LD16(ea); }
+
+# Bank left and right on two buttons in the Arwing (issue #294, src/arwing_bank.cpp). The port's
+# pad filter marks the side in the pad (D-pad left and right together, and L's analog value).
+# Where the game reads each pad, the mark is taken out of the buttons held,
+8001690C ~87A3 { extern uint32_t sfa_pad_held(uint32_t, uint32_t, int32_t); c->r[11] = sfa_pad_held(c->r[28], LD32((c->r[3] + (uint32_t)16)), (int32_t)(int16_t)LD16((c->r[3] + (uint32_t)48))); }
+# and where the game reads the side that it keeps for L's bank, the marked side is stored first.
+800479AC ~84C1 { extern uint32_t sfa_bank_side(uint32_t); uint32_t s = sfa_bank_side(LD8((c->r[3] + (uint32_t)230))); if (s) ST8((c->r[3] + (uint32_t)303), s); c->r[5] = LD8((c->r[3] + (uint32_t)303)); }
