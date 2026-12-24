@@ -39,19 +39,30 @@ The names are the names that Dolphin gives to dumped textures:
 - `$` in the place of a hash matches every value.
 - `_mip1`, `_mip2` and so on at the end of the name are the smaller sizes of the same picture.
   You do not need them: the game makes the smaller sizes of a PNG.
-- A PNG or a DDS works. A DDS can have BC1, BC2, BC3, BC7 or 32-bit color, with or without
+- A PNG or a DDS works. A DDS can have BC1, BC2, BC3, BC7, 24-bit or 32-bit color, with or without
   smaller sizes. If both files are there, the game uses the DDS.
 - DDS with BC7 loads fastest and uses a quarter of the memory of a PNG.
-- Some packs have empty smaller sizes in a DDS. The game does not use those sizes. In v0.3.0 they
-  made textures black.
+- Some packs have smaller sizes that are empty, black or a different picture. The game does not use
+  those sizes. The game keeps the levels of files with `_arb` in the name, because they can be
+  different pictures. It drops them only if they are empty.
 
 A pack for another version of the game can have different names. Then some of the textures or all
 of them stay Original.
 
-## If a texture does not show
+## If a texture does not show or is black
 
-Start the game from a terminal. A line that starts with `[textures]` gives the reason for each
-file that the game cannot use, for example a damaged file. The game then draws its own texture.
+1. Play with the pack until you see the problem.
+2. Press **F1** and open **Help > Report a problem**.
+3. Read the part **Texture pack**. It shows how many files the game found, loaded and could not use,
+   and the most frequent reasons.
+4. To ask for help, select **Copy system info** and paste the text into an issue. It has no file names
+   and no folders from your PC. Do not attach the pack.
+
+The file `saves\last-run.log` gives the reason for each file, in the lines that start with
+`[textures]`. If the game cannot use a file, it draws its own texture.
+
+Some versions of AMD's graphics driver drew many DDS textures black in v0.3.1 and earlier. Update the
+game to correct this. The game now also checks each texture after it goes to the graphics card.
 
 These pictures do not change:
 
