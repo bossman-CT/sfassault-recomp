@@ -113,7 +113,7 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       Players); rumble strength; gyro on a stick; mouse and gyro aiming on foot, in the Arwing and
       in the Landmaster, with gyro and invert Y per mode (#118,
       [onfoot-controls.md](dev/onfoot-controls.md)); the mouse aims on foot and in the Landmaster with
-      every controller setting, and forward looks up (#297)
+      every controller setting, and forward looks up; a Keyboard and mouse preset with WASD (#297)
 - [ ] Controls: a versus round with four real controllers
 - [x] Audio: separate music, effects and voice volume (Audio > Volume), the console's AX
       compressor, and an optional Even out loudness (#172; see `docs/dev/audio.md`)

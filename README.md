@@ -286,6 +286,26 @@ per port, or for one kind of controller:
 - **Invert up and down** for the stick and the gyro in **Controls > Aiming**, for each of the three. On
   foot and in the Landmaster the mouse has its own switch beside Mouse aiming: forward looks up until you
   turn it. In the Arwing the mouse goes with the stick. The free camera on foot has its own inverts.
+- **Keyboard and mouse:** press **Controls > Presets > Keyboard and mouse**. It sets the usual keys of PC
+  games for player 1, and turns Mouse aiming on for all three modes. Change each key after that in
+  **Controls > Remap**. **The port's own keys** on the same page puts the first keys back.
+
+  | Key | On foot | Landmaster | Arwing |
+  |---|---|---|---|
+  | W, A, S, D | Walk | Drive | Fly |
+  | Mouse | Aim | Aim | Fly |
+  | Left button | Shoot | Shoot | Shoot |
+  | Right button | Scope on and off | Boost | Bomb |
+  | Space | Jump | Hover | Boost |
+  | Ctrl | Roll | Roll | Barrel roll |
+  | Shift | Scope on and off | Boost | Land |
+  | Q | Shoot | Shoot | Brake |
+  | E | Switch weapons (also the wheel) | Boost | Shoot |
+  | C | Barrier | Boost | Bomb |
+  | F | Get in | Get out | Get out |
+  | Up, Down | | | Loop, turn back |
+
+  In the menus, W, A, S and D move, **E** confirms and **C** goes back. **Enter** is Start (pause).
 - **A second player on the keyboard:** `[port 2]` with `connected = always` and some keys.
 
 **Modern or Original on foot and in the Landmaster.** A new player starts with the Modern

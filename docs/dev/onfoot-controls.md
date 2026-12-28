@@ -714,3 +714,23 @@ Movement for each count at the default speeds (2026-12-28), with Single Stick:
 The other two settings give the same within 10%, and the hull of the Landmaster within 16%: the ground turns it too.
 The replay of the match has the same pilot in 6199 of 6199 frames. Online, two players with different controller
 settings and different mouse directions stay in sync, also with 10% of the packets lost.
+
+Not tested: a real mouse, the scope with the mouse, and the mouse on an Arwing's wing.
+
+## The Keyboard and mouse preset (#297)
+
+`src/keyboard_mouse.cpp`: two buttons on Controls > Presets.
+
+- **Keyboard and mouse** binds 15 keys on port 1 with `input_map_menu_set()`, as Controls > Remap does. They go
+  into the menu's block of `controls.txt`, so the player can change each one in Remap after that. It turns Mouse
+  aiming on for the three modes, and Button prompts to Match my controller.
+- **The port's own keys** takes those 15 lines away and turns Mouse aiming off. The button prompts stay.
+- A player who presses neither keeps the keys and the files as they were.
+- The game has one pad, so a key gives one control in every mode: W, A, S, D the control stick, Space Y, Ctrl L, Q R,
+  E A, C B, Shift X, F Z, and the arrow keys the C-stick. Return (Start) and I, J, K, L (the D-pad) stay.
+- Roll is not on Shift. A player taps it often, and Windows asks about Sticky Keys after five taps of Shift.
+- In the Arwing, the mouse goes with the control stick, so its up and down follow Invert Y and the flip, as before.
+
+`python tools/test_keyboard_mouse.py` presses each key and reads the pad that the game gets, with the preset, after The
+port's own keys, with no preset, and with a changed key. Then it goes through the menus to a match with the keys only,
+walks, aims and shoots. `SFASSAULT_PRESET=keyboard` and `own_keys` press the buttons at the start.

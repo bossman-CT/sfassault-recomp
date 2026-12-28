@@ -31,10 +31,12 @@
 // - Controls > Presets: Modern and Original set all of the above together, and put each
 //   moved on-foot and Landmaster action back on its layout's button.
 //   SFASSAULT_PRESET=modern or original presses one of them at the start, for tests.
+//   Keyboard and mouse is on the same page (keyboard_mouse.cpp).
 //
 // This file is in SOURCES before modern_buttons.cpp, so its hint comes before the vehicle
 // hint there (the frontend shows the first hint that has text).
 #include "game_mode.h"
+#include "keyboard_mouse.h"
 #include "menu.h"
 #include "mouse_aim.h"
 #include "runtime.h"
@@ -193,6 +195,8 @@ const char* hint_or_press() {
             const std::string which = e;
             if (which == "modern") modern();
             else if (which == "original") original();
+            else if (which == "keyboard") keyboard_mouse::press();
+            else if (which == "own_keys") keyboard_mouse::own_keys();
             fprintf(stderr, "[sfassault] SFASSAULT_PRESET=%s pressed\n", e);
         }
     }
@@ -214,7 +218,7 @@ const bool g_page =
      menu::button(kPath, "Original", original,
                   "The game's own controls on foot and in the Landmaster, as on the GameCube: Aiming, Camera, Aim "
                   "and the button layouts Original, also in the Arwing, no flip of up and down, and no moved actions. Guest and new profiles start on the game's own Single Stick."),
-     true);
+     keyboard_mouse::add_to_menu(), true);
 
 }  // namespace
 
