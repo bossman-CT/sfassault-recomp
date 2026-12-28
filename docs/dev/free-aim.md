@@ -24,7 +24,7 @@ and picks a shot direction, measured on USA `GF7E01`, and how the options work.
 | `controls.onfoot.camera_speed_y` | 0.2 to 3.0 | 1.0 | 1.0: 120 degrees a second |
 | `controls.onfoot.camera_invert_x` | on, off | off | Stick right turns the camera left |
 | `controls.onfoot.camera_invert_y` | on, off | off | Stick up tilts the camera down |
-| `controls.onfoot.camera_mouse` | on, off | on | The mouse turns the camera (player 1), and its buttons shoot and scope |
+| `controls.onfoot.camera_mouse` | on, off | on | The mouse turns the camera (player 1), and its buttons shoot and scope. `controls.onfoot.mouse` does this too, with every controller setting (#297) |
 | `controls.onfoot.camera_mouse_speed` | 0.01 to 0.5 | 0.08 | Degrees for each count of mouse movement |
 | `controls.onfoot.camera_mouse_invert_x` | on, off | off | Mouse right turns the camera left |
 | `controls.onfoot.camera_mouse_invert_y` | on, off | off | Mouse forward tilts the camera down |
@@ -232,7 +232,7 @@ While Camera = Free and the port's player is on foot with Dual Stick:
 2. It turns the stick into degrees for this host frame (speed × time since the last frame)
    and applies the stick's inverts.
 3. On port 1, with the mouse on, it asks `input_ports` for the mouse (`want(WantMouse)`,
-   added to what other filters want), as Aiming = Modern does. The window then holds the
+   added to what other filters want). The window then holds the
    cursor in relative mode; the menu lets it go. It adds the mouse's movement (mouse speed ×
    counts, with the mouse's inverts). Left button gives R and the full trigger, right button
    X, a wheel notch A for three updates.
@@ -246,8 +246,8 @@ While Camera = Free and the port's player is on foot with Dual Stick:
 7. It marks "align" while the left stick is pushed or R is held.
 
 While the game's own camera is in charge (the scope, a cutscene), the filter leaves the
-C-stick to the game, and the mouse turns the C-stick instead: a deflection that gives the
-mouse's degrees for that frame on the game's curve (docs/dev/onfoot-controls.md).
+C-stick to the game, and the mouse aims with the C-stick instead, at the camera's mouse speed and with
+its inverts ([onfoot-controls.md](onfoot-controls.md#the-mouse-with-every-controller-setting-297)).
 
 ### On the guest: the camera task's update
 
@@ -312,7 +312,8 @@ small, and the game's framing stays.
   the game's rules, so it would be a separate option.
 - **Homing launcher**: not tested. The evidence recording has only the blaster. The launcher
   goes through the same `fn_800335CC`, so the reticle and the box move the same way.
-- **Dual Stick only**, as above. The game's Invert Y and Controls > Aiming flips apply to the
+- **Dual Stick only**, as above. With Mouse aiming on, the game plays as Dual Stick whatever the profile
+  says (#297), so the free camera works then with each setting. The game's Invert Y and Controls > Aiming flips apply to the
   C-stick, which Free takes away; the camera has its own inverts.
 - **Gyro** turns the camera since #118, through `add_turn()`: with Aiming = Modern's Gyro aiming
   at its Gyro speed, else with Controls > On foot's Gyro at On. Tested with a scripted gyro only

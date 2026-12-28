@@ -32,7 +32,8 @@ constexpr uint32_t kPlayers = 0x802A2B60, kPlayerStride = 0x48, kPlayerRide = 0x
 constexpr uint32_t kPaused = 0x80386B04, kRunning = 0x8038593C;
 constexpr uint32_t kPilotUpdate = 0x8007871C, kWingArwingUpdate = 0x80055A4C;
 constexpr uint32_t kObjKind = 0x04, kObjUpdate = 0x20, kPilotVehicle = 0x100, kPilotControls = 0x134;
-constexpr uint32_t kPilotView = 0x3A0;
+constexpr uint32_t kPilotView = 0x3A0, kPilotInvert = 0x138;
+constexpr uint32_t kTankControls = 0x304, kTankInvert = 0x308;
 constexpr uint8_t kKindArwing = 6, kKindLandmaster = 7;
 
 bool is_object(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u && (a & 3) == 0; }
@@ -40,6 +41,12 @@ bool is_object(uint32_t a) { return a >= 0x80000000u && a < 0x81800000u && (a & 
 uint32_t peek(uint32_t a) {
     uint32_t v = 0;
     return vm_peek32(a, &v) ? v : 0;
+}
+
+// The Landmaster that the pilot drives, or 0.
+uint32_t tank_of(uint32_t pilot) {
+    const uint32_t v = peek(pilot + kPilotVehicle);
+    return is_object(v) && peek(v + kObjKind) >> 24 == kKindLandmaster ? v : 0;
 }
 
 }  // namespace
@@ -70,16 +77,29 @@ Mode of_player(int player) {
     }
 }
 
+// The Landmaster has its own copy of the setting (the byte at +0x307) and of its Invert Y (the
+// byte at +0x308), taken from the profile when the pilot gets in (issue #297).
 Controls controls_of(int player) {
     if (player < 0 || player > 3) return Controls::Unknown;
     const uint32_t pilot = peek(kPlayers + kPlayerStride * player);
     if (!is_object(pilot) || peek(pilot + kObjUpdate) != kPilotUpdate) return Controls::Unknown;
-    switch ((peek(pilot + kPilotControls) >> 8) & 0xFF) {  // the byte at +0x136
+    const uint32_t tank = tank_of(pilot);
+    // The pilot's byte at +0x136, or the Landmaster's at +0x307.
+    switch (tank ? peek(tank + kTankControls) & 0xFF : (peek(pilot + kPilotControls) >> 8) & 0xFF) {
     case 0: return Controls::SingleStick;
     case 1: return Controls::RButtonRun;
     case 2: return Controls::DualStick;
     default: return Controls::Unknown;
     }
+}
+
+// 0 is YES in both copies: seen with the profile's setting at each value (docs/dev/onfoot-controls.md).
+bool up_looks_down(int player) {
+    if (player < 0 || player > 3) return false;
+    const uint32_t pilot = peek(kPlayers + kPlayerStride * player);
+    if (!is_object(pilot) || peek(pilot + kObjUpdate) != kPilotUpdate) return false;
+    const uint32_t tank = tank_of(pilot);
+    return (tank ? peek(tank + kTankInvert) : peek(pilot + kPilotInvert)) >> 24 == 0;
 }
 
 // The player's entry in the table at 0x802A2B60 has, in the top byte of its +0x14 word, 1 while

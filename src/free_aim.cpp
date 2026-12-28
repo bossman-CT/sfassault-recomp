@@ -17,9 +17,11 @@
 // left stick is turned in the filter, so the log has the stick the game saw.
 #include "free_aim.h"
 #include "game_mode.h"
+#include "gx/render.h"
 #include "input_log.h"
 #include "input_ports.h"
 #include "mmu.h"
+#include "mouse_aim.h"
 #include "netplay.h"
 #include "onfoot_modern.h"
 #include "runtime.h"
@@ -42,6 +44,7 @@ namespace free_aim {
 namespace {
 
 const char* const kPath = "Controls/On foot";
+const char* const kMousePath = "Controls/On foot/Mouse with Camera Free";
 
 auto& s_camera = settings::choice("controls.onfoot.camera", kPath, "Camera", {"Original", "Free"}, 0)
                      .flags(settings::AffectsGuest)
@@ -74,21 +77,23 @@ auto& s_invert_y = settings::toggle("controls.onfoot.camera_invert_y", kPath, "I
                        .help("Pushing the right stick up tilts the camera down, as the game's own Invert Y does for "
                              "aiming.")
                        .enabled_if(camera_free_now, "With Camera set to Free");
-auto& s_mouse = settings::toggle("controls.onfoot.camera_mouse", kPath, "Mouse turns the camera", true)
+auto& s_mouse = settings::toggle("controls.onfoot.camera_mouse", kMousePath, "The mouse turns the camera", true)
                     .help("With Camera set to Free, the mouse turns the camera (player 1). The window holds the "
                           "cursor while you play on foot; the menu lets it go. Left button shoots, right button "
                           "toggles the scope, the wheel switches weapons. Move with the keys bound to the control "
-                          "stick (Controls > Remap): the pilot walks relative to the camera.")
+                          "stick (Controls > Remap): the pilot walks relative to the camera. This alone needs the "
+                          "game's Dual Stick controller setting. With Mouse aiming on, every setting works.")
                     .enabled_if(camera_free_now, "With Camera set to Free");
-bool mouse_on() { return camera_free_now() && s_mouse.value(); }
-auto& s_mouse_speed = settings::slider("controls.onfoot.camera_mouse_speed", kPath, "Mouse speed", 0.08f, 0.01f, 0.5f)
+bool camera_mouse() { return s_mouse.value() || mouse_aim::foot_mouse(); }
+bool mouse_on() { return camera_free_now() && camera_mouse(); }
+auto& s_mouse_speed = settings::slider("controls.onfoot.camera_mouse_speed", kMousePath, "Mouse speed", 0.08f, 0.01f, 0.5f)
                           .format("%.3f deg")
                           .help("Degrees the camera turns for each count of mouse movement.")
                           .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
-auto& s_mouse_invert_x = settings::toggle("controls.onfoot.camera_mouse_invert_x", kPath, "Invert mouse left and right", false)
+auto& s_mouse_invert_x = settings::toggle("controls.onfoot.camera_mouse_invert_x", kMousePath, "Invert mouse left and right", false)
                              .help("Moving the mouse right turns the camera left.")
                              .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
-auto& s_mouse_invert_y = settings::toggle("controls.onfoot.camera_mouse_invert_y", kPath, "Invert mouse up and down", false)
+auto& s_mouse_invert_y = settings::toggle("controls.onfoot.camera_mouse_invert_y", kMousePath, "Invert mouse up and down", false)
                              .help("Moving the mouse forward tilts the camera down.")
                              .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
 
@@ -176,7 +181,6 @@ struct Host {
     std::chrono::steady_clock::time_point last{};
     uint64_t last_tick = 0;  // the same, on the guest's clock
     bool on = false;
-    bool mouse = false;  // this filter asked for the mouse
     int wheel = 0;       // updates left to hold A after a wheel notch
 };
 Host g_host[4];
@@ -225,13 +229,9 @@ void apply(int port, PadState& p, uint8_t cstick_x, uint8_t cstick_y) {
     h.last_tick = tick;
     h.on = on;
     // The mouse, on port 1, through input_ports (relative mode while wanted), added to what
-    // other filters want there (Aiming = Modern asks again each update).
-    const bool mouse = on && port == 0 && s_mouse.value();
-    if (mouse || h.mouse) {
-        const unsigned w = input_ports::wanted(port);
-        input_ports::want(port, mouse ? (w | input_ports::WantMouse) : (w & ~(unsigned)input_ports::WantMouse));
-        h.mouse = mouse;
-    }
+    // other filters want there (controls.cpp asks again each update).
+    const bool mouse = on && port == 0 && camera_mouse();
+    if (mouse) input_ports::want(port, input_ports::wanted(port) | input_ports::WantMouse);
     if (!on) {
         h.wheel = 0;
         return;
@@ -240,25 +240,18 @@ void apply(int port, PadState& p, uint8_t cstick_x, uint8_t cstick_y) {
     input_ports::Raw r;
     input_ports::raw(port, r);
     const bool use_mouse = mouse && r.mouse;
-    if (use_mouse) mouse_buttons(h, r, p);
 
     // While the game's own camera is in charge (the scope, a cutscene), the C-stick stays the
-    // game's, and the mouse turns it the way the C-stick would.
+    // game's, and the mouse aims with it (controls.cpp, by game_camera_mouse below).
     if (!g_live[port].load()) {
-        if (use_mouse && (r.mx || r.my)) {
-            // The game turns (d - 5) / 70 of 3.36 degrees a frame for a deflection d of 14 to 75.
-            auto deflect = [](float deg) {
-                const float d = 5.0f + std::fabs(deg) / 3.36f * 70.0f;
-                const int v = d < 14.0f ? 0 : (int)std::min(d, 75.0f);
-                return deg < 0 ? -v : v;
-            };
-            const float mx = r.mx * s_mouse_speed.get() * (s_mouse_invert_x ? -1.0f : 1.0f);
-            const float my = -r.my * s_mouse_speed.get() * (s_mouse_invert_y ? -1.0f : 1.0f);
-            p.cstick_x = (uint8_t)std::clamp(128 + deflect(mx), 1, 255);
-            p.cstick_y = (uint8_t)std::clamp(128 + deflect(my), 1, 255);
-        }
+        h.wheel = 0;
         return;
     }
+    if (use_mouse) mouse_buttons(h, r, p);
+    static const bool s_log = getenv("SFASSAULT_AIMLOG") != nullptr;  // for tests, as in vehicle_aim.cpp
+    if (s_log && use_mouse && (r.mx || r.my || r.mbuttons))
+        fprintf(stderr, "[aim] frame %u port %d free camera: mouse %+g %+g, stick +0 +0, buttons %04X\n",
+                (unsigned)gx::g_frames_submitted.load(), port + 1, r.mx, r.my, (unsigned)p.buttons);
 
     // The camera: the right stick, read raw where a controller gives it (the C-stick may be
     // rebuilt by Aiming = Modern), and the mouse.
@@ -362,6 +355,17 @@ void orbit(uint32_t cam, uint32_t pilot, int32_t dyaw, int32_t to_pitch) {
 }
 
 bool camera_free() { return s_camera.get() == 1 && !netplay::active(); }
+bool camera_set_free() { return s_camera.value() == 1; }
+bool camera_mouse_set() { return s_mouse.value(); }
+
+bool turns_camera(int port) { return port >= 0 && port < 4 && camera_free_now() && g_host[port].on && g_live[port].load(); }
+
+bool game_camera_mouse(float& x, float& y) {
+    if (!mouse_on()) return false;
+    x = s_mouse_speed.get() * (s_mouse_invert_x ? -1.0f : 1.0f);
+    y = s_mouse_speed.get() * (s_mouse_invert_y ? -1.0f : 1.0f);
+    return true;
+}
 
 }  // namespace free_aim
 
