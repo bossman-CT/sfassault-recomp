@@ -659,7 +659,7 @@ how they were made is in the pull request that added this page (#48).
 
 | Address | What |
 |---|---|
-| `0x802A2C80` + 7 × player | what the profile says: +0 the setting, +1 the pilot's Invert Y, +2 the Arwing's, +3 the Landmaster's, +4 the camera's part of the setting (2 with Dual Stick, else 0), +5 rumble |
+| `0x802A2C80` + 7 Ã— player | what the profile says: +0 the setting, +1 the pilot's Invert Y, +2 the Arwing's, +3 the Landmaster's, +4 the camera's part of the setting (2 with Dual Stick, else 0), +5 rumble |
 | pilot +0x136, +0x137, +0x138 | the pilot's copies: the setting, the camera's part, Invert Y. A new pilot takes them from the profile's |
 | Landmaster +0x307, +0x308 | its copies: the setting, Invert Y. It takes them from the profile's when the pilot gets in (`0x80030804`) |
 
