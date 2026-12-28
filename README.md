@@ -277,11 +277,15 @@ per port, or for one kind of controller:
   sensitivity, dead zone, smoothing, invert and an optional hold-to-aim button.
   **Gyro** in **Controls > Arwing**, **Controls > Landmaster > Aiming** and **Controls > On foot**
   turns it on or off for each of the three.
-- **Mouse aiming** (player 1), off until you turn it on: **Controls > Arwing** and **Controls >
-  Landmaster > Aiming** (Dual Stick), each with a speed. Left button shoots; right button drops a
-  bomb, or boosts in the Landmaster. On foot it is in **Controls > On foot**.
-- **Invert up and down** for each of the three in **Controls > Aiming**: the stick, the gyro and
-  the mouse together. The free camera on foot has its own inverts.
+- **Mouse aiming** (player 1), off until you turn it on, for each of the three: **Controls > On foot >
+  Mouse**, **Controls > Landmaster > Aiming** and **Controls > Arwing**, each with a speed. Left button
+  shoots. Right button toggles the scope on foot, boosts in the Landmaster and drops a bomb in the
+  Arwing. The wheel switches weapons on foot. It works with every Controller Setting of the game. With
+  Single Stick or R Button Run, the game plays on foot and in the Landmaster as with Dual Stick while
+  the mouse is on. Your profile does not change.
+- **Invert up and down** for the stick and the gyro in **Controls > Aiming**, for each of the three. On
+  foot and in the Landmaster the mouse has its own switch beside Mouse aiming: forward looks up until you
+  turn it. In the Arwing the mouse goes with the stick. The free camera on foot has its own inverts.
 - **A second player on the keyboard:** `[port 2]` with `connected = always` and some keys.
 
 **Modern or Original on foot and in the Landmaster.** A new player starts with the Modern

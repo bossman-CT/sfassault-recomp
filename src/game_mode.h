@@ -30,6 +30,11 @@ enum class Controls { Unknown, SingleStick, DualStick, RButtonRun };
 Controls controls_of(int player);
 const char* name(Controls c);
 
+// Whether the aiming stick up looks down for the player now, on foot, on a wing or in the
+// Landmaster: the profile's Invert Y Axis for the pilot or the Landmaster at YES, the game's
+// default. The port's flips (controls.cpp) are not in it.
+bool up_looks_down(int player);
+
 // Whether the game offers the player a vehicle to get into now: the pilot is on foot and near
 // enough to one that the game shows its "Press Z / Ride" prompt (issue #162).
 bool vehicle_in_reach(int player);

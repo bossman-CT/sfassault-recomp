@@ -299,8 +299,9 @@
 
 # Bank left and right on two buttons in the Arwing (issue #294, src/arwing_bank.cpp). The port's
 # pad filter marks the side in the pad (D-pad left and right together, and L's analog value).
-# Where the game reads each pad, the mark is taken out of the buttons held,
-8001690C ~87A3 { extern uint32_t sfa_pad_held(uint32_t, uint32_t, int32_t); c->r[11] = sfa_pad_held(c->r[28], LD32((c->r[3] + (uint32_t)16)), (int32_t)(int16_t)LD16((c->r[3] + (uint32_t)48))); }
+# Where the game reads each pad, the mark is taken out of the buttons held (and first another mark:
+# the mouse aims on foot and in the Landmaster, issue #297, src/mouse_aim.cpp),
+8001690C ~87A3 { extern void sfa_mouse_mark(uint32_t, uint32_t); sfa_mouse_mark(c->r[28], c->r[3]); extern uint32_t sfa_pad_held(uint32_t, uint32_t, int32_t); c->r[11] = sfa_pad_held(c->r[28], LD32((c->r[3] + (uint32_t)16)), (int32_t)(int16_t)LD16((c->r[3] + (uint32_t)48))); }
 # and where the game reads the side that it keeps for L's bank, the marked side is stored first.
 800479AC ~84C1 { extern uint32_t sfa_bank_side(uint32_t); uint32_t s = sfa_bank_side(LD8((c->r[3] + (uint32_t)230))); if (s) ST8((c->r[3] + (uint32_t)303), s); c->r[5] = LD8((c->r[3] + (uint32_t)303)); }
 

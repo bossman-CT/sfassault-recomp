@@ -7,15 +7,14 @@
 // share of the top speed each game frame, so it holds in any scene and at any frame rate. It
 // decides the share the player wants -- from the right stick through a radial dead zone, a
 // response curve from the game's slowest turn up to a speed set for each axis, and an
-// acceleration; from the gyro and the mouse by how far they move -- and gives the game the
-// deflection for it. What a deflection can't give in a frame (a mouse flick past the top
+// acceleration; from the gyro by how far it moves -- and gives the game the
+// deflection for it. What a deflection can't give in a frame (a quick turn past the top
 // speed, the rounding to whole units, a turn slower than the game's slowest, given as short
 // pushes at that speed) is kept and given in the following frames.
 //
 // This only changes the pad on its way to the game, so the input log records the result and
 // replays need nothing more. Movement (the left stick) and every button are left as they
-// are, except with the mouse: left button shoots (R), right button toggles the scope (X),
-// the wheel switches weapons (A).
+// are. The mouse adds to the C-stick after this (vehicle_aim.cpp), with either scheme.
 #include "onfoot_modern.h"
 #include "input_ports.h"
 #include "settings.h"
@@ -31,7 +30,7 @@ const char* const kPath = "Controls/On foot";
 
 auto& s_scheme = settings::choice("controls.onfoot.scheme", kPath, "Aiming", {"Original", "Modern"}, 0)
                      .help("Original: the game's own aiming. Modern: the right stick with a dead zone, a response "
-                           "curve, acceleration and a speed for each axis, plus gyro and mouse aiming if turned on "
+                           "curve, acceleration and a speed for each axis, plus gyro aiming if turned on "
                            "below. Works with the game's Dual Stick controller setting (Options > User Settings > "
                            "your player > Controller Setting), where the C-stick aims; with the others the game's "
                            "own aiming stays. Up and down follow the game's Invert Y Axis for the pilot and Flip "
@@ -72,17 +71,6 @@ auto& s_gyro_sens = settings::slider("controls.onfoot.gyro_sensitivity", kPath, 
                               "screen, where the game runs fewer frames, half as far). The game's top speed still "
                               "limits how fast; a quicker turn catches up a moment later.")
                         .enabled_if(modern, "With Aiming set to Modern");
-auto& s_mouse = settings::toggle("controls.onfoot.mouse", kPath, "Mouse aiming", false)
-                    .help("On foot, the mouse turns the view (port 1). The window holds the cursor while you play; "
-                          "the menu lets it go. Left button shoots, right button toggles the scope, the wheel "
-                          "switches weapons.")
-                    .enabled_if(modern, "With Aiming set to Modern");
-auto& s_mouse_sens = settings::slider("controls.onfoot.mouse_sensitivity", kPath, "Mouse speed", 0.08f, 0.01f, 0.5f)
-                         .format("%.3f deg")
-                         .help("Degrees the view turns for each count of mouse movement in one-player play (half "
-                               "that in split screen). The game's top speed still limits how fast; a flick catches "
-                               "up a moment later.")
-                         .enabled_if(modern, "With Aiming set to Modern");
 
 // The game's response: the share of its top speed a deflection gives each frame.
 constexpr int kZero = 5;     // where the line meets zero
@@ -95,7 +83,7 @@ const float kSlowest = share_of(kFirst);
 
 struct Axis {
     float owed = 0.0f;      // top-speed frames asked for and not yet given
-    bool rotation = false;  // some of it is the gyro's or the mouse's, which is given in full
+    bool rotation = false;  // some of it is the gyro's, which is given in full
     float last = 0.0f;      // what the deflection given last gives each frame
     int pulse = 0;          // frames left of a push at kFirst
     int dir = 0;            // its direction
@@ -141,7 +129,6 @@ struct State {
     Axis x, y;
     float held = 0.0f;   // frames the stick has been at the edge
     float boost = 0.0f;  // the acceleration, 0 to 1
-    uint8_t wheel = 0;   // frames the weapon switch (A) is still held for
     bool active = false;
     uint32_t frame = 0;  // the game frame last worked out
     uint8_t out_x = 0x80, out_y = 0x80;  // the C-stick it gave
@@ -157,23 +144,13 @@ unsigned apply(int port, PadState& p, bool active) {
     if (port < 0 || port > 3) return 0;
     State& s = g_state[port];
     const bool on = active && modern() && p.connected;
-    const unsigned want = on ? ((s_gyro ? input_ports::WantGyro : 0u) | (s_mouse && port == 0 ? input_ports::WantMouse : 0u)) : 0u;
+    const unsigned want = on ? (s_gyro ? input_ports::WantGyro : 0u) : 0u;
     if (!on) {
         s = State();
         return want;
     }
     input_ports::Raw r;
     input_ports::raw(port, r);
-    if (r.mouse) {  // owed until given: degrees, as frames of the top speed
-        s.x.owed += r.mx * s_mouse_sens.get() / kTopDegrees;
-        s.y.owed -= r.my * s_mouse_sens.get() / kTopDegrees;
-        if (r.mx) s.x.rotation = true;
-        if (r.my) s.y.rotation = true;
-        if (r.mbuttons & 1) { p.buttons |= PAD_R; p.trig_r = 255; }
-        if (r.mbuttons & 4) p.buttons |= PAD_X;
-        if (r.wheel) s.wheel = 3;
-    }
-    if (s.wheel) p.buttons |= PAD_A;
 
     // Worked out once a game frame, since the game reads the pad once a frame, so that what a
     // deflection gave is known: its share for each frame it stood.
@@ -189,7 +166,6 @@ unsigned apply(int port, PadState& p, bool active) {
     }
     const int frames = (int)std::min<uint32_t>(frame - s.frame, 8);
     s.frame = frame;
-    if (s.wheel) s.wheel--;
 
     // The right stick: a radial dead zone, then each axis's part of the push through the
     // curve, up to its speed, which the acceleration raises to the top speed.
@@ -212,7 +188,7 @@ unsigned apply(int port, PadState& p, bool active) {
         }
     }
     // Letting go of the stick stops at once: what its rounding left is dropped, unless the
-    // gyro or the mouse is owed some of it.
+    // gyro is owed some of it.
     if (want_x == 0.0f && !s.x.rotation) s.x.owed = s.x.last * frames, s.x.pulse = 0;
     if (want_y == 0.0f && !s.y.rotation) s.y.owed = s.y.last * frames, s.y.pulse = 0;
     s.x.owed += want_x * frames;
@@ -226,7 +202,7 @@ unsigned apply(int port, PadState& p, bool active) {
         if (r.gy) s.y.rotation = true;
     }
     // How much may wait: about a frame for the stick, so letting go stops at once; more for
-    // the gyro and the mouse, so a quick turn is given in full a moment later (less up and
+    // the gyro, so a quick turn is given in full a moment later (less up and
     // down, where the game stops at its limit).
     const float keep_x = s.x.rotation ? 50.0f : 1.5f + frames, keep_y = s.y.rotation ? 10.0f : 1.5f + frames;
     s.out_x = to_pad(deflect(s.x, frames, keep_x));

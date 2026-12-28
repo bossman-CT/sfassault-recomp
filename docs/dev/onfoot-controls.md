@@ -42,7 +42,8 @@ and reading the view's yaw matrix and the aim pitch each frame (`GCN_WATCH`):
   | Degrees a frame | 0 | 0.72 | 1.19 | 1.70 | 2.17 | 2.65 | 3.17 | 3.36 |
 
   Linear at about 0.048 degrees a frame per unit of deflection, with nothing below about 10,
-  and capped at 3.36 degrees a frame (about 200 degrees a second) from about 75. The pitch
+  and capped at 3.36 degrees a frame from about 75. A frame here is one of the game's own updates on
+  foot, 30 a second, so the cap is about 100 degrees a second (#297; an older text said 200). The pitch
   follows the same curve. Single Stick turns at the same 3.36 at full deflection.
 - **No acceleration, little lag.** The rate follows the stick through a smoothing of about
   45% a frame, so it is at full rate within about five frames and stops as quickly.
@@ -51,7 +52,7 @@ and reading the view's yaw matrix and the aim pitch each frame (`GCN_WATCH`):
   pilot.
 
 What feels clunky, then, is a linear response with a low ceiling: fine aim and fast turns
-share one straight line that tops out at 200 degrees a second.
+share one straight line that tops out at 100 degrees a second.
 
 ## Where the game keeps it
 
@@ -122,21 +123,21 @@ aiming stays. It rebuilds the C-stick from:
   curve (exponent 2) from the game's slowest turn up to a speed for each axis (0.75 and 0.6 of the
   top speed). Holding the stick at the edge for 0.12 s raises that to the top speed over 0.25 s
   (acceleration);
-- **the gyro** (on foot only, from the port's own gyro dead zone, smoothing and hold button) and
-  **the mouse** (port 1, captured while the menu is closed; left button R, right button X,
-  wheel A), by how far they move.
+- **the gyro** (on foot only, from the port's own gyro dead zone, smoothing and hold button), by how
+  far it moves.
+
+The mouse adds to the C-stick after that, with Original as with Modern
+([below](#the-mouse-with-every-controller-setting-297)).
 
 It works in the game's terms, a share of the top speed each game frame, so the same settings hold
 in one-player and split-screen play and at any frame rate. The share maps onto the C-stick as
 the game's response does: nothing below 13, 14 for its slowest turn, 75 for the top speed. What a
-frame can't give is kept and given later: a mouse flick past the top speed a moment later, a
+frame can't give is kept and given later: a quick turn past the top speed a moment later, a
 turn slower than the game's slowest as pushes of three frames at that speed.
 
 Measured on the Dual Stick versus route, defaults, degrees a frame (Original in brackets):
 right stick at 30%: 0.51 (1.19); at 60%: 1.04 (2.66); all the way: 2.5, then 3.35 after the
-acceleration (3.36). Mouse, 10 counts an update: within 10% of 0.08 degrees a count, a little
-over. Mouse slower than the game's slowest turn: about 80% of it, the game's smoothing taking
-part of each push.
+acceleration (3.36).
 
 ## Buttons on foot (#141)
 
@@ -209,7 +210,7 @@ stick moves, the right stick aims (or turns the camera, with Camera = Free).
   was held, the press on release opened it again, and it stayed on with no button held.
 - Outside the scheme (the pause screen, a cutscene, a vehicle), Aim keeps the button's state.
   A button let go there closes the scope when the pilot is back on foot.
-- The mouse's right button gives the game X while it is held (`onfoot_modern.cpp`,
+- The mouse's right button gives the game X while it is held (`vehicle_aim.cpp`,
   `free_aim.cpp`): one click is one toggle, as the game's X is. A toggle has no state of its
   own to lose, so it needs no check: after a hit, the next click opens the scope.
 - Nothing here writes to the game. The mapping and Aim's presses change only the pad on its
@@ -552,7 +553,8 @@ default.
 | `controls.onfoot.flip_y`, `controls.arwing.flip_y`, `controls.landmaster.flip_y` | Controls > Aiming | off (#40) |
 
 **The mouse** (port 1) goes onto the stick that aims: the control stick in the Arwing, with every
-controller setting, and the C-stick in the Landmaster, with Dual Stick only. Left button
+controller setting, and the C-stick in the Landmaster ([with every controller
+setting](#the-mouse-with-every-controller-setting-297) since #297). Left button
 shoots. Right button drops a bomb in the Arwing and boosts in the Landmaster. The window holds
 the cursor in the vehicle, and lets it go on the pause screen, in the menu and out of the
 vehicle.
@@ -576,9 +578,10 @@ speed 1. It uses the port's gyro dead zone, smoothing, hold button and inversion
 Modern's own Gyro aiming comes first when it is on. With Camera = Free either one turns the camera
 ([free-aim.md](free-aim.md)); before #118 the free camera dropped the gyro.
 
-**Invert Y.** The mouse forward and the gyro tilted up both push the stick up. The switches in
-Controls > Aiming flip the stick after that, so one switch for each mode flips the stick, the
-gyro and the mouse together. The free camera on foot has its own inverts.
+**Invert Y.** The gyro tilted up pushes the stick up, and so does the mouse forward in the Arwing. The
+switches in Controls > Aiming flip the stick after that, so one switch for each mode flips the stick
+and the gyro together, and in the Arwing the mouse too. On foot and in the Landmaster the mouse has its
+own direction (#297). The free camera on foot has its own inverts.
 
 Only the pad changes, and the input log records it, so replays and netplay need nothing more.
 `SFASSAULT_AIMLOG=1` prints each poll that brings mouse movement or gives a deflection.
@@ -615,7 +618,7 @@ Movement for each count of the mouse, at Mouse speed 1 (2026-12-21):
   free camera turns 32.5. The pilot with the game's own camera turns 22, because the game smooths
   the C-stick and drops small pushes. Aiming = Modern's Gyro aiming allows for that.
 - Both mouse buttons press the game's buttons in each vehicle.
-- With the flip switches on, the same mouse movement and gyro turn move the Arwing on rails and the
+- (Before #297.) With the flip switches on, the same mouse movement and gyro turn move the Arwing on rails and the
   turret the other way up and down.
 - With the options off, the mouse gives nothing, and `tools\regress.ps1` shows SAME for
   title-short, fortuna and katina.
@@ -628,3 +631,86 @@ Every recording so far is mission 1, which is all Arwing. Versus starts on foot:
 scripted routes, made with `GCN_INPUT` from a fresh memory card, reach a two-player match on
 Katina Outpost (Fox against Falco). They live under `saves/routes/`, which is not committed;
 how they were made is in the pull request that added this page (#48).
+
+## The mouse with every controller setting (#297)
+
+`src/mouse_aim.cpp` (settings, direction, controller setting) and `src/vehicle_aim.cpp` (counts to stick).
+
+| Setting | Menu | Default |
+|---|---|---|
+| `controls.onfoot.mouse` | Controls > On foot > Mouse | off |
+| `controls.onfoot.mouse_sensitivity` | Controls > On foot > Mouse | 0.08 degrees a count |
+| `controls.onfoot.mouse_invert_y` | Controls > On foot > Mouse | off |
+| `controls.landmaster.mouse`, `..._speed` | Controls > Landmaster > Aiming | off, 1 |
+| `controls.landmaster.mouse_invert_y` | Controls > Landmaster > Aiming | off |
+
+### What was wrong
+
+- With Single Stick and R Button Run, no stick only aims. The mouse pushed the C-stick, which does not
+  aim there, so the port left the mouse out. Guest and a new profile start on Single Stick.
+- With Dual Stick, the mouse forward pushed the C-stick up. With the game's default Invert Y (YES),
+  that looks down.
+- On foot, the mouse needed Aiming = Modern too. The menu showed the option grey, and the reason only
+  in the help line.
+- On foot, a count was worth a share of the top speed in a *frame*. So at 120 a count turned half as far
+  as at 60. Now a count goes by time, as in the vehicles, and turns the angle that the setting says.
+
+### Where the game keeps the setting
+
+| Address | What |
+|---|---|
+| `0x802A2C80` + 7 × player | what the profile says: +0 the setting, +1 the pilot's Invert Y, +2 the Arwing's, +3 the Landmaster's, +4 the camera's part of the setting (2 with Dual Stick, else 0), +5 rumble |
+| pilot +0x136, +0x137, +0x138 | the pilot's copies: the setting, the camera's part, Invert Y. A new pilot takes them from the profile's |
+| Landmaster +0x307, +0x308 | its copies: the setting, Invert Y. It takes them from the profile's when the pilot gets in (`0x80030804`) |
+
+The setting is 0 Single Stick, 1 R Button Run, 2 Dual Stick. An Invert Y byte is 0 for YES (up looks
+down). The pilot's setting can hold higher values for a while in some scenes. The port leaves those alone.
+
+### How it works
+
+- While Mouse aiming is on for a mode, the game plays that mode as Dual Stick: the port changes the
+  pilot's and the Landmaster's copies. The profile's entry, the memory card and the game's Options stay as
+  they are.
+- The wish travels in the pad, as the Arwing's bank does ([above](#buttons-in-the-arwing-294)): D-pad up
+  and down together with L's analog value at 60 (Dual Stick) or 80 (as the profile says). The patch at
+  `0x8001690C`, where the game reads its pads, takes the mark out and changes the copies.
+- The mark repeats until the copy is right. So a new pilot, or a Landmaster that the pilot gets into, has
+  it again within a frame or two.
+- The input log and netplay carry pads. So replays are exact, and each player online has a setting of
+  their own.
+- When the option goes off, the mark with 80 puts back what the profile says. A game in which nobody
+  turned the option on never gets a mark, and nothing is written.
+- The buttons are Dual Stick's then, also on the keyboard and the controller: R shoots, A switches
+  weapons. The menu says so under the option.
+- **Up and down.** The port reads the Invert Y in force and its own flip, and turns the mouse the other
+  way where they would turn it. So forward looks up with each of them, until Invert mouse up and down is
+  on. The stick and the gyro keep their direction.
+- **On foot**, full stick turns the aim 100.8 degrees a second at every frame rate (measured in versus at
+  30, 60 and 120, and in the story). While the pilot looks steeply up or down, the game turns it faster to the side.
+  A slow turn moves the aim (pilot +0x1E2) first and the pilot's body (+0x156) after it.
+- **What the player reads.** A line under Mouse aiming says why the mouse does nothing (the free camera
+  with a profile that is not Dual Stick, the free camera online, the option off while another mode has it on). One
+  hint in play says it once (`controls.mouse_hint_shown`).
+
+### Tests
+
+`python tools/test_mouse_aim.py --foot versus --tank REC:FRAME --board REC:FRAME` runs each controller
+setting at 60 and 120 with both directions, with Invert Y at NO, with the flip on, with the option off, and on
+foot with Modern and with the free camera. `SFASSAULT_TEST_CONTROLS` gives player 1's profile a setting and an
+Invert Y without the game's Options.
+
+`--board` gets into a parked Landmaster and aims
+in it. The test also turns the option off and on in the middle of a match, and replays that match.
+
+Movement for each count at the default speeds (2026-12-28), with Single Stick:
+
+| Place | 60 fps, before | 120 fps, before | 60 fps | 120 fps |
+|---|---|---|---|---|
+| On foot (versus, Katina), turn | 0 degrees | 0 degrees | 0.077 | 0.076 |
+| On foot, mouse forward | 0 | 0 | 0.080 up | 0.079 up |
+| Landmaster, turn | 0 | 0 | 0.103 | 0.108 |
+| Landmaster, mouse forward | 0 | 0 | 0.073 up | 0.073 up |
+
+The other two settings give the same within 10%, and the hull of the Landmaster within 16%: the ground turns it too.
+The replay of the match has the same pilot in 6199 of 6199 frames. Online, two players with different controller
+settings and different mouse directions stay in sync, also with 10% of the packets lost.

@@ -24,7 +24,8 @@
 //   default is off, so a settings.txt without the line, and a replay, keep the game's value.
 // - The hint: the first time a player is on foot or in the Landmaster, the hint line says the
 //   controls are Modern and where Original is, for kHintSeconds. If the controller setting is
-//   not Dual Stick, which every Modern control needs, it says that instead. The
+//   not Dual Stick, which every Modern control needs, it says that instead (not while the mouse
+//   aims: the game plays as Dual Stick then, mouse_aim.cpp). The
 //   setting controls.modern_hint records it: pending after a first start, shown once shown.
 //   The hint only draws: the game and the pad are as they were.
 // - Controls > Presets: Modern and Original set all of the above together, and put each
@@ -35,6 +36,7 @@
 // hint there (the frontend shows the first hint that has text).
 #include "game_mode.h"
 #include "menu.h"
+#include "mouse_aim.h"
 #include "runtime.h"
 #include "settings.h"
 #include "gx/render.h"
@@ -157,7 +159,7 @@ const char* hint() {
         if (m != game_mode::Mode::OnFoot && m != game_mode::Mode::Landmaster) continue;
         s_hint.set(kShown);  // once, whatever comes of it: saved two seconds later
         if (!modern_now()) return nullptr;  // the player chose Original already
-        if (game_mode::controls_of(player) == game_mode::Controls::DualStick)
+        if (game_mode::controls_of(player) == game_mode::Controls::DualStick || (port == 0 && mouse_aim::wanted(m)))
             text = "Controls: Modern.\nFor the GameCube controls: F1 > Controls > Presets > Original.";
         else
             text = "Modern controls need the game's Dual Stick setting:\nOptions > User Settings > your player > "

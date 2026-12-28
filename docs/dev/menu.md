@@ -475,7 +475,8 @@ Static initializers in different files run in no fixed order, so the menu never 
 it. Top menus come in a fixed order (Game, Graphics, Controls, Audio, Enhancements, Cheats,
 Developer, Help). A game can add its own before Developer. Pages and sections follow
 `menu::layout()`, then alphabetical order. Items in a section keep the order they were
-registered in within one file. A duplicate key is a fatal error at startup, and so is any
+registered in within one file. `menu::note()` puts a line of text on a page. It
+also takes a function, for a line that changes: why a setting does nothing now, or null for no line. A duplicate key is a fatal error at startup, and so is any
 registration after the menu starts. Because the registry is frozen by then, the menu and
 the guest can walk it without locks.
 
