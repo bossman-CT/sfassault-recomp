@@ -15,6 +15,11 @@ Each part takes about 5 minutes, because it builds the whole game with its own t
 the game are hidden and silent. The folders go to -Out and hold a build of the game: they must stay
 on this PC. The script deletes them after a pass, unless -Keep is given.
 
+The ZIP itself says if online play is on (SFASSAULT_ONLINE_DEFAULT in its CMakeLists.txt). Both parts
+check that the build has that state. When it is on, they also run the network safety tests, the
+menu test and one short match with the built game. That takes about 7 minutes more. All of it stays
+on 127.0.0.1 with a fake router. The full online matrix is tools\netplay_matrix.py.
+
 It publishes nothing. The project owner decides when a release goes out.
 #>
 param(
@@ -70,7 +75,23 @@ function Expand-Release([string]$file) {
     if ($LASTEXITCODE) { throw "tar could not extract $file" }
 }
 
-Note "start $Part, $Version, $((Get-FileHash $Zip).Hash.ToLower())"
+# Runs a command in the folder of the release, with its output in a file of its own.
+function Invoke-Test([string]$name, [string]$command) {
+    $file = "$base\$($name -replace '\W+', '-').txt"
+    $t0 = Get-Date
+    Push-Location -LiteralPath $root
+    try { cmd /c "$command < nul > `"$file`" 2>&1"; $code = $LASTEXITCODE } finally { Pop-Location }
+    $last = Get-Content -LiteralPath $file -Tail 1
+    if ($code) { Add-Content $log (Get-Content -LiteralPath $file -Tail 40) -Encoding UTF8 }
+    Check ($code -eq 0) ('{0} (exit code {1}, {2:N0} s): {3}' -f $name, $code, ((Get-Date) - $t0).TotalSeconds, $last)
+}
+# The state that the ZIP's own default gives a normal version.
+$cmakeLists = & $env:SystemRoot\System32\tar.exe -xOf $Zip sfassault-recomp/CMakeLists.txt
+$default = $cmakeLists | Select-String '^set\(SFASSAULT_ONLINE_DEFAULT (ON|OFF)\)' | Select-Object -First 1
+if (-not $default) { throw "CMakeLists.txt in $Zip does not say if online play is on (SFASSAULT_ONLINE_DEFAULT)" }
+$wantOnline = $default.Matches[0].Groups[1].Value
+
+Note "start $Part, $Version, $((Get-FileHash $Zip).Hash.ToLower()), online play $wantOnline"
 if ($Part -eq 'new') {
     Expand-Release $Zip
     Invoke-Play ''
@@ -116,7 +137,29 @@ $list = Get-Content "$root\FILES.txt"
 $missing = @($list | Where-Object { -not (Test-Path -LiteralPath "$root\$_") })
 Check ($list.Count -gt 0 -and -not $missing) "$($list.Count) files listed, $($missing.Count) missing"
 $online = (Select-String '^GCN_NETPLAY_ONLINE:BOOL=(.*)$' "$root\build\CMakeCache.txt").Matches.Groups[1].Value
-Check ($online -eq 'OFF') "online play is $online"
+Check ($online -eq $wantOnline) "online play is $online, and the ZIP's default is $wantOnline"
+Remove-Item Env:GCN_EXIT_AT_FRAME -ErrorAction SilentlyContinue   # Start-Hidden's; the tests set their own
+$exe = "$root\build\sfassault.exe"
+if ($wantOnline -eq 'ON') {
+    # The menu test has a fixed port, so the two parts take turns.
+    $turn = New-Object Threading.Mutex $false, 'sfassault-test-release-online'
+    try { [void]$turn.WaitOne() } catch [Threading.AbandonedMutexException] {}
+    try {
+        Invoke-Test 'join codes' "`"$exe`" --netplay-code-test"
+        Invoke-Test 'a stranger at the port' "`"$exe`" --netplay-squat-test"
+        Invoke-Test 'damaged packets' "`"$exe`" --netplay-fuzz=1000000"
+        Invoke-Test 'damaged router answers' "`"$exe`" --netplay-portmap-fuzz=300000"
+        Invoke-Test 'fake router' "python gcn-recomp\tools\fake_router.py `"$exe`""
+        Invoke-Test 'online menu' "python gcn-recomp\tools\netplay_menu_test.py `"$exe`" build\netplay\menu"
+        Invoke-Test 'a match' 'python tools\netplay_matrix.py 60-corneria'
+    } finally { $turn.ReleaseMutex() }
+} else {
+    # The program itself, not only the cache. The addresses keep the question on this PC if it is wrong.
+    $env:GCN_PORTMAP_SSDP = '127.0.0.1:9'; $env:GCN_PORTMAP_GATEWAY = '127.0.0.1:9'
+    cmd /c "`"$exe`" --netplay-portmap-test=7000 < nul > `"$base\online-off.txt`" 2>&1"
+    Remove-Item Env:GCN_PORTMAP_SSDP, Env:GCN_PORTMAP_GATEWAY
+    Check ([bool](Select-String -LiteralPath "$base\online-off.txt" -SimpleMatch 'plays netplay on this PC only' -Quiet)) 'the game refuses to ask a router'
+}
 if ($script:failed) { Stop-Test }
 if (-not $Keep) { Remove-Item -Recurse -Force -LiteralPath $base }
 Note "done $Part, all passed"

@@ -144,6 +144,10 @@ python tools\make_release_zip.py --version v1.2.3 --out build\release\pre
 .\tools\test_release.ps1 -Part update -Version v1.2.3 -From v1.2.2
 ```
 
+It also checks that online play is on or off as the ZIP says ("The switch" in [netplay.md](netplay.md)). When
+it is on, the script runs the network safety tests, the menu test and one match with the built game. The
+full set of matches for such a release is `python tools\netplay_matrix.py`.
+
 ## Versus without four controllers
 
 `GCN_INPUT` presses buttons on any port: `2/900:A:10` presses A on port 2 at frame 900, and a

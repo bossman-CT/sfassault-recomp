@@ -6,23 +6,23 @@ endif()
 
 # Everything that is not specific to Star Fox Assault lives in gcn-recomp (a submodule):
 # the recompiler, the GameCube runtime, the renderer and the frontends. See its README.
-# Netplay over the network is not in a release yet (#36): builds play netplay on this PC only.
-# In the folder of a release ZIP, VERSION.txt decides: only an online test version has it on
-# (tools/make_release_zip.py --online-test), whatever an earlier build left in the cache.
-# In a clone, -DGCN_NETPLAY_ONLINE=ON turns it on (see docs/dev/netplay.md).
-set(GCN_NETPLAY_ONLINE OFF CACHE BOOL "Allow netplay over the network, not only on this PC")
+# Online versus in normal versions (#304). THIS LINE is the switch: ON or OFF. The project owner
+# decides. tools/build.ps1 and tools/test_release.ps1 read it here. OFF: netplay on this PC only.
+set(SFASSAULT_ONLINE_DEFAULT OFF)
+# An online test version (tools/make_release_zip.py --online-test) always has it. In the folder of a
+# release ZIP, VERSION.txt and the line above decide, whatever an earlier build left in the cache.
+# In a clone, -DGCN_NETPLAY_ONLINE=ON or OFF overrides the line above (docs/dev/netplay.md).
+set(GCN_NETPLAY_ONLINE ${SFASSAULT_ONLINE_DEFAULT} CACHE BOOL "Allow netplay over the network, not only on this PC")
 if(EXISTS "${CMAKE_SOURCE_DIR}/VERSION.txt" AND NOT EXISTS "${CMAKE_SOURCE_DIR}/.git")
   file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION.txt" _version LIMIT_COUNT 1)
   if(_version MATCHES "^sfassault-recomp online-test-[0-9]+ ")
     set_property(CACHE GCN_NETPLAY_ONLINE PROPERTY VALUE ON)
   else()
-    set_property(CACHE GCN_NETPLAY_ONLINE PROPERTY VALUE OFF)
+    set_property(CACHE GCN_NETPLAY_ONLINE PROPERTY VALUE ${SFASSAULT_ONLINE_DEFAULT})
   endif()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION.txt")
 endif()
-if(GCN_NETPLAY_ONLINE)
-  message(STATUS "Online play (GCN_NETPLAY_ONLINE) is ON in this build folder: a test build, not a release")
-endif()
+message(STATUS "Online play (GCN_NETPLAY_ONLINE) is ${GCN_NETPLAY_ONLINE} in this build folder")
 add_subdirectory(gcn-recomp)
 gcn_enable_languages()
 

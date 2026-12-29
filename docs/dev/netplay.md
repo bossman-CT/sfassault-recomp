@@ -423,8 +423,8 @@ of scope; the user may plan them later if blocked ports prove common. The generi
 
 ### How to play over the internet
 
-Netplay over the network is not in a release yet. A normal build plays netplay on this PC only:
-it refuses `--netplay-online`, a join code with a remote address and `--netplay-bind`. To test
+Netplay over the network is off in normal versions ("The switch", below). A build with it off plays netplay
+on this PC only: it refuses `--netplay-online`, a join code with a remote address and `--netplay-bind`. To test
 over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for example
 `cmake -B build -DGCN_NETPLAY_ONLINE=ON`, then build again.
 
@@ -671,9 +671,34 @@ Titania and Corneria at 120 fps with 10% loss and 30 + 20 ms lag (350 and 340 st
 60 fps with 20% loss (108) and Katina at 60 fps (123) are in sync. A replay of the Titania log is SAME, hidden and
 headless.
 
-**Online play in a build.** `GCN_NETPLAY_ONLINE` is a CMake cache value, so a build folder keeps it. In the
-folder of a release ZIP, `VERSION.txt` decides at each build ("The online test version", below). In a
-clone, `tools\build.ps1` turns it off again. CMake prints a line when it is ON.
+### The switch (#304)
+
+One line near the top of `CMakeLists.txt` decides if normal versions have online play:
+
+```cmake
+set(SFASSAULT_ONLINE_DEFAULT OFF)
+```
+
+The project owner decides when it becomes `ON`. Nothing else in the code changes then: the menu, the
+notice, the launcher's build and the release test follow it. The README and DESIGN.md need their new text
+in the same pull request.
+
+- `GCN_NETPLAY_ONLINE` is a CMake cache value, so a build folder keeps it. In the folder of a release ZIP,
+  `VERSION.txt` and the switch decide at each build ("The online test version", below).
+- `tools\build.ps1` compares the cached value with the switch at each build, in a clone too, and
+  configures again when they differ. So an update turns online play on or off in an old folder.
+- In a clone, `cmake -B build -DGCN_NETPLAY_ONLINE=ON` overrides the switch until the next `tools\build.ps1`.
+- CMake prints the value.
+
+**The release test.** `tools\test_release.ps1` reads the switch in the ZIP and checks that the build has that
+state. When it is ON, it also runs the network safety tests, the menu test and one match with the built
+game. `tools\netplay_matrix.py` is the longer check of a release with online play: all 12 stages at 60 and
+120 fps, long matches, a far friend, loss, and AMD graphics. A run fails when the logs do not
+show state checks for the whole match.
+
+**The texts.** The Online page of a normal version says that online play is a beta. A test version says that
+it is an early test (`src/online.cpp`). The players' guides are [online.md](../online.md) and
+[online-test.md](../online-test.md).
 
 ### The online test version (2026-12-23)
 
@@ -684,8 +709,8 @@ the ZIP decides.
 
 | Who | With the marker | Without it |
 |---|---|---|
-| `tools\build.ps1` (Play.bat uses it) | configures with `GCN_NETPLAY_ONLINE=ON` | configures with OFF, also when the build folder had ON |
-| `CMakeLists.txt`, in a folder with `VERSION.txt` and no `.git` | sets ON | sets OFF, also against `-D` |
+| `tools\build.ps1` (Play.bat uses it) | configures with `GCN_NETPLAY_ONLINE=ON` | configures with the switch's value, also when the build folder had the other one |
+| `CMakeLists.txt`, in a folder with `VERSION.txt` and no `.git` | sets ON | sets the switch's value, also against `-D` |
 | `tools\play.ps1` | says that this is a test version | |
 | Bug report, match report, invite, Online page | name `online-test-<n> (commit ..., online test ZIP)` | name the release |
 
@@ -872,9 +897,9 @@ joiner. Now no card is sent: see the next section.
 A match uses an empty memory card that each PC makes itself. **No card goes over the network**, and
 neither player's own card is written.
 
-- **The card.** Both sides format the same 512 KB card, `saves/netplay/memcard_p1.raw` (host) and
-  `memcard_p2.raw` (joiner). The format time is the session's start time, so the bytes are the same
-  on both (`MemCard::make_empty` in the fork).
+- **The card.** Both sides format the same 512 KB card. The format time is the session's start time, so
+  the bytes are the same on both. The card is in memory only. Until #305 it was a file: see
+  [A desync at frame 60](#a-desync-at-frame-60-2026-12-29). Each input log has a copy for its replay.
 - **The unlocks.** The host reads its own card and takes 34 yes-or-no values from it: 16 stages, 8 rules,
   Peppy, Wolf, the Wolfen, and 7 weapons and items. They go to the joiner as two numbers with the other
   settings that the guest reads (`netplay.versus_places`, `netplay.versus_extras`). The code is
@@ -945,7 +970,7 @@ The frames of both sides show the right player's view, with the HUD at the sides
 ### The menu (2026-12-23)
 
 **Online > Play with a friend** is in the menu (F1) of a build with `-DGCN_NETPLAY_ONLINE=ON`. A
-normal build has no Online menu at all. The page and the screens are generic
+build without it has no Online menu at all. The page and the screens are generic
 (`runtime/netplay_screens.cpp` in the fork). `src/online.cpp` gives the invite its version and its
 download page.
 
@@ -1081,6 +1106,48 @@ Last online match:
 | Katina, 60 fps | localhost | 89 | in sync |
 | Titania, 120 fps, real time | 10% loss, 30 + 20 ms lag | 202 | in sync |
 | Sauria, 60 fps, real time | 20% loss, 50 + 30 ms lag | 84 | in sync |
+
+### A desync at frame 60 (2026-12-29)
+
+One session of 38 stopped with `desync at frame 60` (#305), and later a second one. Up to 4 sessions ran at
+once from one folder.
+
+**The cause: a shared file.** The empty card was a file: `saves/netplay/memcard_p1.raw` for each host
+and `memcard_p2.raw` for each joiner. Two hosts in one folder thus had the same file. A side wrote the file
+in the handshake and read it later, at the boot. The time between them is long when the shaders are not in the
+driver's cache (5.9 s in that run). Another session could write the file in that time: its new card, or
+the game file that its game made. `check_boot` did not see this, because the card is not in RAM at
+that time.
+
+**The proof.** The state hash of a replay depends on the card in its folder:
+
+| Replay to frame 60 | Card | Hash |
+|---|---|---|
+| The joiner's log | its own | the joiner's |
+| The host's log | its own | **the joiner's**, so the host was the wrong side |
+| The host's log | the card with the game file that the Sauria session of the same second wrote | **the host's**, all 64 bits |
+
+The two replays of the host's log differ in 159 bytes of RAM, in 6 places from 0x802F98A6 to 0x8033EE73.
+
+**The fix.** The card is in memory (`g_memcard_empty_since` in the fork), so no other process can change it. The
+state check is not changed.
+
+**Who could see it.** Only sessions in one folder on one PC: tests, or a player who hosts twice at the
+same time. Two players on two PCs have two folders, so this fault could not stop their match.
+
+`python tools/netplay_starts.py --starts 400` runs many short sessions in one folder, 4 at a time:
+
+| Build | Folder | Starts | Desync at the start | Card file not writable |
+|---|---|---|---|---|
+| Before | one for all | 100 | 22 | 5 |
+| Before | one for each session | 200 | 0 | 0 |
+| Now | one for all | 400 | 0 | 0 |
+
+Also in sync, up to 4 sessions at once in one folder: the settings of the failed run 8 times, and
+Corneria, Sauria and Titania at 60 and 120 fps, clean and with 10% loss and 10 + 10 ms lag (12 runs).
+
+A replay has its own copy of the card, `memcard_replay.raw`, in the folder of the log. Do not replay one
+folder twice at the same time. `tools\determinism.ps1` makes two copies for this reason.
 
 ### What needs a real two-PC test
 
