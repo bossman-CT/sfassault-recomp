@@ -50,6 +50,18 @@ body:
       label: settings.txt
       description: Paste your `settings.txt` (the in-game menu writes it beside the `saves/` folder), or say you haven't changed any settings. Add any command-line options you used, such as `--scale=4`.
       render: text
+  - type: textarea
+    id: online
+    attributes:
+      label: Online match
+      description: |
+        Only for an online match. Say how far apart the two players are, how each PC is connected, and which router the host has. Paste the text of **Copy a report** too.
+
+        **Never post a join code or an invite.** It contains the host's internet address.
+      placeholder: |
+        Distance: same city / same country / another continent
+        Connection: cable or Wi-Fi, for both players
+        Host's router: the make and model, and what "Your connection" said
   - type: dropdown
     id: version
     attributes:

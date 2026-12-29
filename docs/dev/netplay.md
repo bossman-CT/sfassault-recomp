@@ -423,8 +423,8 @@ of scope; the user may plan them later if blocked ports prove common. The generi
 
 ### How to play over the internet
 
-Netplay over the network is not in a release yet. A normal build plays netplay on this PC only:
-it refuses `--netplay-online`, a join code with a remote address and `--netplay-bind`. To test
+Netplay over the network is off in normal versions ("The switch", below). A build with it off plays netplay
+on this PC only: it refuses `--netplay-online`, a join code with a remote address and `--netplay-bind`. To test
 over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for example
 `cmake -B build -DGCN_NETPLAY_ONLINE=ON`, then build again.
 
@@ -671,9 +671,34 @@ Titania and Corneria at 120 fps with 10% loss and 30 + 20 ms lag (350 and 340 st
 60 fps with 20% loss (108) and Katina at 60 fps (123) are in sync. A replay of the Titania log is SAME, hidden and
 headless.
 
-**Online play in a build.** `GCN_NETPLAY_ONLINE` is a CMake cache value, so a build folder keeps it. In the
-folder of a release ZIP, `VERSION.txt` decides at each build ("The online test version", below). In a
-clone, `tools\build.ps1` turns it off again. CMake prints a line when it is ON.
+### The switch (#304)
+
+One line near the top of `CMakeLists.txt` decides if normal versions have online play:
+
+```cmake
+set(SFASSAULT_ONLINE_DEFAULT OFF)
+```
+
+The project owner decides when it becomes `ON`. Nothing else in the code changes then: the menu, the
+notice, the launcher's build and the release test follow it. The README and DESIGN.md need their new text
+in the same pull request.
+
+- `GCN_NETPLAY_ONLINE` is a CMake cache value, so a build folder keeps it. In the folder of a release ZIP,
+  `VERSION.txt` and the switch decide at each build ("The online test version", below).
+- `tools\build.ps1` compares the cached value with the switch at each build, in a clone too, and
+  configures again when they differ. So an update turns online play on or off in an old folder.
+- In a clone, `cmake -B build -DGCN_NETPLAY_ONLINE=ON` overrides the switch until the next `tools\build.ps1`.
+- CMake prints the value.
+
+**The release test.** `tools\test_release.ps1` reads the switch in the ZIP and checks that the build has that
+state. When it is ON, it also runs the network safety tests, the menu test and one match with the built
+game. `tools\netplay_matrix.py` is the longer check of a release with online play: all 12 stages at 60 and
+120 fps, long matches, a far friend, loss, and AMD graphics. A run fails when the logs do not
+show state checks for the whole match.
+
+**The texts.** The Online page of a normal version says that online play is a beta. A test version says that
+it is an early test (`src/online.cpp`). The players' guides are [online.md](../online.md) and
+[online-test.md](../online-test.md).
 
 ### The online test version (2026-12-23)
 
@@ -684,8 +709,8 @@ the ZIP decides.
 
 | Who | With the marker | Without it |
 |---|---|---|
-| `tools\build.ps1` (Play.bat uses it) | configures with `GCN_NETPLAY_ONLINE=ON` | configures with OFF, also when the build folder had ON |
-| `CMakeLists.txt`, in a folder with `VERSION.txt` and no `.git` | sets ON | sets OFF, also against `-D` |
+| `tools\build.ps1` (Play.bat uses it) | configures with `GCN_NETPLAY_ONLINE=ON` | configures with the switch's value, also when the build folder had the other one |
+| `CMakeLists.txt`, in a folder with `VERSION.txt` and no `.git` | sets ON | sets the switch's value, also against `-D` |
 | `tools\play.ps1` | says that this is a test version | |
 | Bug report, match report, invite, Online page | name `online-test-<n> (commit ..., online test ZIP)` | name the release |
 
@@ -945,7 +970,7 @@ The frames of both sides show the right player's view, with the HUD at the sides
 ### The menu (2026-12-23)
 
 **Online > Play with a friend** is in the menu (F1) of a build with `-DGCN_NETPLAY_ONLINE=ON`. A
-normal build has no Online menu at all. The page and the screens are generic
+build without it has no Online menu at all. The page and the screens are generic
 (`runtime/netplay_screens.cpp` in the fork). `src/online.cpp` gives the invite its version and its
 download page.
 
