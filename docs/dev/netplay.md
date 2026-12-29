@@ -872,9 +872,9 @@ joiner. Now no card is sent: see the next section.
 A match uses an empty memory card that each PC makes itself. **No card goes over the network**, and
 neither player's own card is written.
 
-- **The card.** Both sides format the same 512 KB card, `saves/netplay/memcard_p1.raw` (host) and
-  `memcard_p2.raw` (joiner). The format time is the session's start time, so the bytes are the same
-  on both (`MemCard::make_empty` in the fork).
+- **The card.** Both sides format the same 512 KB card. The format time is the session's start time, so
+  the bytes are the same on both. The card is in memory only. Until #305 it was a file: see
+  [A desync at frame 60](#a-desync-at-frame-60-2026-12-29). Each input log has a copy for its replay.
 - **The unlocks.** The host reads its own card and takes 34 yes-or-no values from it: 16 stages, 8 rules,
   Peppy, Wolf, the Wolfen, and 7 weapons and items. They go to the joiner as two numbers with the other
   settings that the guest reads (`netplay.versus_places`, `netplay.versus_extras`). The code is
@@ -1034,6 +1034,48 @@ Last online match:
 | Katina, 60 fps | localhost | 89 | in sync |
 | Titania, 120 fps, real time | 10% loss, 30 + 20 ms lag | 202 | in sync |
 | Sauria, 60 fps, real time | 20% loss, 50 + 30 ms lag | 84 | in sync |
+
+### A desync at frame 60 (2026-12-29)
+
+One session of 38 stopped with `desync at frame 60` (#305), and later a second one. Up to 4 sessions ran at
+once from one folder.
+
+**The cause: a shared file.** The empty card was a file: `saves/netplay/memcard_p1.raw` for each host
+and `memcard_p2.raw` for each joiner. Two hosts in one folder thus had the same file. A side wrote the file
+in the handshake and read it later, at the boot. The time between them is long when the shaders are not in the
+driver's cache (5.9 s in that run). Another session could write the file in that time: its new card, or
+the game file that its game made. `check_boot` did not see this, because the card is not in RAM at
+that time.
+
+**The proof.** The state hash of a replay depends on the card in its folder:
+
+| Replay to frame 60 | Card | Hash |
+|---|---|---|
+| The joiner's log | its own | the joiner's |
+| The host's log | its own | **the joiner's**, so the host was the wrong side |
+| The host's log | the card with the game file that the Sauria session of the same second wrote | **the host's**, all 64 bits |
+
+The two replays of the host's log differ in 159 bytes of RAM, in 6 places from 0x802F98A6 to 0x8033EE73.
+
+**The fix.** The card is in memory (`g_memcard_empty_since` in the fork), so no other process can change it. The
+state check is not changed.
+
+**Who could see it.** Only sessions in one folder on one PC: tests, or a player who hosts twice at the
+same time. Two players on two PCs have two folders, so this fault could not stop their match.
+
+`python tools/netplay_starts.py --starts 400` runs many short sessions in one folder, 4 at a time:
+
+| Build | Folder | Starts | Desync at the start | Card file not writable |
+|---|---|---|---|---|
+| Before | one for all | 100 | 22 | 5 |
+| Before | one for each session | 200 | 0 | 0 |
+| Now | one for all | 400 | 0 | 0 |
+
+Also in sync, up to 4 sessions at once in one folder: the settings of the failed run 8 times, and
+Corneria, Sauria and Titania at 60 and 120 fps, clean and with 10% loss and 10 + 10 ms lag (12 runs).
+
+A replay has its own copy of the card, `memcard_replay.raw`, in the folder of the log. Do not replay one
+folder twice at the same time. `tools\determinism.ps1` makes two copies for this reason.
 
 ### What needs a real two-PC test
 
