@@ -235,6 +235,18 @@ const Scheme* in_force(int port) {
     return nullptr;
 }
 
+}  // namespace
+
+// Whether the player's buttons on foot or in the Landmaster are not the game's, so that they need the
+// game's Dual Stick controller setting (mouse_aim.cpp asks for it online).
+bool sfa_buttons_need_dual() {
+    for (const Scheme* s : kSchemes)
+        if (s->dual_stick && (s->layout.get() != 0 || any_moved(*s))) return true;
+    return false;
+}
+
+namespace {
+
 // The controls each action is on for the port, the layout's with the moved actions on top.
 struct Resolved { Control on[kMaxActions][kMaxOn]; };
 Resolved resolve(const Scheme& s, int port) {

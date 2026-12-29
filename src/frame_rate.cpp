@@ -163,13 +163,18 @@ extern "C" uint32_t sfassault_retrace_ticks(void) { return (uint32_t)(1092.0 / v
 // needs 1 - (1 - share)^(1/m). These sites multiply by K with dt^2 in hand: this returns
 // what to multiply by instead, so that the share comes out right. At the game's own rate it
 // is K itself, so the game's arithmetic is unchanged to the bit.
+//
+// m is 2 or 4 here, so the power is one or two square roots. pow() of the C library may round
+// differently on another PC, and an online match needs the same bits on both (issue #303). IEEE gives
+// each step below one correct result: *, -, / and sqrt.
 extern "C" double sfassault_ease_k(double k, double dt2) {
     if (g_mult == 1 || !(dt2 > 0.0)) return k;
     const double m = g_mult;
     const double share = k * dt2 * m * m;  // the game's own share at its own rate
     if (!(share > 0.0)) return k;
     if (share >= 1.0) return 1.0 / dt2;
-    return (1.0 - pow(1.0 - share, 1.0 / m)) / dt2;
+    const double kept = sqrt(1.0 - share);
+    return (1.0 - (g_mult == 2 ? kept : sqrt(kept))) / dt2;
 }
 
 // A kick the game gives once, in one frame, as if it were a force: the jump's take-off adds

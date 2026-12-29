@@ -594,6 +594,8 @@ a new profile and Guest on Single Stick, so a new player saw the Dual Stick hint
   profiles made from then on, not for the profiles they have.
 - **Replays.** The setting's default is off, so a recording from before #209 replays as it
   did. `regress.ps1` is no first start.
+- **Online (#303).** Each player's own value counts, for that player only. Guest starts on Single Stick on both
+  PCs, and the player's pad asks for Dual Stick ([netplay.md](netplay.md#each-players-own-controls-303)).
 
 ## Mouse aiming in the vehicles, and gyro and invert Y per mode (#118)
 
@@ -736,6 +738,8 @@ down). The pilot's setting can hold higher values for a while in some scenes. Th
   it again within a frame or two.
 - The input log and netplay carry pads. So replays are exact, and each player online has a setting of
   their own.
+- Online, the same mark also stands for the player's Modern controls, on each local port (#303). Offline only
+  the mouse, on port 1, asks for it.
 - When the option goes off, the mark with 80 puts back what the profile says. A game in which nobody
   turned the option on never gets a mark, and nothing is written.
 - The buttons are Dual Stick's then, also on the keyboard and the controller: R shoots, A switches
