@@ -98,4 +98,10 @@ void frame(uint32_t frame) {
 
 const bool g_hooked = (netplay::set_host_setup(host_setup), settings::on_guest_frame(frame), true);
 
+// What this game says in the online screens (issue #302). src/online.cpp has the invite and the notice.
+const bool g_texts = (netplay::set_update_help("Close the game, start Play.bat and install the update."),
+                      netplay::set_page_notes("In online play the camera on foot is the original one. Camera and Aim set to Free do nothing there.",
+                                              "Another match: select Retry or Select Stage in the game. You need a new code only after you leave."),
+                      true);
+
 }  // namespace
