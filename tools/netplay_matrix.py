@@ -149,7 +149,7 @@ def main():
 
     version = read(ROOT / "VERSION.txt").partition("\n")[0]
     if not version:
-        version = "commit " + subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=10"], cwd=ROOT,
+        version = "commit " + subprocess.run(["git", "describe", "--tags", "--match", "v[0-9]*", "--always", "--dirty", "--abbrev=10"], cwd=ROOT,
                                              capture_output=True, text=True).stdout.strip()
     print(f"{version}, game SHA-256 {hashlib.sha256(exe.read_bytes()).hexdigest()[:16]}, {len(names)} runs", flush=True)
     # The first run alone: it makes the unlocked memory card that the others copy.
