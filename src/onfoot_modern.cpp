@@ -1,22 +1,28 @@
 // The Modern on-foot scheme (issue #48): Controls > On foot > Aiming = Modern.
 //
 // The game turns and pitches the pilot at a rate set by the C-stick (Dual Stick controller
-// setting), in step with its own frames: nothing below 13 of the pad's 100, then in
-// proportion to the deflection above 5, up to its top speed from 75 (about 200 degrees a
-// second in one-player play; docs/dev/onfoot-controls.md). Modern works in those terms, a
-// share of the top speed each game frame, so it holds in any scene and at any frame rate. It
+// setting), in step with its own frames: almost nothing below 8 of the pad's 100, then in
+// proportion to the deflection above 5, up to its top speed from 75: 100.8 degrees a second at
+// 30, 60 and 120 frames a second (docs/dev/onfoot-controls.md). Modern works in those terms, a
+// share of the top speed each game frame. It
 // decides the share the player wants -- from the right stick through a radial dead zone, a
 // response curve from the game's slowest turn up to a speed set for each axis, and an
 // acceleration; from the gyro by how far it moves -- and gives the game the
 // deflection for it. What a deflection can't give in a frame (a quick turn past the top
-// speed, the rounding to whole units, a turn slower than the game's slowest, given as short
-// pushes at that speed) is kept and given in the following frames.
+// speed, the rounding to whole units) is kept and given in the following frames.
+//
+// A share holds at any frame rate, since a frame is that much shorter. What lasts longer than a
+// frame goes by time (issue #300): the gyro's movement is added up at every input poll, on the guest's
+// clock, and becomes frames of top speed by the game's frame rate; the acceleration and the most
+// that may wait are set for 60 frames a second and scaled to the rate.
 //
 // This only changes the pad on its way to the game, so the input log records the result and
 // replays need nothing more. Movement (the left stick) and every button are left as they
 // are. The mouse adds to the C-stick after this (vehicle_aim.cpp), with either scheme.
 #include "onfoot_modern.h"
+#include "frame_rate.h"
 #include "input_ports.h"
+#include "runtime.h"
 #include "settings.h"
 #include "gx/render.h"
 
@@ -39,7 +45,7 @@ bool modern() { return s_scheme.get() == 1; }
 auto& s_sens_x = settings::slider("controls.onfoot.sensitivity_x", kPath, "Horizontal speed", 0.75f, 0.2f, 1.0f)
                      .format("%.2f")
                      .help("Turn speed with the right stick all the way over, as a share of the game's top speed "
-                           "(about 200 degrees a second). Acceleration takes it the rest of the way.")
+                           "(about 100 degrees a second). Acceleration takes it the rest of the way.")
                      .enabled_if(modern, "With Aiming set to Modern");
 auto& s_sens_y = settings::slider("controls.onfoot.sensitivity_y", kPath, "Vertical speed", 0.6f, 0.2f, 1.0f)
                      .format("%.2f")
@@ -67,48 +73,41 @@ auto& s_gyro = settings::toggle("controls.onfoot.gyro", kPath, "Gyro aiming", fa
                    .enabled_if(modern, "With Aiming set to Modern");
 auto& s_gyro_sens = settings::slider("controls.onfoot.gyro_sensitivity", kPath, "Gyro speed", 1.5f, 0.25f, 5.0f)
                         .format("%.2fx")
-                        .help("1: in one-player play the view turns about as far as the controller does (split "
-                              "screen, where the game runs fewer frames, half as far). The game's top speed still "
-                              "limits how fast; a quicker turn catches up a moment later.")
+                        .help("At 1 the view turns as far as the controller does, the same at 30, 60 and 120 frames a "
+                              "second. The game's top speed (100 degrees a second) still limits how fast; a quicker "
+                              "turn catches up a moment later.")
                         .enabled_if(modern, "With Aiming set to Modern");
 
-// The game's response: the share of its top speed a deflection gives each frame.
+// The game's response: the share of its top speed a deflection gives each frame. Below kFirst the
+// aim still turns, and the pilot's body follows when the aim is about 22 degrees ahead of it. There the
+// game's smoothing settles a little under the line when the stick goes up to a deflection, and a
+// little over it when the stick comes down (docs/dev/onfoot-controls.md): the line is the middle.
 constexpr int kZero = 5;     // where the line meets zero
-constexpr int kFirst = 14;   // the smallest deflection that turns at once
+constexpr int kLeast = 8;    // the smallest deflection used: about 4 degrees a second
+constexpr int kFirst = 14;   // the stick's slowest turn
 constexpr int kFull = 75;    // the top speed's deflection
-constexpr int kPulse = 3;    // frames a push at kFirst lasts: the game smooths away a single one
-constexpr float kTopDegrees = 3.36f;  // degrees a frame at the top speed (one player, 60 fps)
-float share_of(int d) { return d >= kFull ? 1.0f : d < kFirst ? 0.0f : (float)(d - kZero) / (kFull - kZero); }
-const float kSlowest = share_of(kFirst);
+constexpr float kTop = 100.8f;  // degrees a second at the top speed, at every frame rate
+float share_of(int d) { return d >= kFull ? 1.0f : d < kLeast ? 0.0f : (float)(d - kZero) / (kFull - kZero); }
+const float kSlowest = share_of(kFirst), kLeastShare = share_of(kLeast);
 
 struct Axis {
     float owed = 0.0f;      // top-speed frames asked for and not yet given
     bool rotation = false;  // some of it is the gyro's, which is given in full
     float last = 0.0f;      // what the deflection given last gives each frame
-    int pulse = 0;          // frames left of a push at kFirst
-    int dir = 0;            // its direction
 };
 
 // After `frames` frames of the last deflection, the deflection that gives the most of what is
-// owed in the next frame (keeping at most `keep` owed). A turn slower than the game's slowest
-// is given as pushes of kPulse frames at that speed.
+// owed in the next frame (keeping at most `keep` owed).
 int deflect(Axis& a, int frames, float keep) {
     a.owed = std::clamp(a.owed - a.last * (float)frames, -keep, keep);
     if (std::fabs(a.owed) < 0.01f) a.rotation = false;
     const float want = std::fabs(a.owed);
-    const int sign = a.owed < 0 ? -1 : 1;
     int d = 0;
-    if (want >= kSlowest) {
-        d = sign * std::clamp((int)std::lround(kZero + want * (kFull - kZero)), kFirst, kFull);
-        a.pulse = 0;
-    } else if (a.pulse > 0) {  // a push goes on only while what is owed stays slow
-        d = kFirst * a.dir;
-        a.pulse--;
-    } else if (want >= kSlowest * kPulse * 0.5f) {
-        a.dir = sign;
-        a.pulse = kPulse - 1;
-        d = kFirst * sign;
-    }
+    // From rest a slow turn waits for two frames' worth of the least deflection, so that a very slow one is
+    // not given as single frames, which the game smooths away.
+    if (want >= kLeastShare * (a.last != 0.0f ? 0.5f : 2.0f))
+        d = std::clamp((int)std::lround(kZero + want * (kFull - kZero)), kLeast, kFull);
+    if (a.owed < 0) d = -d;
     a.last = share_of(std::abs(d)) * (d < 0 ? -1.0f : 1.0f);
     return d;
 }
@@ -127,9 +126,11 @@ uint8_t to_pad(int d) { return (uint8_t)std::clamp(128 + d, 1, 255); }
 
 struct State {
     Axis x, y;
-    float held = 0.0f;   // frames the stick has been at the edge
+    float held = 0.0f;   // 60ths of a second the stick has been at the edge
     float boost = 0.0f;  // the acceleration, 0 to 1
+    float turn_x = 0.0f, turn_y = 0.0f;  // the gyro's since that frame, in seconds of top speed
     bool active = false;
+    uint64_t at = 0;     // guest time of the last poll
     uint32_t frame = 0;  // the game frame last worked out
     uint8_t out_x = 0x80, out_y = 0x80;  // the C-stick it gave
 };
@@ -152,6 +153,16 @@ unsigned apply(int port, PadState& p, bool active) {
     input_ports::Raw r;
     input_ports::raw(port, r);
 
+    // The gyro: degrees a second for the time since the last poll, as seconds of the top speed.
+    const uint64_t now = now_ticks();
+    const float dt = s.active ? std::clamp((float)(now - s.at) / (float)TB_FREQ, 0.0f, 0.1f) : 0.0f;
+    s.at = now;
+    if (r.gyro) {
+        const float k = s_gyro_sens.get() / kTop * dt;
+        s.turn_x += r.gx * k;
+        s.turn_y += r.gy * k;
+    }
+
     // Worked out once a game frame, since the game reads the pad once a frame, so that what a
     // deflection gave is known: its share for each frame it stood.
     const uint32_t frame = gx::g_frames_submitted.load();
@@ -166,6 +177,8 @@ unsigned apply(int port, PadState& p, bool active) {
     }
     const int frames = (int)std::min<uint32_t>(frame - s.frame, 8);
     s.frame = frame;
+    const float fps = frame_rate::shown();
+    const float sixtieths = frames * 60.0f / fps;  // how long they lasted
 
     // The right stick: a radial dead zone, then each axis's part of the push through the
     // curve, up to its speed, which the acceleration raises to the top speed.
@@ -175,8 +188,8 @@ unsigned apply(int port, PadState& p, bool active) {
         if (m > dz) {
             const float n = std::min((m - dz) / std::max(1.0f - dz, 0.01f), 1.0f);
             if (s_accel && n > 0.9f) {
-                s.held += (float)frames;
-                if (s.held > 7.0f) s.boost = std::min(s.boost + frames / 15.0f, 1.0f);  // after 0.12 s, over 0.25 s
+                s.held += sixtieths;
+                if (s.held > 7.0f) s.boost = std::min(s.boost + sixtieths / 15.0f, 1.0f);  // after 0.12 s, over 0.25 s
             } else {
                 s.held = s.boost = 0.0f;
             }
@@ -189,22 +202,19 @@ unsigned apply(int port, PadState& p, bool active) {
     }
     // Letting go of the stick stops at once: what its rounding left is dropped, unless the
     // gyro is owed some of it.
-    if (want_x == 0.0f && !s.x.rotation) s.x.owed = s.x.last * frames, s.x.pulse = 0;
-    if (want_y == 0.0f && !s.y.rotation) s.y.owed = s.y.last * frames, s.y.pulse = 0;
+    if (want_x == 0.0f && !s.x.rotation) s.x.owed = s.x.last * frames;
+    if (want_y == 0.0f && !s.y.rotation) s.y.owed = s.y.last * frames;
     s.x.owed += want_x * frames;
     s.y.owed += want_y * frames;
-    // The gyro: degrees a second as shares of the top speed (about 200 degrees a second).
-    if (r.gyro) {
-        const float k = s_gyro_sens.get() / (kTopDegrees * 60.0f) * frames;
-        s.x.owed += r.gx * k;
-        s.y.owed += r.gy * k;
-        if (r.gx) s.x.rotation = true;
-        if (r.gy) s.y.rotation = true;
-    }
+    // The gyro's movement, as frames of the top speed.
+    if (s.turn_x != 0.0f) s.x.owed += s.turn_x * fps, s.x.rotation = true;
+    if (s.turn_y != 0.0f) s.y.owed += s.turn_y * fps, s.y.rotation = true;
+    s.turn_x = s.turn_y = 0.0f;
     // How much may wait: about a frame for the stick, so letting go stops at once; more for
-    // the gyro, so a quick turn is given in full a moment later (less up and
-    // down, where the game stops at its limit).
-    const float keep_x = s.x.rotation ? 50.0f : 1.5f + frames, keep_y = s.y.rotation ? 10.0f : 1.5f + frames;
+    // the gyro, so a quick turn is given in full a moment later: 50 and 10 60ths of a second (less
+    // up and down, where the game stops at its limit).
+    const float rate = fps / 60.0f;
+    const float keep_x = s.x.rotation ? 50.0f * rate : 1.5f + frames, keep_y = s.y.rotation ? 10.0f * rate : 1.5f + frames;
     s.out_x = to_pad(deflect(s.x, frames, keep_x));
     s.out_y = to_pad(deflect(s.y, frames, keep_y));
     p.cstick_x = s.out_x;

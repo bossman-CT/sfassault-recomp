@@ -36,6 +36,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <vector>
 
 namespace {
 
@@ -91,27 +93,36 @@ void flip_aim(PadState& p, Controls c) {
     }
 }
 
-// SFASSAULT_GYRO_TEST=<x>,<y>,<frame>,<frames>: while a filter wants port 1's gyro, it reads
+// SFASSAULT_GYRO_TEST=<x>,<y>,<frame>,<frames>[;...]: while a filter wants port 1's gyro, it reads
 // that many degrees a second (right and up positive) from the submitted frame on, for tests with
-// no controller.
+// no controller. Several movements, with ; between them, each have their own frames.
 struct GyroTest {
     float x = 0, y = 0;
     unsigned from = 0, frames = 0;
-    GyroTest() {
-        if (const char* e = getenv("SFASSAULT_GYRO_TEST")) sscanf(e, "%f,%f,%u,%u", &x, &y, &from, &frames);
-    }
 };
-const GyroTest g_gyro_test;
+const std::vector<GyroTest> g_gyro_tests = [] {
+    std::vector<GyroTest> v;
+    for (const char* e = getenv("SFASSAULT_GYRO_TEST"); e && *e;) {
+        GyroTest t;
+        if (sscanf(e, "%f,%f,%u,%u", &t.x, &t.y, &t.from, &t.frames) == 4) v.push_back(t);
+        const char* next = strchr(e, ';');
+        e = next ? next + 1 : nullptr;
+    }
+    return v;
+}();
 
 void aim(int port, PadState& p) {
-    if (g_gyro_test.frames && port == 0 && (input_ports::wanted(0) & input_ports::WantGyro) &&
-        (unsigned)gx::g_frames_submitted.load() - g_gyro_test.from < g_gyro_test.frames) {
-        input_ports::Raw r;
-        input_ports::raw(0, r);
-        r.gyro = true;
-        r.gx = g_gyro_test.x;
-        r.gy = g_gyro_test.y;
-        input_ports::set_raw(0, r);
+    if (!g_gyro_tests.empty() && port == 0 && (input_ports::wanted(0) & input_ports::WantGyro)) {
+        const unsigned frame = (unsigned)gx::g_frames_submitted.load();
+        for (const GyroTest& t : g_gyro_tests) {
+            if (frame - t.from >= t.frames) continue;
+            input_ports::Raw r;
+            input_ports::raw(0, r);
+            r.gyro = true;
+            r.gx = t.x;
+            r.gy = t.y;
+            input_ports::set_raw(0, r);
+        }
     }
     const int player = game_mode::player_of_port(port);
     const Mode m = game_mode::of_player(player);

@@ -369,3 +369,7 @@ struct FrameRate {
 }  // namespace
 
 uint32_t frame_rate::target() { return g_fps_known ? g_fps_game * (uint32_t)g_mult : 0; }
+float frame_rate::shown() {
+    uint32_t v = 0;
+    return vm_peek32(kFpsVar, &v) && v >= 10 && v <= 240 ? (float)v : 60.0f;
+}

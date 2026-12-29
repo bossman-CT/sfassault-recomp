@@ -41,7 +41,8 @@ and reading the view's yaw matrix and the aim pitch each frame (`GCN_WATCH`):
   |---|---|---|---|---|---|---|---|---|
   | Degrees a frame | 0 | 0.72 | 1.19 | 1.70 | 2.17 | 2.65 | 3.17 | 3.36 |
 
-  Linear at about 0.048 degrees a frame per unit of deflection, with nothing below about 10,
+  Linear at about 0.048 degrees a frame per unit of deflection, with nothing below about 10 (for the
+  view; the aim turns from 8, [below](#modern-by-time-300)),
   and capped at 3.36 degrees a frame from about 75. A frame here is one of the game's own updates on
   foot, 30 a second, so the cap is about 100 degrees a second (#297; an older text said 200). The pitch
   follows the same curve. Single Stick turns at the same 3.36 at full deflection.
@@ -120,8 +121,8 @@ aiming stays. It rebuilds the C-stick from:
 
 - **the right stick**, read raw (`input_ports::raw`): a radial dead zone (0.08), then each axis's
   part of the push (5% each, so pushing straight up doesn't drift sideways) through a response
-  curve (exponent 2) from the game's slowest turn up to a speed for each axis (0.75 and 0.6 of the
-  top speed). Holding the stick at the edge for 0.12 s raises that to the top speed over 0.25 s
+  curve (exponent 2) from a slowest turn (deflection 14, 13 degrees a second) up to a speed for each axis
+  (0.75 and 0.6 of the top speed). Holding the stick at the edge for 0.12 s raises that to the top speed over 0.25 s
   (acceleration);
 - **the gyro** (on foot only, from the port's own gyro dead zone, smoothing and hold button), by how
   far it moves.
@@ -131,13 +132,69 @@ The mouse adds to the C-stick after that, with Original as with Modern
 
 It works in the game's terms, a share of the top speed each game frame, so the same settings hold
 in one-player and split-screen play and at any frame rate. The share maps onto the C-stick as
-the game's response does: nothing below 13, 14 for its slowest turn, 75 for the top speed. What a
-frame can't give is kept and given later: a quick turn past the top speed a moment later, a
-turn slower than the game's slowest as pushes of three frames at that speed.
+the game's response does: 14 for the stick's slowest turn, 75 for the top speed, and 8 to 13 for a
+slow turn of the gyro. What a frame can't give is kept and given later: a quick turn past the top
+speed comes a moment later.
 
 Measured on the Dual Stick versus route, defaults, degrees a frame (Original in brackets):
 right stick at 30%: 0.51 (1.19); at 60%: 1.04 (2.66); all the way: 2.5, then 3.35 after the
 acceleration (3.36).
+
+### Modern by time (#300)
+
+Full stick turns the aim 100.8 degrees a second at 30, 60 and 120, and each deflection gives the same
+share of that at each rate. So a share holds at any frame rate. What was wrong was the port's own
+numbers:
+
+- **The gyro's scale.** The port took 3.36 degrees for each of 60 frames, 201.6 degrees a second. So the
+  aim turned half as far as Gyro speed says, at every frame rate.
+- **Slow gyro turns.** The port gave a turn slower than deflection 14 as short pushes. The game's
+  smoothing takes about half of those away. So a slow turn moved the aim a quarter of the way.
+- **The stick's acceleration** counted frames: 7 frames, then 15. At 30 it took 0.7 s, at 60 0.37 s, and
+  at 120 0.18 s.
+
+Now the gyro's movement is added up at each input poll, on the guest's clock. The game's frame rate (its
+variable at `0x80385AF4`) turns it into frames of top speed. The acceleration takes 0.37 s at each rate,
+as it did at 60.
+
+**Small deflections.** Below 14 the aim (pilot +0x1E2) still turns, at a constant rate. The body (+0x156)
+stands still until the aim is about 22 degrees ahead, then follows. Shots go along the aim. The share of
+100.8 degrees a second, the same for turn and pitch, and within about 0.006 at each rate:
+
+| Deflection | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|---|---|---|---|---|---|---|---|
+| The stick goes up to it | 0.030 | 0.050 | 0.061 | 0.076 | 0.092 | 0.106 | 0.124 |
+| The stick comes down to it | 0.053 | 0.066 | 0.081 | 0.100 | 0.114 | 0.128 | |
+| The line `(d - 5) / 70`, which the port uses | 0.043 | 0.057 | 0.071 | 0.086 | 0.100 | 0.114 | 0.129 |
+
+The game's smoothing stops a little early, on the side that it comes from. The line is the middle. Do not
+model the two sides: after a short push the game settles low, and a model that counts it as high makes a
+slow turn 40% short.
+
+Turn of the aim with Camera = Original at Gyro speed 1 (2026-12-28, versus on Katina, scripted):
+
+| Movement of the controller | Before, 30 / 60 / 120 | Now, 30 / 60 / 120 |
+|---|---|---|
+| 15 degrees right in 0.5 s | 7.2 / 7.5 / 7.4 | 14.8 / 14.7 / 15.2 |
+| 15 degrees left in 0.5 s | 7.9 / 7.7 / 7.5 | 13.3 / 15.1 / 15.5 |
+| 5 degrees right in 1 s | 1.4 / 1.1 / 1.1 | 4.9 / 4.6 / 4.0 |
+| 5 degrees up in 1 s | 1.7 / 1.2 / 1.4 | 5.1 / 4.8 / 5.3 |
+| 10 degrees down in 0.5 s | 4.0 / 3.6 / 2.9 | 9.7 / 9.9 / 10.1 |
+| 36 degrees right in 0.4 s | 18.0 / 18.4 / 18.0 | 36.8 / 33.9 / 34.7 |
+| 30 degrees left in 0.1 s | 12.7 / 14.8 / 14.9 | 28.9 / 30.8 / 30.3 |
+
+A turn of 3 degrees a second still gives only 0.5 to 0.7 of the angle.
+
+With Camera = Free the camera turned by the right angle before and after. The stick, all the way to the
+side, turned 37.6 / 43.6 / 46.9 degrees in its first half second, and now 43.2 / 43.5 / 44.3. Its other
+speeds were the same at each rate, within 3%, and are as they were. The slowest one is steadier: it was
+11.5 to 14.5 degrees a second from run to run, and is 12.3 to 13.2.
+
+`python tools/test_vehicle_mouse.py --foot versus` checks all of this. An unpaced run has few input polls
+for each frame, so at 30 a movement can come out a frame short or long (3.4 degrees at the top speed).
+A paced run at 30 gave 0.95 to 1.00 of each angle from 5 degrees a second up.
+
+Not tested: a real controller.
 
 ## Buttons on foot (#141)
 
@@ -586,7 +643,7 @@ own direction (#297). The free camera on foot has its own inverts.
 Only the pad changes, and the input log records it, so replays and netplay need nothing more.
 `SFASSAULT_AIMLOG=1` prints each poll that brings mouse movement or gives a deflection.
 `SFASSAULT_GYRO_TEST=<x>,<y>,<frame>,<frames>` stands in for a controller's gyro on port 1, in
-degrees a second.
+degrees a second. Several movements go in one run with `;` between them.
 
 ### Tests
 
@@ -614,9 +671,10 @@ Movement for each count of the mouse, at Mouse speed 1 (2026-12-21):
   a little, because the game smooths the stick.
 - The gyro at 30 degrees a second for half a second moves each vehicle as far as 117 to 141 counts
   do. 125 is the exact equal.
-- On foot, the same gyro turn of 15 degrees must turn the view by 30 degrees at Gyro speed 1. The
-  free camera turns 32.5. The pilot with the game's own camera turns 22, because the game smooths
-  the C-stick and drops small pushes. Aiming = Modern's Gyro aiming allows for that.
+- On foot, a gyro turn of 15 degrees at Gyro speed 1 turns the free camera by 30 degrees, and the aim
+  with the game's own camera by 15 (measured for #300; the text here said 22, read from the pilot's body).
+  Slow turns lose about half with the game's own camera. Aiming = Modern's Gyro aiming does not
+  ([above](#modern-by-time-300)).
 - Both mouse buttons press the game's buttons in each vehicle.
 - (Before #297.) With the flip switches on, the same mouse movement and gyro turn move the Arwing on rails and the
   turret the other way up and down.

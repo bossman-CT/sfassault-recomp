@@ -8,5 +8,8 @@ namespace frame_rate {
 // foot) times the multiple the setting runs it at, so 120 in a mission at the 120 setting.
 // 0 until the game first sets its rate, at boot. Guest thread.
 uint32_t target();
+// The frames a second in the game's own variable, which its time step follows: 30, 60 or 120. 60
+// where it holds nothing usable. Any thread (input filters run on the host's).
+float shown();
 
 }  // namespace frame_rate
