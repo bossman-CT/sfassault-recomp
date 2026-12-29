@@ -71,7 +71,7 @@ namespace {
 constexpr float kUnlimitedStep = 9.0f;
 constexpr double kUnlimitedFactor = 1000.0;
 
-void relabel(float v);
+const char* format_for(float v);
 
 // The default is 2x. The second pass keeps the game's timing at any value. At 2x the
 // display-list buffer's guard holds back the extra drawing in about 1% of frames (2,415 of a
@@ -86,30 +86,18 @@ constexpr float kShownMax = 8.0f;
 auto& s_distance = settings::slider("graphics.draw_distance", "Graphics/Rendering", "Draw distance", kDefaultStep,
                                     1.0f, kShownMax)
                        .step(1.0)
-                       .format("Original")
+                       .format(format_for)
                        .flags(settings::AffectsGuest)
                        .help("How far away the game draws ships, enemies and scenery, and where they fade in. "
                              "Original is the game's own distance, where Star Wolf's fighters and distant objects "
                              "appear late. 2x to 8x multiply it. Higher values cost more GPU time; the game itself "
-                             "runs the same at any value.")
-                       .on_change(relabel);
+                             "runs the same at any value.");
 
 const char* format_for(float v) {
     if (v <= 1.0f) return "Original";
     if (v >= kUnlimitedStep) return "Unlimited";
     return "%.0fx";
 }
-void relabel(float v) { s_distance.format(format_for(v)); }
-
-// The value loaded from settings.txt gets its label before the menu first shows it.
-struct Label {
-    Label() {
-        settings::on_guest_frame([](uint32_t) {
-            static bool done;
-            if (!done) { done = true; relabel(s_distance.get()); }
-        });
-    }
-} s_label;
 
 // For testing: SFASSAULT_DRAW_DISTANCE=<1 to 9> draws at that step whatever the setting or a
 // replay's log says, to compare a recording's frames at another distance.

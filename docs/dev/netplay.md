@@ -644,7 +644,7 @@ So an invite is for a person that the host trusts with their internet address.
 ### The security review (2026-12-23)
 
 A review of the code before the public test found eight faults. The fork's `netplay.cpp`,
-`portmap.cpp` and `main.cpp` have the fixes. The protocol is 6 now.
+`portmap.cpp` and `main.cpp` have the fixes. The protocol was 6 then (7 since #302).
 
 | Fault | Now | Test |
 |---|---|---|
@@ -976,7 +976,7 @@ download page.
 
 - **The game starts again.** Both guests must run the same frames from the boot. So Host and Join
   ask first, then start the program again. What was not saved is lost, and the page says so.
-- **Host a match** opens a screen with the connection check, the code, **Copy invite** and the
+- **Host a match** opens a screen with the connection check, **Copy invite**, the code (hidden at first) and the
   progress. The window answers all the time, and Cancel stops the wait. A host waits for one hour.
 - **Copy invite** copies a text for a private message: the exact version, where to get it, that the
   friend needs their own disc image, the code, and a request not to pass the code on. The screen says that
@@ -997,6 +997,53 @@ The test's cases are: a match to its end, the other player leaves, a desync, a s
 on the same port, settings that differ, a wrong code, a typo, no router, a provider's NAT, and a PC with
 a public address. All pass. A build without `GCN_NETPLAY_ONLINE` has no Online menu.
 
+### Clear screens and refusals (#302, 2026-12-29)
+
+The protocol is 7 now. The generic parts are in the fork (`netplay.cpp`, `netplay_screens.cpp`,
+`overlay.cpp`). This game's texts are in `src/netplay_unlocks.cpp` and `src/free_aim.cpp`.
+
+| Part | What the player sees |
+|---|---|
+| A refusal | The reason crosses the network as a number, with the version's name. Each PC writes its own text. Thus a false host cannot show its words or a link on the joiner's screen |
+| Another version | With two names `vX.Y.Z`, the text says which side is older, and to start Play.bat and install the update. With other names, it shows both and says where to get the same version |
+| Another protocol | Both sides get a clear text. A joiner of protocol 6 gets one too, in the old form |
+| The host's screen | It says that the friend was refused, and why. The host waits on, and the same code works |
+| A pasted invite | Its version line is compared at once, before the game starts again |
+| The code | Hidden until **Show the code**. **Copy invite** is the main button. The code for the home network is hidden too: it holds the same secret |
+| The joiner's address | A line beside the code field and in the question says that the friend can see it |
+| Settings in a match | Each setting that the game reads shows the value in force, is disabled and has "(the host's)" beside it |
+| The free camera | The Online page says that it is not in online play. In a match, Controls > On foot says it beside the entry |
+| Reset and Quit | In a match the question says that the match ends for both players |
+| The firewall | The host's screen and the no-answer text name the page in Windows Security. The game changes no rule |
+| The next match | The Online page says: select Retry or Select Stage in the game |
+| The order | The host's screen has the invite first, then the progress, then the connection |
+| Check again | On the host's screen, when the router did not open the port or did not tell the address |
+
+**Not built: play again with the same friend and no new code** (audit item flow-8). Both programs start
+again for each session, so the next secret must reach both PCs. The packets have tags but no encryption, so a
+listener can read a secret that one side sends. A secret made from the last session's key is known to
+anyone who has the old code and a recording. A safe way needs a key exchange. It also needs a saved
+request on both sides, and a new address when the router gives another port. That is not a small change.
+
+**The tests.** `netplay_menu_test.py` has new cases for each refusal: `version`, `version-host`,
+`version-name`, `protocol`, `protocol-host`, and with `--old=<exe>` a real build of protocol 6 on each side
+(`old-joiner`, `old-host`). `page` and `in-match` make pictures of the menu. `--netplay-squat-test` sends each
+refusal, old and new, with a false text to the joiner's parser.
+
+Results on one PC, over loopback, with the fake router (2026-12-29):
+
+| Check | Result |
+|---|---|
+| `netplay_menu_test.py`, all cases, with `--old=` a build of protocol 6 | passed, 31 cases, 134 checks |
+| `--netplay-squat-test` | passed |
+| `--netplay-fuzz=1000000` | passed. It found one fault first: a zero byte passed the filter for version names |
+| `--netplay-code-test`, `--netplay-portmap-fuzz=300000` | passed |
+| `tools/fake_router.py` | 64 of 64 cases passed |
+| `tools\netplay.ps1 -Stage corneria -Fps 120 -Fast` | in sync, 260 hashes equal |
+| The same with `-Drop 10 -Lag 10 -Jitter 10 -Delay 4` | in sync, 260 hashes equal |
+
+No test used two PCs, a real router, the internet or the firewall window.
+
 ### The connection check (2026-12-23)
 
 The host's screen checks the connection before the host sends the invite. It asks only the home
@@ -1005,7 +1052,7 @@ router, and no outside service.
 | What the router says | What the screen says |
 |---|---|
 | It forwards the port, and its address is public | OK twice, and the code |
-| It does not forward the port | Turn on UPnP, forward the port by hand (the port and the PC's address are there), or let the friend host |
+| It does not forward the port | Turn on UPnP and select Check again, forward the port by hand (the port and the PC's address are there), or let the friend host |
 | Its own address is private (another router, or the provider's NAT) | The friend cannot reach this PC. Let the friend host, or ask the provider for a public IPv4 address |
 | No address | The host reads it from the router's status page and types it. Then the code appears |
 | No router: the PC has a public address of its own | OK. No port needs to be opened |

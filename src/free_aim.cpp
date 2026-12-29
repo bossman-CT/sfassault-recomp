@@ -46,12 +46,19 @@ namespace {
 const char* const kPath = "Controls/On foot";
 const char* const kMousePath = "Controls/On foot/Mouse with Camera Free";
 
+bool offline() { return !netplay::active(); }
+const char kNotOnline[] = "Not in online play";
+// Why an entry that needs the free camera is off.
+const char* needs_camera() { return offline() ? "With Camera set to Free" : kNotOnline; }
+const char* needs_mouse() { return offline() ? "With Camera set to Free and the mouse on" : kNotOnline; }
+
 auto& s_camera = settings::choice("controls.onfoot.camera", kPath, "Camera", {"Original", "Free"}, 0)
                      .flags(settings::AffectsGuest)
                      .help("Original: the camera stays behind the pilot, as in the game. Free: the right stick turns the "
                            "camera around the pilot; the left stick walks relative to the camera, and the pilot turns "
                            "to face the camera's way while it walks or shoots. Needs the game's Dual Stick controller "
-                           "setting (Options > User Settings > your player > Controller Setting).");
+                           "setting (Options > User Settings > your player > Controller Setting). Not in online play.")
+                     .enabled_if(offline, kNotOnline);
 // Netplay (#36) exchanges pads only, and the turns reach the game as poses made from this
 // PC's input. So the free camera stays off in a netplay session, on both sides.
 bool camera_free_now() { return s_camera.value() == 1 && !netplay::active(); }
@@ -59,43 +66,43 @@ auto& s_aim = settings::choice("controls.onfoot.aim", kPath, "Aim", {"Original",
                   .flags(settings::AffectsGuest)
                   .help("Original: shots go where the pilot faces, as in the game. Free: the pilot always aims at the "
                         "centre of the screen, so shots go where the camera points. Needs Camera set to Free.")
-                  .enabled_if(camera_free_now, "With Camera set to Free");
+                  .enabled_if(camera_free_now, needs_camera);
 auto& s_speed_x = settings::slider("controls.onfoot.camera_speed_x", kPath, "Camera speed, left and right", 1.0f, 0.2f, 3.0f)
                       .format("%.2fx")
                       .help("How fast the right stick turns the camera left and right. 1: 180 degrees a second with "
                             "the stick all the way over.")
-                      .enabled_if(camera_free_now, "With Camera set to Free");
+                      .enabled_if(camera_free_now, needs_camera);
 auto& s_speed_y = settings::slider("controls.onfoot.camera_speed_y", kPath, "Camera speed, up and down", 1.0f, 0.2f, 3.0f)
                       .format("%.2fx")
                       .help("How fast the right stick tilts the camera up and down. 1: 120 degrees a second with the "
                             "stick all the way.")
-                      .enabled_if(camera_free_now, "With Camera set to Free");
+                      .enabled_if(camera_free_now, needs_camera);
 auto& s_invert_x = settings::toggle("controls.onfoot.camera_invert_x", kPath, "Invert camera left and right", false)
                        .help("Pushing the right stick right turns the camera left.")
-                       .enabled_if(camera_free_now, "With Camera set to Free");
+                       .enabled_if(camera_free_now, needs_camera);
 auto& s_invert_y = settings::toggle("controls.onfoot.camera_invert_y", kPath, "Invert camera up and down", false)
                        .help("Pushing the right stick up tilts the camera down, as the game's own Invert Y does for "
                              "aiming.")
-                       .enabled_if(camera_free_now, "With Camera set to Free");
+                       .enabled_if(camera_free_now, needs_camera);
 auto& s_mouse = settings::toggle("controls.onfoot.camera_mouse", kMousePath, "The mouse turns the camera", true)
                     .help("With Camera set to Free, the mouse turns the camera (player 1). The window holds the "
                           "cursor while you play on foot; the menu lets it go. Left button shoots, right button "
                           "toggles the scope, the wheel switches weapons. Move with the keys bound to the control "
                           "stick (Controls > Remap): the pilot walks relative to the camera. This alone needs the "
                           "game's Dual Stick controller setting. With Mouse aiming on, every setting works.")
-                    .enabled_if(camera_free_now, "With Camera set to Free");
+                    .enabled_if(camera_free_now, needs_camera);
 bool camera_mouse() { return s_mouse.value() || mouse_aim::foot_mouse(); }
 bool mouse_on() { return camera_free_now() && camera_mouse(); }
 auto& s_mouse_speed = settings::slider("controls.onfoot.camera_mouse_speed", kMousePath, "Mouse speed", 0.08f, 0.01f, 0.5f)
                           .format("%.3f deg")
                           .help("Degrees the camera turns for each count of mouse movement.")
-                          .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
+                          .enabled_if(mouse_on, needs_mouse);
 auto& s_mouse_invert_x = settings::toggle("controls.onfoot.camera_mouse_invert_x", kMousePath, "Invert mouse left and right", false)
                              .help("Moving the mouse right turns the camera left.")
-                             .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
+                             .enabled_if(mouse_on, needs_mouse);
 auto& s_mouse_invert_y = settings::toggle("controls.onfoot.camera_mouse_invert_y", kMousePath, "Invert mouse up and down", false)
                              .help("Moving the mouse forward tilts the camera down.")
-                             .enabled_if(mouse_on, "With Camera set to Free and the mouse on");
+                             .enabled_if(mouse_on, needs_mouse);
 
 // The game's angles: a full turn is 65536.
 constexpr double kPi = 3.14159265358979323846;

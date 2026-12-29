@@ -14,6 +14,7 @@
 #include "game_mode.h"
 #include "input_ports.h"
 #include "menu.h"
+#include "netplay.h"
 #include "settings.h"
 
 #include <cstdlib>
@@ -56,7 +57,7 @@ void filter(int port, PadState& p) {
     g_held[port] = p.buttons;
     if (!down || !offered()) return;
     p.buttons &= (uint16_t)~PAD_Y;
-    if (pressed) menu::ask("Quit the game?", menu::quit);
+    if (pressed) menu::ask(netplay::active() ? "Quit the game? This ends the match for both players." : "Quit the game?", menu::quit);
 }
 
 struct Init {
