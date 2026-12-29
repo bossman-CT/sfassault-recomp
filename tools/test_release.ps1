@@ -17,7 +17,7 @@ on this PC. The script deletes them after a pass, unless -Keep is given.
 
 The ZIP itself says if online play is on (SFASSAULT_ONLINE_DEFAULT in its CMakeLists.txt). Both parts
 check that the build has that state. When it is on, they also run the network safety tests, the
-menu test and one short match with the built game. That takes about 10 minutes more. All of it stays
+menu test and one short match with the built game. That takes about 7 minutes more. All of it stays
 on 127.0.0.1 with a fake router. The full online matrix is tools\netplay_matrix.py.
 
 It publishes nothing. The project owner decides when a release goes out.
