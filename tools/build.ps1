@@ -26,8 +26,9 @@ Without -Portable, all projects share one SDL2 build in %LOCALAPPDATA%\gcn-recom
 
 Running it again after an update rebuilds only what changed.
 
-Online play is on only in an online test version: a folder whose VERSION.txt says online-test-<n>
-(tools\make_release_zip.py --online-test). In every other folder this script turns it off again.
+Online play is always on in an online test version: a folder whose VERSION.txt says online-test-<n>
+(tools\make_release_zip.py --online-test). In every other folder, a clone too, the line
+SFASSAULT_ONLINE_DEFAULT in CMakeLists.txt decides. This script applies it at each build.
 #>
 # PowerShell names ignore case: $Iso is the parameter, $image the disc image found.
 param([switch]$CheckOnly, [switch]$DiscOnly, [string]$Iso, [switch]$Portable)
@@ -226,13 +227,17 @@ if ($Portable) {
     $moveSdl = $cachedSdl -ne $sdl -or -not (Test-Path "$sdl/built")
     $sdlArgs = @('-USDL2_DIR', "-DGCN_SDL2_PREFIX=$sdl")  # SDL2_DIR remembers the old one
 }
-# The marker of an online test version is its name in VERSION.txt. A cached value stays, so
-# compare it at each build: a normal version in a folder that had a test version turns it off.
+# An online test version has online play: its name in VERSION.txt is the marker. For the others, the
+# line in CMakeLists.txt decides. A cached value stays, so compare it at each build: an update can
+# turn online play on or off in a folder that was built before.
 $versionLine = if (Test-Path VERSION.txt) { Get-Content VERSION.txt -TotalCount 1 }
-$online = if ($versionLine -match '^sfassault-recomp online-test-\d+ ') { 'ON' } else { 'OFF' }
+$onlineLine = Select-String -Path CMakeLists.txt -Pattern '^set\(SFASSAULT_ONLINE_DEFAULT (ON|OFF)\)' | Select-Object -First 1
+if (-not $onlineLine) { Fail 'CMakeLists.txt has no line "set(SFASSAULT_ONLINE_DEFAULT ON)" or "... OFF)".' }
+$testVersion = $versionLine -match '^sfassault-recomp online-test-\d+ '
+$online = if ($testVersion) { 'ON' } else { $onlineLine.Matches[0].Groups[1].Value }
 $cachedOnline = if (Test-Path $cache) { (Select-String -Path $cache -Pattern '^GCN_NETPLAY_ONLINE:BOOL=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value }
-if ($online -eq 'ON') { Say 'This is an online test version: online play is on in this build.' 'Yellow' }
-elseif ($cachedOnline -eq 'ON') { Say 'This is not an online test version: online play goes off.' 'Yellow' }
+if ($testVersion) { Say 'This is an online test version: online play is on in this build.' 'Yellow' }
+elseif ($cachedOnline -and $cachedOnline -ne $online) { Say "Online play was $cachedOnline in the last build. In this version it is $online." 'Yellow' }
 if (-not $configured -or $cachedIso -ne $isoCmake -or $moveSdl -or $cachedOnline -ne $online) {
     Say 'Configuring (the first time, this also unpacks the game code from your disc)...' 'Cyan'
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DGAME_ISO=$isoCmake" "-DGCN_NETPLAY_ONLINE=$online" "-DPython3_EXECUTABLE=$py" @sdlArgs

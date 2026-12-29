@@ -202,8 +202,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       120 fps in real time, and checks on every packet. A match uses a new card on each PC with the
       host's versus unlocks, and no card is sent. The faults of a security review are fixed. It waits for a real test on two networks
       ([guide for testers](online-test.md), and what to prove in [netplay.md](dev/netplay.md)). Phase 4, a menu to host and join with
-      one code, is built. A normal build hides it. A ZIP of an online test version can be made; it is not
-      published until the test version is approved (#276)
+      one code, is built. The test version `online-test-1` is public (#276). Normal versions hide it: one line in
+      `CMakeLists.txt` turns it on for a release, when the project owner decides (#304)
 
 ## Milestone 6: Other versions
 
