@@ -26,6 +26,11 @@
 // netplay carry pads, so replays and online play need nothing more, and each player can have a
 // setting of their own. A game in which nobody turns the mouse on never sees a mark.
 //
+// Online (issue #303). Both players are Guest there, and Guest starts on Single Stick on both PCs, whatever
+// the host's settings say (modern_default.cpp). A player whose own controls need Dual Stick asks for it with
+// the same mark: Aiming = Modern, a button layout other than the game's on foot or in the Landmaster, or Dual
+// Stick for Guest (online_wish). Offline only the mouse asks.
+//
 // Up and down. On foot and in the Landmaster the mouse has its own direction: forward looks up, or
 // down with Invert mouse up and down. The profile's Invert Y and the port's flips turn the stick,
 // so now() turns the mouse the other way where they would turn it. In the Arwing the mouse goes with
@@ -35,7 +40,8 @@
 //
 // SFASSAULT_TEST_CONTROLS=<setting>,<invert>,<frame>[,<off>,<on>]: for tests, from that submitted frame on player
 // 1's profile has that controller setting (0 Single Stick, 1 R Button Run, 2 Dual Stick) and that
-// Invert Y (0 YES, 1 NO, on foot and in the Landmaster), as if picked in the game's Options. At the
+// Invert Y (0 YES, 1 NO, on foot and in the Landmaster), as if picked in the game's Options. It writes to one
+// PC's game, so an online session and its replay ignore this part. At the
 // frames <off> and <on>, Mouse aiming on foot and in the Landmaster goes off and on, as in the menu.
 #include "mouse_aim.h"
 #include "free_aim.h"
@@ -43,6 +49,7 @@
 #include "menu.h"
 #include "mmu.h"
 #include "netplay.h"
+#include "onfoot_modern.h"
 #include "runtime.h"
 #include "settings.h"
 
@@ -51,6 +58,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+
+bool sfa_buttons_need_dual();  // modern_buttons.cpp
+bool sfa_guest_dual_wish();    // modern_default.cpp
 
 namespace mouse_aim {
 namespace {
@@ -164,8 +174,16 @@ void test_toggle() {
     }
 }
 
-// Whether this side asked for Dual Stick, so that a game without the mouse never gets a mark.
+// Whether this side asked for Dual Stick, so that a game in which nobody asks never gets a mark.
 bool g_asked[4];
+
+// Online: whether the local player's own controls need Dual Stick, on foot and in the Landmaster alike, as
+// one setting of the game's counts for both. The profile's setting is Single Stick unless the player chose
+// another in the game's own Options during the session, and that choice stays.
+bool online_wish(uint8_t own) {
+    return netplay::active() && own == 0 &&
+           (sfa_guest_dual_wish() || onfoot_modern::enabled() || sfa_buttons_need_dual());
+}
 
 }  // namespace
 
@@ -178,6 +196,11 @@ bool wanted(Mode m) {
     case Mode::Landmaster: return s_tank_mouse.get();
     default: return false;
     }
+}
+
+bool asks(int port, int player, Mode m) {
+    if (player < 0 || player > 3 || (m != Mode::OnFoot && m != Mode::OnWing && m != Mode::Landmaster)) return false;
+    return (port == 0 && wanted(m)) || online_wish(peek8(kProfiles + kProfileStride * (uint32_t)player));
 }
 
 vehicle_aim::Mouse now(int port, int player, Mode m, Controls c, bool flipped) {
@@ -210,7 +233,7 @@ vehicle_aim::Mouse now(int port, int player, Mode m, Controls c, bool flipped) {
 
 void ask(int port, PadState& p, int player, Mode m) {
     if (g_test.off || g_test.on_again) test_toggle();
-    if (port != 0 || !p.connected || player < 0 || player > 3) return;
+    if (port < 0 || port > 3 || !p.connected || player < 0 || player > 3) return;
     if (m != Mode::OnFoot && m != Mode::OnWing && m != Mode::Landmaster) return;
     const uint32_t pilot = pilot_of(player), tank = m == Mode::Landmaster ? tank_of(pilot) : 0;
     if (!pilot || (m == Mode::Landmaster && !tank)) return;
@@ -218,7 +241,7 @@ void ask(int port, PadState& p, int player, Mode m) {
     const uint8_t have = peek8(tank ? tank + kTankSetting : pilot + kPilotSetting);
     const uint8_t own = peek8(kProfiles + kProfileStride * (uint32_t)player);
     if (have > kDual || own > kDual) return;
-    const bool want = wanted(m);
+    const bool want = asks(port, player, m);
     uint8_t value = 0;
     if (want && have != kDual) value = kOnValue, g_asked[port] = true;
     if (!want && g_asked[port] && have == kDual && own != kDual) value = kOffValue;
@@ -343,8 +366,8 @@ void play_as(int player, bool dual) {
     if (was <= kDual && was != to) {
         mem_w8(pilot + kPilotSetting, to);
         mem_w8(pilot + kPilotCamera, dual ? kDual : peek8(profile + 4));
-        fprintf(stderr, "[sfassault] player %d plays as %s for the mouse (frame %u)\n", player + 1,
-                dual ? "Dual Stick" : "the profile says, no longer as Dual Stick", (unsigned)gx::g_frames_submitted.load());
+        fprintf(stderr, "[sfassault] player %d plays as %s (frame %u)\n", player + 1,
+                dual ? "Dual Stick, for that player's controls" : "the profile says, no longer as Dual Stick", (unsigned)gx::g_frames_submitted.load());
     }
     if (const uint32_t tank = tank_of(pilot))
         if (peek8(tank + kTankSetting) <= kDual) mem_w8(tank + kTankSetting, to);
@@ -376,7 +399,7 @@ void test_profile() {
 // The patch at 8001690C, first: `pad` is what the game read on `chan` (the buttons held at +16, L's
 // analog value at +48). Takes the mark out of both, and does what it says.
 extern "C" void sfa_mouse_mark(uint32_t chan, uint32_t pad) {
-    if (g_test.on && chan == 0) test_profile();
+    if (g_test.on && chan == 0 && !neutral_host()) test_profile();
     if (chan > 3) return;
     const uint32_t held = peek(pad + 16);
     if ((held & kMark) != kMark) return;

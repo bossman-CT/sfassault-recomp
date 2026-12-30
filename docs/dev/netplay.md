@@ -157,7 +157,7 @@ real card is never touched.
    context switching, `OSReport`, `OSPanic` and `OSResetSystem`). So each operation is plain
    IEEE and should round the same on any x86-64 PC, whichever clang built it. Two exceptions:
    - The step scaling for higher frame rates (`step.cpp`) uses the host's `pow`, which can
-     differ between C libraries. It only matters once that scaling is on.
+     differ between C libraries. This game lists no sites for it (`recomp/steps.txt`), so it never runs.
    - NaN payloads differ between x86-64 and ARM64. The boss bug (#42) showed this game's maths
      can reach infinities and NaNs. Cross-architecture play (a Mac on Apple silicon against a PC) should stay off
      until it's tested.
@@ -314,8 +314,10 @@ build\sfassault.exe --netplay-join=127.0.0.1:7000 --netplay-pad=2
   test never makes the firewall ask. The delay the joiner takes from the host is clamped to 1
   to 30 ticks, as `--netplay-delay` is.
 - **Game checks.** `netplay::add_check(name, fn)` adds a value that both sides must share. This
-  game adds the variables `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`, `SFASSAULT_FPS_AT`
-  and `SFASSAULT_FPS_MULT`. The fork adds `GCN_CPU_SCALE` and `GCN_VI_RATE`, and compares the fonts themselves after loading.
+  game adds the variables that change the game (`src/netplay_checks.cpp`): `SFASSAULT_WIDE_CULL`, `SFASSAULT_FPS`,
+  `SFASSAULT_FPS_AT`, `SFASSAULT_FPS_MULT`, `SFASSAULT_FPS_MULT_FROM`, `SFASSAULT_DRAW_DISTANCE`,
+  `SFASSAULT_DRAW_DISTANCE_FROM`, `SFASSAULT_SEEN_SIZE`, `GCN_GX_TOKEN_LAG` and `GCN_RESET_AFTER`. A session ignores
+  the controller setting of `SFASSAULT_TEST_CONTROLS`. The fork adds `GCN_CPU_SCALE` and `GCN_VI_RATE`, and compares the fonts themselves after loading.
   The checks run in the handshake, and their digest goes with every state hash. A change during
   a match stops the match with a message. The aspect ratio was a check until 2026-12-23. The
   players can now have different aspect ratios (see "Retest on main").
@@ -472,11 +474,10 @@ The menu does all of this with one code: see "The menu". These are the same step
   the game HLEs no maths. Each operation is one IEEE operation with one correct result on
   any x86-64 compiler. The compiler and the system are not in the ID; the handshake prints a
   note when they differ. Two limits stay:
-  - Host code that feeds the guest calls the C library's `pow` (`src/frame_rate.cpp` at
-    120 fps, `src/onfoot_modern.cpp` for the modern on-foot camera curve). Windows (UCRT) and
-    Linux (glibc) can round `pow` differently in the last bit. Two Windows PCs use the same
-    UCRT. A Windows player against a Linux player is not tested. If they part, the state hash
-    stops the match with `desync at frame N`.
+  - Host code that feeds the guest must not use a function that the C library rounds as it likes
+    (`pow`, `sin`, `exp`). The UCRT is a part of Windows, so two Windows PCs can also have different versions
+    of it. See "Rounding on two PCs" below. A Windows player against a Linux player is not
+    tested. If they part, the state hash stops the match with `desync at frame N`.
   - x86-64 against ARM64 never plays: the architecture is in the ID (risk 3, NaN payloads).
 - **Disc check.** The digest covers what the game can read from the disc: the header,
   `bi2.bin`, the apploader, `main.dol`, the file table and every file it names, each with
@@ -829,6 +830,60 @@ identical and the two state-hash logs are SAME at every frame.
   (2,400 frames) is in sync: 39 checks, input logs the same, state hashes SAME.
 - **Join codes.** `--netplay-code-test`: 20,000 codes read back, and 5,864,436 typos, swaps
   and bad codes are all refused.
+
+### Rounding on two PCs (#303)
+
+IEEE gives `+`, `-`, `*`, `/`, `sqrt` and `fma` one correct result. The C library's other functions have none:
+each library, and each version of the Windows UCRT, can give another last bit.
+
+| Host code | Function | Reaches the game? |
+|---|---|---|
+| `sfassault_ease_k` (`src/frame_rate.cpp`), when the game runs at 2 or 4 times its own rate | `pow` with the exponents 1/2 and 1/4 | Yes. Now it uses `sqrt`, once or twice |
+| `step.cpp` in the fork | `pow` | No. `recomp/steps.txt` lists no sites |
+| The resampling tables of the console mix (`ax.cpp` in the fork) | `sin`, `cos`, rounded to 16 bits | Yes, but the last bit of `sin` cannot change an entry. The nearest entry is 0.0003 from a rounding boundary, and a last bit moves it by about 0.00000000001 |
+| `src/onfoot_modern.cpp` | `pow` | Only through the local pad, which both games get |
+
+**What the new code changes.** A program compared `pow` and `sqrt` for 20 million random values at each multiple. The
+root differs in its last bit (of 53) for 0.05 % of the values at 2 times, and for 14 % at 4 times. The product, in
+the single precision that the game keeps, differed for none. At the game's own rate the code does not run.
+
+### Each player's own controls (#303)
+
+This is done: in a match, each player keeps their own controls.
+
+Before, the host's `controls.dual_stick_default` decided Guest's controller setting for both players. An Original
+player with a Modern host played as Dual Stick, and a Modern player with an Original host had no Modern controls.
+
+- In a session, and in a replay of its log, Guest starts on the game's Single Stick on both PCs.
+- Each PC looks at its own player's settings. If they need Dual Stick, the pad carries the mark of the mouse
+  (see [onfoot-controls.md](onfoot-controls.md#the-mouse-with-every-controller-setting-297)). Both games
+  read the mark and play that one player as Dual Stick.
+- The settings that need it: Aiming = Modern, a button layout or a moved button on foot or in the Landmaster, and
+  `controls.dual_stick_default`.
+- A change in the menu during a match works at once, in both directions. The setting has the fork's flag
+  `PerPlayer`, so the menu does not disable it in a match as it does the host's settings.
+- A controller setting that the player picks in the game's own Options during the session stays.
+- A log of a session from an older build, with a host that had `controls.dual_stick_default` on, does not replay the same.
+
+`controls.arwing.tight_turns` changes the game's flight itself. It stays the host's, for both players.
+
+**The test.** `python tools/test_online_controls.py` plays matches in which the two sides have different controls. The
+players act one after the other. The test reads both pilots and both vehicles from the game's memory, on both sides.
+Each case runs at the 60 setting (a versus match runs at 30 frames a second there, as in the original) and at 120.
+
+| Case | What it proves |
+|---|---|
+| `foot-modern-original`, `foot-original-modern` | The Modern player turns with the right stick, walks sideways with the left one and jumps with A. The Original player turns with the left stick and jumps with Y |
+| `foot-aim`, `foot-aim-swapped` | The gyro of one player and the mouse of the other turn only their own aim, by the right angle. With the mouse off, that player is on Single Stick again |
+| `arwing`, `arwing-swapped` | LT banks left with Two bank buttons, and to the side of the stick with the original buttons. A bank turn is 162 degrees a second for both with the host's Tighter bank turns, and 118.8 for both without |
+| `tank-<side>-<preset>`, `tank-join-mouse` | The stick that turns the Landmaster and the button that hovers are those of the driver's preset |
+
+`--lossy` adds 10 % loss and 10 + 10 ms lag. `--replay` also plays the host's input log again and compares the players.
+`SFASSAULT_TEST_RIDE` (`src/versus_bots.cpp`) walks the pilot to the vehicle.
+
+Results on 2026-12-29, on one PC over loopback: all cases pass with `--replay` (226 checks). Four cases pass with
+`--lossy`, at 60 and 120. The build before #303 fails the two on-foot preset cases. Two routes at 120 have the same state
+hashes with the old and the new build (333 and 712 hashes). Not tested: two PCs, and a real mouse, gyro or controller.
 
 ### Retest on main (2026-12-23)
 

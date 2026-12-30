@@ -25,6 +25,11 @@ run gives its host a copy: the session reads its unlocks and plays on an empty c
 when the host's log does not say that all versus unlocks are there. The PC's own card
 in saves\ plays no part. -PlayFrames sets the length of play at 60 fps.
 
+-HostPlay and -JoinPlay give one side of a -Stage run its own presses in place of the random ones, as a
+GCN_INPUT script with no port, in which each frame counts from the start of play. In -HostEnv and -JoinEnv,
+{n} is the frame n frames after that. The joiner's player is on local port 2; -JoinPad 1 puts them on port 1,
+as in a real session, where the mouse and the gyro test variable are.
+
 -Script names a pair of scripts in tools\netplay-scripts\<name>.txt: a "host:" line and a
 "join:" line, each a GCN_INPUT script. -HostInput and -JoinInput give scripts directly
 instead. Output goes to build\netplay\<tag>\: each side's stderr, state-hash log and input log.
@@ -51,6 +56,9 @@ param(
     [string] $JoinArgs = '',
     [string] $HostEnv = '',   # variables for one side only: 'TZ=JST-9;GCN_X=1'. TZ makes a PC in another time zone
     [string] $JoinEnv = '',
+    [string] $HostPlay = '',  # with -Stage: this side's own presses, '<frame from the start of play>:<what>:<frames>,...'
+    [string] $JoinPlay = '',
+    [ValidateSet(1, 2)] [int] $JoinPad = 2,   # the joiner's local controller port
     [int] $Port = 0,
     [switch] $Fast,           # both unpaced: lockstep still holds, the match just runs faster
     [string] $DumpEvery = '', # frame dumps from the host, every so many frames
@@ -96,8 +104,20 @@ if ($Stage) {
             $do = '', '+A', '+A', '+A', '+B', '+X', '+R', '+L', '+Z', '+Y', '+CL', '+CR' | Select-Object -Index $rng.Next(12)
             "$(if ($side) { '2/' })${f}:$move${do}:$($rng.Next(5, 50) * $times)"
         }
+        $own = if ($side) { $JoinPlay } else { $HostPlay }
+        if ($own) {
+            $presses = foreach ($press in $own -split ',') {
+                $f, $rest = $press -split ':', 2
+                "$(if ($side) { '2/' })$($from + [int]$f):$rest"
+            }
+        }
         if ($side) { $j += $presses } else { $h += $presses }
     }
+    if ($JoinPad -eq 1) { $j = $j -replace '^2/', '' }
+    $after = { param($m) "$($from + [int]$m.Groups[1].Value)" }
+    $HostEnv = [regex]::Replace($HostEnv, '\{(\d+)\}', $after)
+    $JoinEnv = [regex]::Replace($JoinEnv, '\{(\d+)\}', $after)
+    Write-Host "play starts at frame $from"
     $HostInput = $h -join ','
     $JoinInput = $j -join ','
     if ($Fps) { $HostSet = "graphics.frame_rate=$Fps;$HostSet" }
@@ -174,7 +194,7 @@ foreach ($side in 'host', 'join') {
         if ($Key) { $a += "--netplay-key=$Key" }
         if ($Delay) { $a += "--netplay-delay=$Delay" }
     }
-    else { $a += @("--netplay-join=127.0.0.1:$Port$(if ($Key) { "/$Key" })", '--netplay-pad=2') }
+    else { $a += @("--netplay-join=127.0.0.1:$Port$(if ($Key) { "/$Key" })", "--netplay-pad=$JoinPad") }
     if ($Fast) { $a += '--fast' }
     if ($side -eq 'host' -and $DumpEvery) {
         New-Item -ItemType Directory -Force "$out\frames" | Out-Null

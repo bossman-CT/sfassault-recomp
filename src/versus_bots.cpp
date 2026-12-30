@@ -111,6 +111,9 @@ const bool g_log = getenv("SFASSAULT_BOT_LOG") != nullptr;
 //   SFASSAULT_BOT_STATS=quit: the same, and the run ends at the first result screen.
 // - SFASSAULT_BOT_P1_PADS=<input log>: in the match, player 1 gets the pads of an input log
 //   (channel 0, frame for frame): a person's play from a recording, as a target that moves.
+// - SFASSAULT_TEST_RIDE=<kind>,<frame>[,<x>,<z>[,<x>,<z>]]: from that submitted frame on, this PC's player
+//   walks straight to each point, then to the nearest free vehicle (6 an Arwing, 7 a Landmaster), and gets
+//   in, once. Also online: it only makes the pad (tools/test_online_controls.py).
 const bool g_p1_bot = getenv("SFASSAULT_BOT_P1") != nullptr;
 const bool g_stats = getenv("SFASSAULT_BOT_STATS") != nullptr;
 const bool g_ignore_p1 = getenv("SFASSAULT_BOT_IGNORE_P1") != nullptr;
@@ -1613,7 +1616,74 @@ void filter(int port, PadState& p) {
     p = b.out;
 }
 
-const bool g_added = (input_ports::add_filter(filter), true);
+// SFASSAULT_TEST_RIDE (see the top), with either stick layout of the game.
+void ride_test(int port, PadState& p) {
+    static int kind = 0;
+    static uint32_t from = 0;
+    static const bool on = getenv("SFASSAULT_TEST_RIDE") && sscanf(getenv("SFASSAULT_TEST_RIDE"), "%d,%u", &kind, &from) == 2;
+    static float way[4];
+    static int ways = on ? std::max(0, sscanf(getenv("SFASSAULT_TEST_RIDE"), "%*d,%*u,%f,%f,%f,%f", &way[0], &way[1], &way[2], &way[3])) / 2 : 0;
+    static int at_way = 0;
+    static bool done = false;
+    const uint32_t frame = gx::g_frames_submitted.load();
+    if (!on || done || port != netplay::port_of_channel(netplay::wanted() ? netplay::player() : 0) || frame < from) return;
+    const int player = game_mode::player_of_port(port);
+    const Mode m = game_mode::of_player(player);
+    if (m == Mode::Arwing || m == Mode::Landmaster) {
+        done = true;
+        fprintf(stderr, "[ride] player %d is in: %s (frame %u)\n", player + 1, game_mode::name(m), frame);
+        return;
+    }
+    if (m != Mode::OnFoot) return;
+    const uint32_t pilot = peek(kPlayers + kPlayerStride * (uint32_t)player);
+    const Vec pos = pilot_pos(pilot);
+    const float yaw = (float)(int16_t)(peek(pilot + kPilotAngles) & 0xFFFF) * (360.0f / 65536.0f);
+    bot_vehicle::Vehicle v[16];
+    const int n = bot_vehicle::free_ones(v, 16);
+    const bot_vehicle::Vehicle* best = nullptr;
+    float d = 1e9f;
+    for (int i = 0; i < n; i++) {
+        const float far = std::hypot(v[i].x - pos.x, v[i].z - pos.z);
+        if (v[i].kind == kind && far < d) d = far, best = &v[i];
+    }
+    static uint32_t said = 0, still_since = 0, unstick_until = 0, z_from = 0;
+    static Vec still;
+    const float fps = frame_rate::target() ? (float)frame_rate::target() : 60.0f;
+    if (!best) return;
+    float to_x = best->x, to_z = best->z;
+    if (at_way < ways) {
+        to_x = way[2 * at_way], to_z = way[2 * at_way + 1], d = std::hypot(to_x - pos.x, to_z - pos.z) + 11.0f;
+        if (d < 14.0f) at_way++;
+    }
+    float steer = std::atan2(to_x - pos.x, to_z - pos.z) * kDegrees - yaw;
+    steer = std::remainder(steer, 360.0f);
+    if (frame - said >= (uint32_t)fps * 2)
+        said = frame, fprintf(stderr, "[ride] frame %u: player %d at %.1f %.1f %.1f, %.1f units away, %.1f up, %.0f degrees to turn\n",
+                              frame, player + 1, pos.x, pos.y, pos.z, d, best->y - pos.y, steer);
+    // Stuck for half a second: jump, and go to one side for a moment.
+    if (std::hypot(pos.x - still.x, pos.z - still.z) > 1.0f || std::fabs(steer) > 40.0f) still = pos, still_since = frame;
+    if (frame - still_since > (uint32_t)(0.5f * fps) && d > 11.0f) unstick_until = frame + (uint32_t)(0.7f * fps), still_since = frame;
+    const bool unstick = frame < unstick_until;
+    const float turn = unstick ? 70.0f : std::fabs(steer) > 1.5f ? (steer > 0 ? -1.0f : 1.0f) * std::min(100.0f, 12.0f + std::fabs(steer) * 3.0f) : 0.0f;
+    // The game offers the ride within 10 units, while the vehicle is in the view: stop beside it, not on it.
+    const float ahead = unstick || (std::fabs(steer) < 40.0f && d > 8.0f) ? 100.0f : d < 6.0f ? -60.0f : 0.0f;
+    const bool dual = game_mode::controls_of(player) == game_mode::Controls::DualStick;
+    p.stick_x = (uint8_t)std::lround(128.0f + (dual ? 0.0f : turn));
+    p.cstick_x = (uint8_t)std::lround(128.0f + (dual ? turn : 0.0f));
+    p.stick_y = (uint8_t)std::lround(128.0f + ahead);
+    p.cstick_y = 128;
+    if (dual) {  // Aiming = Modern makes the C-stick from the controller's own right stick, after this
+        input_ports::Raw r;
+        input_ports::raw(port, r);
+        r.pad = true, r.rx = turn / 100.0f, r.ry = 0.0f;
+        input_ports::set_raw(port, r);
+    }
+    if (unstick) p.buttons |= PAD_Y;
+    if (game_mode::vehicle_in_reach(player) && frame - z_from > (uint32_t)(0.6f * fps)) z_from = frame;
+    if (z_from && frame - z_from < (uint32_t)(0.1f * fps)) p.buttons |= PAD_Z;
+}
+
+const bool g_added = (input_ports::add_filter(filter), input_ports::add_filter(ride_test), true);
 
 // The tags on Select Player, in the guest picture's pixels (640 x 448). The panels are 152
 // wide, from y 63 to 407: the header (Player N) at the top, under it the row that shows the

@@ -22,6 +22,9 @@
 //   of it, and Guest at boot), so nothing changes for a profile that exists: its Controller
 //   Setting stays what the card holds, and the game's Options menu changes it as before. The
 //   default is off, so a settings.txt without the line, and a replay, keep the game's value.
+// - Online (issue #303) the setting is each player's own wish. The host's value counts for no
+//   one: Guest and a new profile start on the game's Single Stick on both PCs, and mouse_aim.cpp
+//   asks for Dual Stick in the pad of the player who wants it. Each PC reads its own value there.
 // - The hint: the first time a player is on foot or in the Landmaster, the hint line says the
 //   controls are Modern and where Original is, for kHintSeconds. If the controller setting is
 //   not Dual Stick, which every Modern control needs, it says that instead (not while the mouse
@@ -95,8 +98,9 @@ auto& s_dual = settings::toggle("controls.dual_stick_default", kPath, "Dual Stic
                    .help("Guest and each new player profile start on the game's Dual Stick controller setting, "
                          "which the Modern controls need, instead of Single Stick. Guest takes it when the game "
                          "starts (Game > Reset); a profile takes it when you make it. A profile that exists keeps "
-                         "its setting (Options > User Settings). New players start with this on.")
-                   .flags(settings::AffectsGuest);
+                         "its setting (Options > User Settings). Online, each player's own choice here counts for that "
+                         "player, at once. New players start with this on.")
+                   .flags(settings::AffectsGuest | settings::PerPlayer);
 
 void set(const char* key, double v) {
     if (settings::Setting* s = settings::find(key)) s->set_value(v);
@@ -161,7 +165,7 @@ const char* hint() {
         if (m != game_mode::Mode::OnFoot && m != game_mode::Mode::Landmaster) continue;
         s_hint.set(kShown);  // once, whatever comes of it: saved two seconds later
         if (!modern_now()) return nullptr;  // the player chose Original already
-        if (game_mode::controls_of(player) == game_mode::Controls::DualStick || (port == 0 && mouse_aim::wanted(m)))
+        if (game_mode::controls_of(player) == game_mode::Controls::DualStick || mouse_aim::asks(port, player, m))
             text = "Controls: Modern.\nFor the GameCube controls: F1 > Controls > Presets > Original.";
         else
             text = "Modern controls need the game's Dual Stick setting:\nOptions > User Settings > your player > "
@@ -222,10 +226,15 @@ const bool g_page =
 
 }  // namespace
 
+// Whether this PC's player wants Dual Stick for Guest: the player's own value, not the one that the guest
+// reads, which online is the host's (mouse_aim.cpp).
+bool sfa_guest_dual_wish() { return s_dual.value() != 0; }
+
 // Called by the patches at 8001CC3C, 8001CCB4 and 8001CD88, where the game stores a new
-// profile's or Guest's Controller Setting: `def` is its 0 (Single Stick). Guest thread.
+// profile's or Guest's Controller Setting: `def` is its 0 (Single Stick). Guest thread. An online
+// session and a replay of one (neutral_host) keep the game's 0 on both PCs.
 extern "C" uint32_t sfa_default_controller(uint32_t def) {
-    if (!s_dual.get()) return def;
+    if (neutral_host() || !s_dual.get()) return def;
     static int logged = 0;
     if (logged++ < 4) fprintf(stderr, "[sfassault] a new profile or Guest starts on Dual Stick (Controller Setting)\n");
     return kProfileDualStick;
