@@ -168,6 +168,9 @@ builds it on your PC from your own disc ([Quick start](#quick-start-windows)). S
 - Optional sparring bots for versus on foot, off by default: add and remove CPU players on
   Select Player with R and L, or set a number in Game > Versus
   ([versus-bots.md](docs/dev/versus-bots.md))
+- **Online versus (beta):** play with one friend over a direct connection. One of you hosts and sends
+  a code. There is no server. Both of you need the same version and your own disc. The code contains
+  the host's internet address, so send it only to a person you trust ([Online versus](docs/online.md))
 - Play the on-foot story missions (2, 3, 4, 6, 7 and 9) as Falco, Slippy, Krystal, Peppy or Wolf,
   off by default: Game > Story ([story-character.md](docs/dev/story-character.md))
 - Texture packs in Dolphin's format ([Texture packs](docs/texture-packs.md)) and mods that replace
@@ -181,7 +184,7 @@ resolution (#198); with the Droid Sans substitute font, system-font text has alm
 between words (#25).
 
 **Being worked on:** less display lag at 120 fps (#253), more kinds of mods (#224), a Linux and
-Steam Deck build (#98), other frame rates (#12), and online versus (#36, not in a release yet).
+Steam Deck build (#98), and other frame rates (#12).
 
 ## Planned features
 

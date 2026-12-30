@@ -47,7 +47,8 @@ The first time, Windows can ask if this program may use the network. Allow it fo
 are on. At home, that is mostly **Private**. Windows Settings > Network & internet shows which one it is.
 Without it, your friend's packets do not arrive at the host.
 
-If you pressed Cancel, open Windows Security > Firewall & network protection > **Allow an app through
+If you pressed Cancel, or if the question went away before you answered, Windows blocks the game and does not
+ask again. Then open Windows Security > Firewall & network protection > **Allow an app through
 firewall**, and allow `sfassault.exe` there. Do not turn the firewall off.
 
 ## The port
@@ -70,6 +71,7 @@ again at the end. If the router does not do it, **Your connection** has a red li
 - Each of you sees only your own view. Game > Versus > **Online screen** brings the split screen back.
 - F1 pauses the game for both. Only the player who paused it can go on.
 - The host's settings count for both where they change the game, for example the frame rate.
+- Each of you keeps your own controls: the preset, the buttons, the mouse and the gyro.
 - **The free camera on foot is off online**, for both players. The camera is the game's own.
 
 ## Another match

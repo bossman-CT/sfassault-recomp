@@ -37,8 +37,8 @@ How to check a change against them: [testing.md](dev/testing.md) and the
 
 ## Online versus
 
-- It stays out of normal releases until the owner approves it. Test versions have their own name,
-  `online-test-<n>`.
+- It is a beta in normal releases, and the game and the guides say so. It does nothing on the network until
+  the player hosts or joins. Test versions have their own name, `online-test-<n>`.
 - Players connect directly, by address or short code. The project runs no server and no relay, and
   asks no outside service for an address.
 

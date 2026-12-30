@@ -200,10 +200,11 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
       from the source, a disc digest that matches .iso and .ciso, router port mapping (UPnP,
       NAT-PMP), a delay from the measured ping, a shared pause, shared catch-up jumps that keep
       120 fps in real time, and checks on every packet. A match uses a new card on each PC with the
-      host's versus unlocks, and no card is sent. The faults of a security review are fixed. It waits for a real test on two networks
+      host's versus unlocks, and no card is sent. The faults of a security review are fixed. A real router (UPnP) opened and closed the port, and a join
+      through the public address worked. It waits for a real test between two homes
       ([guide for testers](online-test.md), and what to prove in [netplay.md](dev/netplay.md)). Phase 4, a menu to host and join with
-      one code, is built. The test version `online-test-1` is public (#276). Normal versions hide it: one line in
-      `CMakeLists.txt` turns it on for a release, when the project owner decides (#304)
+      one code, is built. The test version `online-test-1` is public (#276). Normal versions
+      have it as a beta: one line in `CMakeLists.txt` turns it on or off (#304)
 
 ## Milestone 6: Other versions
 
