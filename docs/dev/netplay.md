@@ -425,7 +425,7 @@ of scope; the user may plan them later if blocked ports prove common. The generi
 
 ### How to play over the internet
 
-Netplay over the network is off in normal versions ("The switch", below). A build with it off plays netplay
+Netplay over the network is on in normal versions, as a beta ("The switch", below). A build with it off plays netplay
 on this PC only: it refuses `--netplay-online`, a join code with a remote address and `--netplay-bind`. To test
 over the network, configure the build with `-DGCN_NETPLAY_ONLINE=ON` first, for example
 `cmake -B build -DGCN_NETPLAY_ONLINE=ON`, then build again.
@@ -677,12 +677,12 @@ headless.
 One line near the top of `CMakeLists.txt` decides if normal versions have online play:
 
 ```cmake
-set(SFASSAULT_ONLINE_DEFAULT OFF)
+set(SFASSAULT_ONLINE_DEFAULT ON)
 ```
 
-The project owner decides when it becomes `ON`. Nothing else in the code changes then: the menu, the
-notice, the launcher's build and the release test follow it. The README and DESIGN.md need their new text
-in the same pull request.
+The project owner decides if it is `ON` or `OFF`. Nothing else in the code changes with it: the menu, the
+notice, the launcher's build and the release test follow it. The README, `docs/DESIGN.md` and
+`docs/status.md` say which one it is.
 
 - `GCN_NETPLAY_ONLINE` is a CMake cache value, so a build folder keeps it. In the folder of a release ZIP,
   `VERSION.txt` and the switch decide at each build ("The online test version", below).
@@ -1204,14 +1204,28 @@ Corneria, Sauria and Titania at 60 and 120 fps, clean and with 10% loss and 10 +
 A replay has its own copy of the card, `memcard_replay.raw`, in the folder of the log. Do not replay one
 folder twice at the same time. `tools\determinism.ps1` makes two copies for this reason.
 
+### A real router (2026-12-29)
+
+One PC, a TP-Link M5 router with UPnP. The router's own list of mappings was read before and after each step.
+
+| Step | Result |
+|---|---|
+| Host | The router opened the UDP port and gave its public address. The check was green |
+| A normal end | The mapping was gone |
+| The game was killed | The mapping stayed. The next start of the game closed it |
+| Join with the real code, through the public address | In sync, 29 state checks, both sides ended normally |
+| The Windows firewall question | Windows made **Block** rules for the program as soon as the question showed, and changed them to Allow after a click on Allow. A question that goes away without an answer leaves the block |
+
+Both copies of the game ran on the same PC, so no packet came from another network.
+
 ### What needs a real two-PC test
 
-All tests above ran on one PC over 127.0.0.1, with a fake router. [online-test.md](../online-test.md)
+All tests above ran on one PC, and almost all over 127.0.0.1 with a fake router. [online-test.md](../online-test.md)
 is the guide for the testers. Only a test on two real networks can prove these points:
 
 | Point | How to see it |
 |---|---|
-| A real router opens the port (UPnP or NAT-PMP), and gives its true public address | The check is green, and the friend's join works |
+| Other routers open the port (UPnP or NAT-PMP), and a friend on another network gets in | The check is green, and the friend's join works |
 | The mapping goes when the game closes | The router's UPnP page has no `GameCube netplay (gcn-recomp)` after the match |
 | The advice helps when the router does not open the port | A port forwarded by hand and a typed address make a code that works |
 | A provider's NAT is found | A player on such a connection gets the red line, and the match works when the other one hosts |

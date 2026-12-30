@@ -8,7 +8,7 @@ endif()
 # the recompiler, the GameCube runtime, the renderer and the frontends. See its README.
 # Online versus in normal versions (#304). THIS LINE is the switch: ON or OFF. The project owner
 # decides. tools/build.ps1 and tools/test_release.ps1 read it here. OFF: netplay on this PC only.
-set(SFASSAULT_ONLINE_DEFAULT OFF)
+set(SFASSAULT_ONLINE_DEFAULT ON)
 # An online test version (tools/make_release_zip.py --online-test) always has it. In the folder of a
 # release ZIP, VERSION.txt and the line above decide, whatever an earlier build left in the cache.
 # In a clone, -DGCN_NETPLAY_ONLINE=ON or OFF overrides the line above (docs/dev/netplay.md).
