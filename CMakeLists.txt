@@ -51,7 +51,9 @@ gcn_add_game(
   RELS ${SFASSAULT_REL_FILES}
   REL_SYMBOLS ${CMAKE_SOURCE_DIR}/analysis/rels
   # Game-specific runtime settings, installed from static initializers.
-  SOURCES ${CMAKE_SOURCE_DIR}/src/widescreen.cpp ${CMAKE_SOURCE_DIR}/src/frame_rate.cpp
+  SOURCES ${CMAKE_SOURCE_DIR}/src/widescreen.cpp
+          # Before frame_rate.cpp: the menu then shows its option below Frame rate.
+          ${CMAKE_SOURCE_DIR}/src/hold_speed.cpp ${CMAKE_SOURCE_DIR}/src/frame_rate.cpp
           ${CMAKE_SOURCE_DIR}/src/game_mode.cpp ${CMAKE_SOURCE_DIR}/src/controls.cpp
           ${CMAKE_SOURCE_DIR}/src/onfoot_modern.cpp ${CMAKE_SOURCE_DIR}/src/vehicle_aim.cpp
           ${CMAKE_SOURCE_DIR}/src/modern_default.cpp

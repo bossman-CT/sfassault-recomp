@@ -95,6 +95,8 @@ specific to this game should go upstream to gcn-recomp so other ports can use it
 - [ ] High and unlocked frame rates (#12): 120 fps is in, with real game updates (Graphics >
       Display > Frame rate). The game's 30 fps scenes run at 120 too, at four game updates
       a frame (#12). Unlocked and other refresh rates are still to do.
+- [x] Down to 60 when the PC cannot hold 120, off by default, and a hint that names the
+      cause of slow motion (#312, `docs/dev/frame-rate.md`, "When the PC is too slow")
 - [x] HUD scale: Graphics > HUD > HUD scale, 0.75x to 1.5x, Original by default (#223,
       `docs/dev/hud-scale.md`)
 - [x] Draw distance: Original, then 2x to 8x, with the game's timing unchanged (#76,

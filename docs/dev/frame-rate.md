@@ -65,6 +65,59 @@ frames. These environment variables are for testing:
 The game's log (stderr) says when its frames per second or its pacers' retrace count
 change: `[sfassault] game fps 30 (shown 60), 0 retraces a frame`.
 
+## When the PC is too slow
+
+Issue #312, `src/hold_speed.cpp`. The game makes one fixed step a frame. When the PC is late, the
+runtime's clock jumps to the real time (gcn-recomp `docs/diagnostics.md`, "The clock"). A jump makes
+no game frame. So the clock is right, but the game runs in slow motion. Do not compare virtual
+seconds with host seconds to find this: they stay equal. Compare the frames made with the frames
+that the rate asks for.
+
+Four players run at the game's own 30. So 120 means four times the game updates there.
+
+**Graphics > Display > Go to 60 if too slow** (`graphics.hold_speed`, off by default):
+
+- The game's speed is measured for each second of play. Menus, pauses, loading and stalls over
+  0.25 s do not count.
+- A second counts only when the PC is late (`clock_shortfall_ns`) by half of the loss or more.
+- When 4 of the last 5 seconds are below 85%, or the mean of the last 10 seconds is below 90%, the
+  game goes from 120 to 60. All frames are real game updates.
+- When 60 is too slow too, in a scene that the original runs at 30, the game goes to the original rate.
+- The player gets one message for each of the two steps, once a run.
+- The rate only goes down during a match or mission. It returns to 120 when the results, the menus
+  or a loading screen come (modules 6 to 9), or when the player changes the option or the frame rate.
+  After the player's own change of the frame rate, it does not go down again in that match or mission.
+
+The decision is a setting of its own that the guest reads (`graphics.frame_rate_held`). The menu and
+`settings.txt` do not show it. The input log has it at its frame, so a replay is exact on every PC.
+
+With the option off, one hint a run names the cause and the settings. At the 60 setting, the hint
+names the draw distance and the internal resolution. A replay and a `--hidden` run show no hint.
+Online play has no measure, no change of rate and no hint, because both PCs need the same rate.
+
+For testing: `SFASSAULT_BRAKE_US=<us>` adds that much time to each game frame of play, like a slower
+PC. `SFASSAULT_SPEEDLOG=1` writes the speed of each second. `SFASSAULT_SPEED_HINT=1` shows the hints in
+a `--hidden` run.
+
+Measured on a Ryzen 7 9800X3D and an RTX 4090: four views on Zoness with three bots, draw distance
+2x, scale 2, in real time. "Speed" is game seconds for each host second.
+
+| Run | Frames a second | Speed | Clock against host |
+|---|---|---|---|
+| 120, no brake | 100 to 106 | 83 to 88% | 100% |
+| 120, 5 ms brake, option off | 53 to 60 | 44 to 50% | 100% |
+| The same, option on: before the switch | 66 to 69 | 55 to 57% | 100% |
+| The same, held at 60 | 56 to 58 | 94 to 96% | 100% |
+| The same, held at the original 30 | 30 | 99% | 100% |
+| Mission 1 flight at 120, no brake: no switch, no hint | 115 | 96% | 100% |
+
+A real-time run loses about 4% at 120 even where the PC is much faster than needed. The cause is not
+known. A steady retrace after a late frame did not change it (six runs of the flight). So the limits
+above leave room for it.
+
+The guest thread sets the pace, not the graphics card. In a profile, the game's drawing of the views
+is about 62% of its time, and the longer draw distance about 28%.
+
 ## How the game paces itself
 
 The main loop (`fn_8000DE88`) keeps a frame budget in `sda-30176`, in 16.16 seconds. Each
