@@ -51,6 +51,7 @@
 #include <chrono>
 #include <cmath>
 
+
 namespace {
 
 auto& s_rate = settings::choice("graphics.frame_rate", "Graphics/Display", "Frame rate", {"60", "120"}, 0)
@@ -254,6 +255,216 @@ extern "C" void sfassault_vstep(CPU* c, int d, int a, int b, int v, int sign, in
     }
     const double n = power == 2 ? (double)g_mult * g_mult : (double)g_mult;
     set_single(c, d, fma(sign * c->f[a].d, c->f[b].d * n, c->f[v].d));
+}
+
+// The Landmaster (issue #313; its update is fn_8002D590), stepped as the original steps it, like
+// the pilot's jump above. Rolls with short hovers gain height only through the original's coarse
+// steps, in their order: gravity, the move, then the tracks' pull, hover, drag and the wheel
+// springs. Finer steps lost it, and a landing rang on the springs. So N updates make one of the
+// original's frames. The first one changes the speed by what the original's whole frame gives
+// it. Each one moves the tank by a 1/N share of the frame's own move. A roll, a hover or a boost
+// waits for the next frame (at most N - 1 updates, 25 ms at 120 fps). The turn, the aim, the
+// contacts and the throttle go by the time step and run on every update. At the game's own rate
+// each helper computes what the game computes.
+namespace {
+struct LmFrame {
+    uint32_t obj, last;
+    uint32_t start;  // the update that started the current frame
+    uint32_t held;   // presses that wait for the next frame
+    bool boost;      // a boost started this frame
+    bool slowed;     // a contact slowed the roll in this frame
+    bool rubbed;     // a wall took its share of the speed in this frame
+    uint32_t bumped; // the sides of the hull that a contact pushed in this frame, a bit each
+    float move[3];   // the speed this frame moves with
+};
+LmFrame g_lm[16];
+LmFrame& lm_frame(uint32_t obj) {
+    LmFrame* f = nullptr;
+    for (LmFrame& k : g_lm) {
+        if (k.obj == obj) {
+            f = &k;
+            break;
+        }
+        if (!f && (!k.obj || g_frame - k.last > 600)) f = &k;
+    }
+    if (!f) f = &g_lm[obj / 16 % 16];
+    if (f->obj != obj || g_frame - f->last > 1) *f = {obj, g_frame, g_frame, 0, false, false, false, 0, {}};
+    f->last = g_frame;
+    if (g_frame - f->start >= (uint32_t)g_mult) f->start = g_frame, f->boost = f->slowed = f->rubbed = false, f->bumped = 0;
+    return *f;
+}
+// Whether this update starts one of the original's frames.
+bool lm_starts(CPU* c, int obj) { return g_mult == 1 || lm_frame(c->r[obj]).start == g_frame; }
+void load_single(CPU* c, int d, double v) {
+    c->f[d].d = v;
+    c->ps1[d] = v;
+}
+}  // namespace
+
+// r[d] = the input block's buttons (+0x1C8), with the presses that start a roll (0x20, 0x40), a
+// hover (0x400) or a boost (0x8) held back until a frame starts.
+extern "C" void sfassault_lm_buttons(CPU* c, int d, int obj) {
+    const uint32_t at = c->r[obj] + 0x1C8, kPresses = 0x468;
+    uint32_t w = LD32(at);
+    if (g_mult > 1) {
+        const bool starts = lm_starts(c, obj);
+        LmFrame& f = lm_frame(c->r[obj]);
+        if (starts) {
+            w |= f.held;
+            f.held = 0;
+        } else {
+            f.held |= w & kPresses;
+            w &= ~kPresses;
+        }
+        ST32(at, w);
+    }
+    c->r[d] = w;
+}
+// f[d] = the time step (sda-30232) for a force: N times it as a frame starts, else 0.
+extern "C" void sfassault_lm_dt(CPU* c, int d, int obj) {
+    const double dt = LDF32(c->r[13] + (uint32_t)-30232);
+    load_single(c, d, lm_starts(c, obj) ? dt * g_mult : 0.0);
+}
+// f[d] = the float at r[base] + off, the most the tracks may change the speed in a frame: next to
+// nothing after the frame's start (the game divides by the change, so not 0).
+extern "C" void sfassault_lm_limit(CPU* c, int d, int base, int off, int obj) {
+    load_single(c, d, lm_starts(c, obj) ? LDF32(c->r[base] + (uint32_t)off) : 1e-20);
+}
+// f[d] = f[a] * f[b] * N: an amount for the one frame it acts, written as a force (the boost).
+extern "C" void sfassault_lm_kick(CPU* c, int d, int a, int b) {
+    set_single(c, d, c->f[a].d * c->f[b].d * g_mult);
+}
+// f[d] = f[a] * f[b] + f[v] as a frame starts, else f[v]: a wheel's push, an amount a frame.
+extern "C" void sfassault_lm_push(CPU* c, int d, int a, int b, int v, int obj) {
+    set_single(c, d, lm_starts(c, obj) ? fma(c->f[a].d, c->f[b].d, c->f[v].d) : c->f[v].d);
+}
+// The move: the vector at r[3] = f[1] (the time step) * the speed at r[4], for all of a frame the
+// speed as gravity left it at the frame's start.
+extern "C" void fn_8015E8DC(CPU*);
+extern "C" void sfassault_lm_move(CPU* c, int obj) {
+    if (g_mult == 1) {
+        fn_8015E8DC(c);
+        return;
+    }
+    const bool starts = lm_starts(c, obj);
+    LmFrame& f = lm_frame(c->r[obj]);
+    for (uint32_t i = 0; i < 3; i++) {
+        if (starts) f.move[i] = (float)LDF32(c->r[4] + 4 * i);
+        STF32(c->r[3] + 4 * i, (float)(f.move[i] * c->f[1].d));
+    }
+}
+// f[d] = f[a] - f[b], a wheel's height over the ground. The game tests it after the frame's whole
+// move, and the springs act on it. As a frame starts here only a share of the move is made, so
+// this adds the rest.
+extern "C" void sfassault_lm_wheel(CPU* c, int d, int a, int b, int obj) {
+    double h = c->f[a].d;
+    if (g_mult > 1 && lm_starts(c, obj))
+        h += lm_frame(c->r[obj]).move[1] * LDF32(c->r[13] + (uint32_t)-30232) * (g_mult - 1);
+    set_single(c, d, h - c->f[b].d);
+}
+// f[d] = the time step, for the move the wheels' push at r[1] + 0x1D0 makes in its own frame. The
+// frame's other updates make their share of it.
+extern "C" void sfassault_lm_push_move(CPU* c, int d, int obj) {
+    if (g_mult > 1) {
+        LmFrame& f = lm_frame(c->r[obj]);
+        for (uint32_t i = 0; i < 3; i++) f.move[i] = (float)(f.move[i] + LDF32(c->r[1] + 0x1D0 + 4 * i));
+    }
+    load_single(c, d, LDF32(c->r[13] + (uint32_t)-30232));
+}
+// f[1] = f[1], the roll's direction in x or z, eased toward 0 by the game's fn_800317AC, which goes
+// by the time step. The game does it in a frame with a contact. A contact here lasts for less
+// than a frame, so the first one slows the roll by the whole frame's share.
+extern "C" void fn_800317AC(CPU*);
+extern "C" void sfassault_lm_slow(CPU* c, int obj, int last) {
+    if (g_mult == 1) {
+        fn_800317AC(c);
+        return;
+    }
+    LmFrame& f = lm_frame(c->r[obj]);
+    if (f.slowed) return;
+    const uint32_t rate = c->r[3];
+    const double to = c->f[2].d, least = c->f[3].d;
+    for (int i = 0; i < g_mult; i++) {
+        c->r[3] = rate;
+        c->f[2].d = to, c->f[3].d = least;
+        fn_800317AC(c);
+    }
+    if (last) f.slowed = true;
+}
+// f[d] = f[a] * f[b], what a contact on one side of a rolling hull adds to the speed (fn_8002CC40;
+// the word at r[side] is the side's number). The game adds it once a frame.
+extern "C" void sfassault_lm_bump(CPU* c, int d, int a, int b, int side, int obj) {
+    double v = c->f[a].d * c->f[b].d;
+    if (g_mult > 1) {
+        LmFrame& f = lm_frame(c->r[obj]);
+        const uint32_t bit = 1u << (LD32(c->r[side]) & 31);
+        if (f.bumped & bit) v = 0.0;
+        f.bumped |= bit;
+    }
+    set_single(c, d, v);
+}
+// f[d] = the share of the speed that a wall leaves (fn_8002CF00), the float at r[base] + off: once
+// a frame, else all of it.
+extern "C" void sfassault_lm_rub(CPU* c, int d, int base, int off, int obj) {
+    double v = LDF32(c->r[base] + (uint32_t)off);
+    if (g_mult > 1) {
+        LmFrame& f = lm_frame(c->r[obj]);
+        if (f.rubbed) v = 1.0;
+        f.rubbed = true;
+    }
+    load_single(c, d, v);
+}
+// A boost also puts the throttle's input (+0x1B8) at 1 for the one frame of the press. lm_boost:
+// the store, which starts it. lm_throttle: f[d] = f[a] * f[b], f[b] the input, 1 while it lasts.
+extern "C" void sfassault_lm_boost(CPU* c, int v, int obj) {
+    STF32(c->r[obj] + 0x1B8, c->f[v].d);
+    if (g_mult > 1) lm_frame(c->r[obj]).boost = true;
+}
+extern "C" void sfassault_lm_throttle(CPU* c, int d, int a, int b, int obj) {
+    const bool full = g_mult > 1 && lm_frame(c->r[obj]).boost;
+    set_single(c, d, c->f[a].d * (full ? 1.0 : c->f[b].d));
+}
+// The start of a roll: the angle left (+0x2FC), one turn to the side of the sign of r[v]. The game
+// turns the hull by a step a frame until less than none is left, so the hull goes past the full
+// turn by what is left of the last step, 11 degrees at 30 fps. The next roll moves along that
+// tilt, which is part of how rolls gain height. The angle here ends the roll with the original's
+// last frame, not inside it.
+extern "C" void sfassault_lm_roll(CPU* c, int v, int obj) {
+    int32_t left = (int32_t)c->r[v];
+    if (g_mult > 1) {
+        const int32_t turn = 0x10000, rate = 0x16800;  // the rate over the fps variable: a step
+        const int32_t frames = turn / (rate / (int32_t)g_fps_game) + 1;
+        const int32_t whole = rate / (int32_t)g_fps_shown * g_mult * frames - 1;
+        left = left < 0 ? -whole : whole;
+    }
+    ST32(c->r[obj] + 0x2FC, (uint32_t)left);
+}
+
+// r[d] = r[v], the damage of a hit on a vehicle (the start of fn_8004600C, whose arguments are still
+// in r3 on). A contact (r7 = -1: with a wall, or another vehicle) hits on every frame it lasts,
+// 70 of an Arwing's 1200 health each time, while the knock-back moves the Arwing out. So a caller
+// (lr) hits a vehicle once in N updates, else for nothing. At 120 an Arwing that came to be in a
+// wall, as at the end of a landing, was destroyed before it was out (issue #313).
+extern "C" void sfassault_contact_hit(CPU* c, int d, int v) {
+    struct Hit {
+        uint32_t obj, from, at;
+    };
+    static Hit hits[64];
+    uint32_t damage = c->r[v];
+    if (g_mult > 1 && c->r[7] == 0xFFFFFFFFu) {
+        const uint32_t obj = c->r[3], from = c->lr;
+        Hit *hit = nullptr, *old = &hits[0];
+        for (Hit& h : hits) {
+            if (h.obj == obj && h.from == from) hit = &h;
+            if (g_frame - h.at > g_frame - old->at) old = &h;
+        }
+        if (hit && g_frame - hit->at < (uint32_t)g_mult) {
+            damage = 0;
+        } else {
+            *(hit ? hit : old) = {obj, from, g_frame};
+        }
+    }
+    c->r[d] = damage;
 }
 
 namespace {
