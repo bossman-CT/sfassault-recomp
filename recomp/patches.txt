@@ -252,6 +252,46 @@
 # turn). The horizontal aim speed scales the hull's turn; the turret's reach to the side stays.
 8002FFDC ~FDF1 { void sfassault_lm_input_mul(CPU*, int, int, int); sfassault_lm_input_mul(c, 0, 1, 0); }  # +0x1B0
 
+# A vehicle's contact with a wall or another vehicle takes health on every frame it lasts, with no
+# time step (issue #313, src/frame_rate.cpp): at 120 a wall destroyed an Arwing four times as fast.
+80046024 ~23BB { void sfassault_contact_hit(CPU*, int, int); sfassault_contact_hit(c, 27, 5); }  # fn_8004600C: the damage
+
+# The Landmaster's movement (issue #313, src/frame_rate.cpp, docs/dev/frame-rate.md). Its update,
+# fn_8002D590, uses the time step for gravity, hover and drag. It does not for the boost, the
+# tracks' pull on the speed (fn_8002D2D0) and the wheel springs (fn_8002C8E4, in a roll
+# fn_8002C5DC). At 120 a boost gave a quarter of its speed, the pull and the springs were four
+# times as strong, and rolls with short hovers no longer gained height. These make N updates one
+# of the original's frames for its speed.
+8002DA08 ~F239 { void sfassault_lm_buttons(CPU*, int, int); sfassault_lm_buttons(c, 0, 31); }  # a roll, a hover or a boost starts with a frame
+8002DAF8 ~4769 { void sfassault_lm_boost(CPU*, int, int); sfassault_lm_boost(c, 0, 31); }  # the boost puts the throttle at full
+8002DCB0 ~52CD { void sfassault_lm_throttle(CPU*, int, int, int, int); sfassault_lm_throttle(c, 31, 1, 0, 31); }  # for one frame
+8002DED8 ~5E72 { void sfassault_lm_roll(CPU*, int, int); sfassault_lm_roll(c, 0, 31); }  # a roll lasts whole frames
+8002DEEC ~A14E { void sfassault_lm_roll(CPU*, int, int); sfassault_lm_roll(c, 0, 31); }  # to the other side
+8002E080 ~1919 { void sfassault_lm_dt(CPU*, int, int); sfassault_lm_dt(c, 1, 31); }  # gravity
+8002E098 ~FDF9 { void sfassault_lm_move(CPU*, int); c->lr = 0x8002E09Cu; sfassault_lm_move(c, 31); }  # the move by the speed
+8002E108 ~D737 { void sfassault_lm_kick(CPU*, int, int, int); sfassault_lm_kick(c, 1, 1, 0); }  # the boost's kick
+8002E158 ~EF34 { void sfassault_lm_dt(CPU*, int, int); sfassault_lm_dt(c, 0, 31); }  # the throttle, in the air
+8002E1BC ~EA58 { void sfassault_lm_dt(CPU*, int, int); sfassault_lm_dt(c, 3, 31); }  # drag, in the air
+8002E23C ~071B { void sfassault_lm_dt(CPU*, int, int); sfassault_lm_dt(c, 4, 31); }  # hover
+8002E2E4 ~0F33 { void sfassault_lm_dt(CPU*, int, int); sfassault_lm_dt(c, 3, 31); }  # drag
+8002E500 ~FA30 { void sfassault_lm_push_move(CPU*, int, int); sfassault_lm_push_move(c, 3, 31); }  # the move by the wheels' push
+8002E73C ~41AF { void sfassault_lm_slow(CPU*, int, int); c->lr = 0x8002E740u; sfassault_lm_slow(c, 31, 0); }  # a contact slows a roll, x
+8002E754 ~986F { void sfassault_lm_slow(CPU*, int, int); c->lr = 0x8002E758u; sfassault_lm_slow(c, 31, 1); }  # the same, z
+8002E88C ~5AC5 { void sfassault_lm_push_move(CPU*, int, int); sfassault_lm_push_move(c, 3, 31); }  # the move by the wheels' push, in a roll
+8002CE94 ~6EBB { void sfassault_lm_bump(CPU*, int, int, int, int, int); sfassault_lm_bump(c, 1, 0, 1, 31, 29); }  # fn_8002CC40: a contact pushes a rolling hull
+8002D264 ~C01D { void sfassault_lm_rub(CPU*, int, int, int, int); sfassault_lm_rub(c, 1, 2, -31200, 27); }  # fn_8002CF00: a wall slows the tank
+8002D344 ~C4DA { void sfassault_lm_kick(CPU*, int, int, int); sfassault_lm_kick(c, 0, 0, 2); }  # fn_8002D2D0: the speed to the side it pulls toward
+8002D38C ~D7AB { void sfassault_lm_limit(CPU*, int, int, int, int); sfassault_lm_limit(c, 0, 2, -31264, 30); }  # fn_8002D2D0: the most the speed may change in a frame
+8002D51C ~82D4 { void sfassault_lm_dt(CPU*, int, int); sfassault_lm_dt(c, 3, 30); }  # fn_8002D2D0: the turn of the speed toward the heading
+8002CA84 ~5E56 { void sfassault_lm_wheel(CPU*, int, int, int, int); sfassault_lm_wheel(c, 29, 0, 1, 29); }  # fn_8002C8E4: a wheel's height over the ground
+8002C720 ~84EF { void sfassault_lm_wheel(CPU*, int, int, int, int); sfassault_lm_wheel(c, 28, 0, 1, 29); }  # fn_8002C5DC: the same, in a roll
+8002CB60 ~1A84 { void sfassault_lm_push(CPU*, int, int, int, int, int); sfassault_lm_push(c, 0, 1, 4, 0, 29); }  # fn_8002C8E4: a wheel's spring
+8002CBCC ~0F9C { void sfassault_lm_push(CPU*, int, int, int, int, int); sfassault_lm_push(c, 0, 2, 3, 0, 29); }  # the push of a wheel off the ground, x
+8002CBD8 ~02B1 { void sfassault_lm_push(CPU*, int, int, int, int, int); sfassault_lm_push(c, 0, 1, 3, 0, 29); }  # the same, z
+8002C7FC ~B94C { void sfassault_lm_push(CPU*, int, int, int, int, int); sfassault_lm_push(c, 0, 1, 4, 0, 29); }  # fn_8002C5DC: a wheel's spring
+8002C868 ~F3CB { void sfassault_lm_push(CPU*, int, int, int, int, int); sfassault_lm_push(c, 0, 2, 3, 0, 29); }  # the push of a wheel off the ground, x
+8002C874 ~F1FA { void sfassault_lm_push(CPU*, int, int, int, int, int); sfassault_lm_push(c, 0, 1, 3, 0, 29); }  # the same, z
+
 # The Controller Setting a new profile and Guest start with (issue #209, src/modern_default.cpp).
 # A profile's byte at +0x10 is its Controller Setting (0 Single Stick, 1 Dual Stick, 2 R Button
 # Run: the menu's order). The game gives it 0 in three places: a new profile (fn_8001CBE8), the menu's working

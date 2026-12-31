@@ -386,6 +386,88 @@ replay uses the recording's values. Measured with both at 0.5: the pitch at 30 a
 speed. At 1.5: the pitch at 87, the hull at 1.5 times at 40 and 25, and 1.4 times at a full
 push, where the hull's own top turn rate limits it.
 
+## Vehicles in versus (#313)
+
+A player reported three things in versus that differ at higher frame rates. Versus runs at 30 in the
+original ("1×"), so the 120 setting is 4×.
+
+**The method.** Hidden matches on Fichina with scripted pads. A local test hook puts a vehicle or a pilot at a
+place at a given time. The same script runs at 1×, 2× and 4×. The hook is not in the repository. `SFASSAULT_FRAMELOG_PEEK`
+logs the position, speed, state and health of each frame. "Main" is the build before the fix.
+
+### 1. The Landmaster's rolls and hovers
+
+The trick is real at 1×: rolls with a short hover between them gain height in the air. On main at 4× the tank fell.
+The height is relative to the start, about 40 units up, with a roll each 0.8 s and a hover after each roll:
+
+| Hover after the roll | Time | 1× | 4×, main | 2×, fixed | 4×, fixed |
+|---|---|---|---|---|---|
+| 0.10 s | 5 s | +4.8 | -2.0 | +4.2 | +4.1 |
+| 0.17 s | 7 s | +2.8 | -5.5 | +1.7 | +1.5 |
+
+With boosts in the pattern (a roll each 1.5 to 1.63 s), main at 4× went the other way: 5 to 8 units higher than 1×
+after 7.5 s. With the fix it is within 1 unit.
+
+| On the ground | 1× | 4×, main | 4×, fixed |
+|---|---|---|---|
+| Boost, distance | 15.9 | 0.5 | 15.9 |
+| Drive from rest, sideways distance after 1 s | 8.0 | 15.3 | 7.9 |
+| One roll, distance | 5.3 | 3.4 | 5.7 |
+| Eight rolls, distance | 30.3 | 23.0 | 30.8 |
+| Hover, height | 5.93 | 5.88 | 5.94 |
+
+- **The cause.** The update (`fn_8002D590`) uses the time step for gravity, hover and drag. Other steps have none:
+  - the kick of the boost: too weak at 4×
+  - the pull of the tracks on the speed (`fn_8002D2D0`) and the wheel springs (`fn_8002C8E4`, `fn_8002C5DC`): too strong
+  - the contacts of the hull (`fn_8002CC40`, `fn_8002CF00`): too strong
+- **The roll.** It turns the hull by a fixed step until it passes 360 degrees. At 30 fps it goes 11 degrees too far, and
+  the next roll moves along that tilt. At 4× it went only 3 degrees too far, so the trick lost its height.
+- **The fix** steps the tank as the original does, like the pilot's jump. N updates make one original frame. The first
+  one changes the speed by the whole frame's forces. Each one moves the tank by a 1/N share of that frame's move. A
+  roll lasts the original's number of frames. The helpers are `sfassault_lm_*` in `src/frame_rate.cpp`.
+- **The cost.** A roll, a hover or a boost waits for the start of the next original frame: 25 ms at most at 120.
+  The turn and the aim run on every update, without a wait.
+
+### 2. The Arwing in a wall
+
+A landing moves the Arwing along a path of 1.5 s, with no test for walls. If the player lets X go, the
+Arwing flies on from there, also from inside a wall. Each frame in a wall takes 70 of its 1,200 health and pushes it back.
+
+- **The cause.** The damage has no time step. At 4× the Arwing took it four times as often, and it was destroyed before
+  it was out.
+- **The fix.** One contact hits a vehicle once in an original frame (`sfassault_contact_hit`, at the start of
+  `fn_8004600C`). This also covers contacts between vehicles. The damage of weapons does not change.
+
+40 flights from random places, with X held for 0.5 to 1.4 s:
+
+| | 1× | 4×, main | 4×, fixed |
+|---|---|---|---|
+| Flights that start a landing | 24 | 8 | 25 |
+| The same wall: time until 1,200 health is gone | 0.73 s | 0.32 s | 0.72 s |
+
+Main has only 8, because its Arwing was destroyed in flight 13, also with 30,000 health. At 4× with the fix, half of the
+flights end within 1.0 unit of the 1× flight after 3 s. The player's own place on the bridge was not known, so that
+exact trick is not replayed.
+
+### 3. A pilot who is run over
+
+The launch is the original's: it occurs at 1× as often and as far. Nothing changed here. A tank drives over a pilot at
+random places, for 0.6 s (48 trials) and for 1.5 s (56 trials):
+
+| | 1× | 4×, main | 4×, fixed |
+|---|---|---|---|
+| Pilots that the tank reaches | 24, 27 | 27, 28 | 23, 27 |
+| Of them, faster than 40 units a second | 13, 15 | 14, 15 | 14, 19 |
+| Top speed | 62, 65 | 57, 55 | 59, 58 |
+| Farthest throw | 18, 44 | 11, 32 | 24, 43 |
+
+### What stays the same
+
+- At 1×, the memory of the pilot, the Landmaster and the Arwing is the same on main and with the fix, in each frame of a
+  scripted drive and flight (480 frames each).
+- At 4×, the pilot on foot (walk, jump, dash) is the same in each frame (1,500 frames).
+- The aim of the Landmaster at 4× is the same: the hull turns at 83 degrees a second, the turret pitches at 63.
+
 ## The versus Arwing shot (#211)
 
 The user saw the Arwing's shots in versus (Corneria, 4 players, 120) as a green flash at the
@@ -456,8 +538,10 @@ the same end point.
     pilot changed speed more slowly, and its jumps were lower. The fix corrects both.
   - That test did not reach hits and damage. A replay of a mission at 60 against 120 can
     show any remaining drift.
-- **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster's
-  movement (its aim is checked, above), and the Arwing in mission 2.
+- **Not checked at 120:** Fortuna's surface, the boss, missions after 2, the Landmaster in
+  missions (its movement in versus is checked, above), and the Arwing in mission 2.
+- **The Arwing's speed in a somersault or a U-turn, and while it goes down,** changes by a fixed step a frame
+  (`8004CD00`, `8004CDEC`, `8004C830`), with no time step. This was read in the code, not measured (#313).
 - **Sound.** It is driven by time and should be unaffected, but no 120 fps run has been
   listened to (all runs were silent).
 
