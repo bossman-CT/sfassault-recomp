@@ -152,7 +152,8 @@ builds it on your PC from your own disc ([Quick start](#quick-start-windows)). S
 
 **Works today:**
 - Native Windows build, no emulator
-- 60 or 120 fps, every frame a real game update (no interpolation)
+- 60 or 120 fps, every frame a real game update (no interpolation). When your PC cannot hold 120,
+  Graphics > Display > Go to 60 if too slow (off by default) goes to 60 for that match or mission
 - Widescreen, with the HUD and reticle placed for it
 - Any internal resolution (`--scale=N`, fractions such as `2.25` too), or the window's own
   (`--scale=window`, so a 1440p or 4K screen is drawn natively), and fullscreen (F11 or Alt+Enter)

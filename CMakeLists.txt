@@ -59,6 +59,7 @@ gcn_add_game(
           ${CMAKE_SOURCE_DIR}/src/mouse_aim.cpp ${CMAKE_SOURCE_DIR}/src/keyboard_mouse.cpp
           ${CMAKE_SOURCE_DIR}/src/button_prompts.cpp ${CMAKE_SOURCE_DIR}/src/button_art.cpp
           ${CMAKE_SOURCE_DIR}/src/landmaster_aim.cpp
+          ${CMAKE_SOURCE_DIR}/src/hold_speed.cpp
           ${CMAKE_SOURCE_DIR}/src/skip_intro.cpp
           ${CMAKE_SOURCE_DIR}/src/cutscenes.cpp
           ${CMAKE_SOURCE_DIR}/src/faster_menus.cpp

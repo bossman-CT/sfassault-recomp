@@ -41,10 +41,12 @@
 // See docs/dev/frame-rate.md for what is covered and what is not.
 #include "runtime.h"
 #include "frame_rate.h"
+#include "hold_speed.h"
 #include "input_log.h"
 #include "mmu.h"
 #include "settings.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cfloat>
@@ -278,7 +280,8 @@ bool in_menus();
 int want_mult(bool on) {
     if (!on || in_menus()) return 1;
     if (g_forced_mult && g_guest_frame >= g_forced_mult_from) return g_forced_mult;
-    return g_fps_known && g_fps_game <= 30 ? 4 : 2;
+    const int top = hold_speed::top_fps();  // 120, or less while the PC cannot hold it (issue #312)
+    return std::max(1, top / (g_fps_known && g_fps_game <= 30 ? 30 : 60));
 }
 
 // Says when the game's frames per second or its retraces per frame (r13-0x6780, read by
