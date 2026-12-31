@@ -451,7 +451,8 @@ exact trick is not replayed.
 
 ### 3. A pilot who is run over
 
-The launch is the original's: it occurs at 1× as often and as far. Nothing changed here. A tank drives over a pilot at
+The launch is the original's: it occurs at 1× as often and as far. Nothing changed here. The player confirmed that it
+also occurs at 60, only with special setups and not in normal play. A tank drives over a pilot at
 random places, for 0.6 s (48 trials) and for 1.5 s (56 trials):
 
 | | 1× | 4×, main | 4×, fixed |
