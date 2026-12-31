@@ -21,7 +21,12 @@
 // (the next match or mission), or when the player changes one of the two settings. After the player's
 // change there is no new switch before the next match or mission. So it cannot go back and forth.
 //
-// Online play: nothing here acts. Both PCs need the same rate, and the setting starts as off.
+// 4-player matches run at 60 at most, unless the player picks Same as Frame rate: Graphics > Display >
+// 4-player matches (issue #322). The players are the views the camera code sets up, so CPU players count,
+// also with their screens hidden. Two latched settings decide it, so a replay has the same. Recordings made
+// before this limit existed have no line for graphics.frame_rate_rules, which is 0 for them: no limit.
+//
+// Online play: nothing below here acts, except that limit. Both PCs need the same rate, and the setting starts as off.
 //
 // For testing: SFASSAULT_BRAKE_US=<us>[:<seconds>] makes every game frame of a running mission cost at
 // least that much time on the guest thread, like a slow PC, from that many seconds of play on.
@@ -60,6 +65,13 @@ constexpr double kSettle = 2.0;      // seconds of play not counted after a load
 constexpr double kStall = 0.25;      // a longer frame is a stall (the menu, a load), not a slow frame
 constexpr int kHintMs = 8000;
 
+// Before s_drop: the menu then shows it below that option.
+auto& s_four = settings::choice("graphics.four_player_rate", "Graphics/Display", "4-player matches", {"60", "Same as Frame rate"}, 0)
+                   .help("For Frame rate 120: a versus match with four players, CPU players too, runs at 60. Few PCs hold "
+                         "120 with four players, and the game runs in slow motion then. Same as Frame rate lets it run "
+                         "at 120. The original runs it at 30. Online, the host's setting counts.")
+                   .flags(settings::AffectsGuest);
+
 auto& s_drop = settings::toggle("graphics.hold_speed", "Graphics/Display", "Go to 60 if too slow")
                    .help("For Frame rate 120: when this PC cannot hold 120 for some seconds, the game goes to 60 "
                          "for the rest of the match or mission, and tells you. If 60 is too slow too, it goes to "
@@ -72,6 +84,21 @@ auto& s_held = settings::choice("graphics.frame_rate_held", "Graphics/Display", 
                    .help("Not a setting for players: the game sets it when Go to 60 if too slow acts.")
                    .flags(settings::AffectsGuest | settings::RunOnly)
                    .visible_if(never);
+
+// 1 in every run of a build that has the limit for 4-player matches. A replay reads the recording's line,
+// and 0, the default, where it has none.
+auto& s_rules = settings::choice("graphics.frame_rate_rules", "Graphics/Display", "Rules", {"0", "1"}, 0)
+                    .help("Not a setting for players: it tells a replay which rules the recording was made with.")
+                    .flags(settings::AffectsGuest | settings::RunOnly)
+                    .visible_if(never);
+const bool g_rules_set = (s_rules.set(1), true);
+
+// Whether a match with four players is limited to 60 now. The byte is the number of views the camera code
+// set up: 2 to 4 in a match, 1 in a mission (cpu_screens.cpp).
+bool four_limited() {
+    uint32_t v = 0;
+    return s_rules.get() == 1 && s_four.get() == 0 && vm_peek32(0x802A2CB0u, &v) && (v & 0xFF) == 4;
+}
 
 // graphics.frame_rate (frame_rate.cpp): 1 is 120.
 settings::Setting* rate_setting() {
@@ -208,18 +235,20 @@ void on_frame(uint32_t frame) {
     static bool players_choice;  // the player changed the rate while it was held: no switch until the next match
     static double last_rate = -1.0;
     static bool last_drop;
+    static int last_four;
     const double rate = rate_setting()->value();
     const bool drop = s_drop.get();
     const int held = (int)s_held.value();
-    if (last_rate >= 0 && (rate != last_rate || drop != last_drop)) {
+    const int four = (int)s_four.value();
+    if (last_rate >= 0 && (rate != last_rate || drop != last_drop || four != last_four)) {
         if (held) {
             s_held.set(Not);
-            players_choice = rate != last_rate;
+            players_choice = rate != last_rate || four != last_four;
             fprintf(stderr, "[speed] frame %u: the player changed the setting, no longer held\n", frame);
         }
         g_meter.reset();
     }
-    last_rate = rate, last_drop = drop;
+    last_rate = rate, last_drop = drop, last_four = four;
 
     if (between()) {
         if (held) {
@@ -240,18 +269,19 @@ void on_frame(uint32_t frame) {
     if (!g_meter.frame(frame, target)) return;
 
     static bool said_held, said_own, said_120, said_60;
-    if (rate != 1.0) {
+    const bool limited = four_limited();
+    if (rate != 1.0 || (limited && !drop)) {
         say("Slow motion: this PC is too slow for these settings. In the menu (F1), Graphics > Rendering:\n"
             "set a lower Draw distance or Internal resolution.", said_60);
     } else if (!drop) {
         say("Slow motion: this PC cannot hold 120 fps here. In the menu (F1), Graphics > Display:\n"
             "set Frame rate to 60, or turn on Go to 60 if too slow.", said_120);
-    } else if (!held && !players_choice) {
+    } else if (!held && !limited && !players_choice) {
         s_held.set(At60);
         fprintf(stderr, "[speed] frame %u: this PC cannot hold 120, held at 60 until the next match or mission\n", frame);
         say("This PC cannot hold 120 fps here. The game now runs at 60 fps\nuntil the next match or mission.", said_held);
         g_meter.reset();
-    } else if (held == At60 && step_scale() < 1.0) {  // above the game's own rate: one more step down
+    } else if ((held == At60 || (!held && limited && !players_choice)) && step_scale() < 1.0) {  // above the game's own rate: one more step down
         s_held.set(AtOwn);
         fprintf(stderr, "[speed] frame %u: this PC cannot hold 60, held at the original rate until the next match or mission\n", frame);
         say("This PC cannot hold 60 fps here. The game now runs at its original\nframe rate until the next match or mission.", said_own);
@@ -267,6 +297,6 @@ int hold_speed::top_fps() {
     switch (s_held.get()) {
     case At60: return 60;
     case AtOwn: return 0;
-    default: return 120;
+    default: return four_limited() ? 60 : 120;
     }
 }

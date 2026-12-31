@@ -118,6 +118,36 @@ above leave room for it.
 The guest thread sets the pace, not the graphics card. In a profile, the game's drawing of the views
 is about 62% of its time, and the longer draw distance about 28%.
 
+## 4-player matches run at 60
+
+Issue #322, `src/hold_speed.cpp`. **Graphics > Display > 4-player matches** (`graphics.four_player_rate`):
+
+- **60** (default): with Frame rate at 120, a versus match with four players runs at 60, twice the original's 30.
+- **Same as Frame rate**: it runs at 120.
+
+The players are the views that the camera code sets up (the byte at `0x802A2CB3`). So CPU players count, also with
+their screens hidden. Missions and matches with 2 or 3 players do not change. A replay reads both settings from the
+recording. An older recording has no `graphics.frame_rate_rules` line, so it replays without the limit. Online, both
+PCs use the host's setting.
+
+When 60 is too slow too, Go to 60 if too slow goes to the original rate. With that option off, the hint names the
+draw distance and the internal resolution.
+
+Measured at 120 without the limit, on the PC above: Zoness with bots, scale 2, adaptive draw distance off, no other load:
+
+| Players | Screens | Draw distance | Speed |
+|---|---|---|---|
+| 2 | all shown | 2x | 90 to 91% |
+| 3 | all shown | 2x | 90% |
+| 4 | all shown | 2x | 90% |
+| 4 | CPU screens hidden | 2x | 96 to 97% |
+| 2 | CPU screens hidden | 8x | 72 to 80% |
+| 4 | CPU screens hidden | 8x | 78 to 84% |
+| 4 | all shown | 8x | 56 to 59% |
+
+So the number of players matters less than the number of screens shown and the draw distance. With the limit, the last
+row runs at 85%.
+
 ## How the game paces itself
 
 The main loop (`fn_8000DE88`) keeps a frame budget in `sda-30176`, in 16.16 seconds. Each
