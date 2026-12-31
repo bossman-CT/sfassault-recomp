@@ -7,9 +7,10 @@
 // 60, so a PC can be too slow at 120 and fast enough at 60.
 //
 // The measure: each game frame stands for 1/target of a second. The sum of these over a second of real
-// time is the game's speed. A second is slow when the speed is under kSlow and the PC is the cause: the
-// clock's shortfall (clock_shortfall_ns) explains half or more of the loss. The game's own slow frames
-// leave no shortfall. When kSlowSeconds of the last kWindow seconds are slow, the PC cannot hold it.
+// time is the game's speed. It counts only when the PC is the cause: the clock's shortfall
+// (clock_shortfall_ns) explains half or more of the loss. The game's own slow frames leave no shortfall.
+// The PC cannot hold the rate when 4 of the last 5 seconds are under kBad, or when the mean of the last
+// 10 is under kPoor. A fast PC has short dips to 88% and a mean of about 95% (docs/dev/frame-rate.md).
 // Only a running mission or match counts (game_mode::hud_shown): no menu, pause or loading.
 //
 // With the option on, the rate then goes to 60: every frame is a real game update, no interpolation.
@@ -37,8 +38,8 @@
 #include "runtime.h"
 #include "settings.h"
 
+#include <algorithm>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -50,9 +51,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr double kSlow = 0.92;       // a second with less game time than this is slow
-constexpr int kWindow = 5;           // seconds looked back
-constexpr int kSlowSeconds = 4;      // of them, slow: the PC cannot hold the rate
+constexpr double kBad = 0.85;        // a second with less game time than this is bad
+constexpr int kWindow = 5;           // seconds looked back for these
+constexpr int kBadSeconds = 4;       // of them, bad: the PC cannot hold the rate
+constexpr double kPoor = 0.90;       // nor when the mean of kLong seconds is under this
+constexpr int kLong = 10;
 constexpr double kSettle = 2.0;      // seconds of play not counted after a load or a change of rate
 constexpr double kStall = 0.25;      // a longer frame is a stall (the menu, a load), not a slow frame
 constexpr int kHintMs = 8000;
@@ -117,7 +120,8 @@ struct Meter {
     double host = 0, game = 0;       // this second so far
     uint64_t short_at = 0;           // clock_shortfall_ns at the last frame
     double lost = 0;                 // and what it grew by in this second
-    uint32_t seconds = 0;            // the last ones, newest in bit 0: slow or not
+    double speeds[kLong] = {};       // of the last seconds, 1 where the PC was not the cause
+    int seconds = 0;                 // how many of them there are since the reset
     uint32_t total = 0;
 
     void begin_second() { host = game = lost = 0; }
@@ -140,14 +144,18 @@ struct Meter {
         host += dt, game += 1.0 / target, lost += short_dt;
         if (host < 1.0) return false;
         const double speed = game / host;
-        const bool slow = speed < kSlow && lost >= 0.5 * (host - game);
-        seconds = seconds << 1 | (slow ? 1u : 0u);
+        const bool pc = lost >= 0.5 * (host - game);
+        speeds[seconds++ % kLong] = pc ? speed : 1.0;
         total++;
         if (g_log)
             fprintf(stderr, "[speed] frame %u second %u: %.1f%% of full speed at %u fps, PC late by %.0f ms%s\n", frame, total,
-                    100.0 * speed, target, 1000.0 * lost, slow ? ", slow" : "");
+                    100.0 * speed, target, 1000.0 * lost, pc ? "" : ", not the PC's fault");
         begin_second();
-        return std::popcount(seconds & ((1u << kWindow) - 1)) >= kSlowSeconds;
+        int bad = 0;
+        for (int i = 1; i <= std::min(seconds, kWindow); i++) bad += speeds[(seconds - i) % kLong] < kBad;
+        double sum = 0;
+        for (double s : speeds) sum += s;
+        return bad >= kBadSeconds || (seconds >= kLong && sum < kPoor * kLong);
     }
 };
 Meter g_meter;

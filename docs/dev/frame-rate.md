@@ -79,10 +79,9 @@ Four players run at the game's own 30. So 120 means four times the game updates 
 
 - The game's speed is measured for each second of play. Menus, pauses, loading and stalls over
   0.25 s do not count.
-- A second is slow when the speed is below 92% and the PC is late (`clock_shortfall_ns`) by half of the
-  loss or more.
-- When 4 of the last 5 seconds are slow, the game goes from 120 to 60. All frames are real game
-  updates.
+- A second counts only when the PC is late (`clock_shortfall_ns`) by half of the loss or more.
+- When 4 of the last 5 seconds are below 85%, or the mean of the last 10 seconds is below 90%, the
+  game goes from 120 to 60. All frames are real game updates.
 - When 60 is too slow too, in a scene that the original runs at 30, the game goes to the original rate.
 - The player gets one message for each of the two steps, once a run.
 - The rate only goes down during a match or mission. It returns to 120 when the results, the menus
@@ -101,15 +100,20 @@ PC. `SFASSAULT_SPEEDLOG=1` writes the speed of each second. `SFASSAULT_SPEED_HIN
 a `--hidden` run.
 
 Measured on a Ryzen 7 9800X3D and an RTX 4090: four views on Zoness with three bots, draw distance
-2x, scale 2, with real-time pace. "Speed" is game seconds for each host second.
+2x, scale 2, in real time. "Speed" is game seconds for each host second.
 
 | Run | Frames a second | Speed | Clock against host |
 |---|---|---|---|
-| 120, no brake | 106 | 88% | 100% |
-| 120, 5 ms brake, option off | 53 | 44% | 100% |
-| The same, option on: before the switch | 66 | 55% | 100% |
-| The same, held at 60 (a full match, 41 s) | 58 | 96% | 100% |
-| The same, held at the original 30 (44 s) | 30 | 99% | 100% |
+| 120, no brake | 100 to 106 | 83 to 88% | 100% |
+| 120, 5 ms brake, option off | 53 to 60 | 44 to 50% | 100% |
+| The same, option on: before the switch | 66 to 69 | 55 to 57% | 100% |
+| The same, held at 60 | 56 to 58 | 94 to 96% | 100% |
+| The same, held at the original 30 | 30 | 99% | 100% |
+| Mission 1 flight at 120, no brake: no switch, no hint | 115 | 96% | 100% |
+
+A real-time run loses about 4% at 120 even where the PC is much faster than needed. The cause is not
+known. A steady retrace after a late frame did not change it (six runs of the flight). So the limits
+above leave room for it.
 
 The guest thread sets the pace, not the graphics card. In a profile, the game's drawing of the views
 is about 62% of its time, and the longer draw distance about 28%.
