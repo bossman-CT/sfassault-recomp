@@ -112,10 +112,23 @@ view is now left as drawn, and fills the wider view.
 This fill is also a panel for gcn-recomp. So the HUD pieces that lie wholly on it, such as the
 gauges, stay centred with the view and do not move out to its sides. #311 did not change that.
 
+The band of the "Next point wins" message goes from side to side of the view, but is only 24 pixels
+tall. It is left as drawn as well, and its text stays centred (#318).
+
 With player 1 against bots only, CPU screens Hide (#188, versus-bots.md, "CPU screens")
 shows player 1's view alone, full screen. It is chosen before the widescreen plan, so the
 frame then has one scene across it and is widened as a one-player frame. At 2 players that
 view is twice as wide as the game's, so the culling factor is doubled.
+
+In that full-screen view, each small HUD piece was sorted to a side on its own (#318). So the ammo
+number moved away from its label, the marks moved off the radar, and the plate of the bomb
+counter moved away from its icons. Now:
+
+- **3 and 4 players:** the view has the shape of the frame. Its whole HUD stays centred, as in split
+  screen. With a HUD scale other than Original, the HUD goes to the sides as before.
+- **2 players:** the view is a half of the frame. The gauges and the radar stay at the sides. The
+  banners stay whole in the middle, with their portrait and lights. The "Next point wins" band fills
+  the width.
 
 ## HUD placement
 
