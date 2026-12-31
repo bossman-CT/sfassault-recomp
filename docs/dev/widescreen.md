@@ -98,11 +98,19 @@ or right half at 2 players, a quarter at 3 and 4. gcn-recomp's scene test looks 
 almost as wide as the frame, so it found no scene, and a split-screen match was shown 4:3 at
 16:9, after a 16:9 flyover (#116). `src/widescreen.cpp` turns on gcn-recomp's split views
 (`gx::render_set_wide_split_views`): each view keeps its place and shows a wider scene, and
-the HUD in it is placed by the view's halves, as the mission HUD is by the frame's. The health
-and bomb gauges in a view's outer half move out to the wide frame's side, the radar in its
-inner half stays by the middle, and the reticle and the player labels stay on the scene. The
+the HUD in it moves with the view's centre (the view's background is a panel under it, see below).
+The reticle and the player labels stay on the scene. The
 culling hook (below) narrows every camera's projection by the same factor, so it widens each
 view's culling too.
+
+Before it draws a view's scene, the game fills the view with the background colour of the stage,
+as a 2D draw through the view's viewport. It shows where the sky and the scenery leave a gap, for
+example at the horizon on Zoness. gcn-recomp narrowed this fill with the rest of the view, so
+the outer eighth of the view on each side stayed black there (#311). A 2D draw that fills a
+view is now left as drawn, and fills the wider view.
+
+This fill is also a panel for gcn-recomp. So the HUD pieces that lie wholly on it, such as the
+gauges, stay centred with the view and do not move out to its sides. #311 did not change that.
 
 With player 1 against bots only, CPU screens Hide (#188, versus-bots.md, "CPU screens")
 shows player 1's view alone, full screen. It is chosen before the widescreen plan, so the
